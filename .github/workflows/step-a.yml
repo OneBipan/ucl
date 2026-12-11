@@ -32,8 +32,11 @@ jobs:
         run: openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:UCL_KEY -in private.tar.gz.enc | tar xz -C "$RUNNER_TEMP"
       - name: Install
         run: bash "$RUNNER_TEMP/engine/ci/install.sh"
+      # Fail fast: regression + fidelity tests (seconds, synthetic clips) run before the source fetch and the render.
+      # Every later step only runs when everything before it succeeded.
+      - name: Tests
+        run: bash "$RUNNER_TEMP/engine/ci/tests.sh"
       - name: Re-render benchmark
-        if: always()
         run: |
           cd "$RUNNER_TEMP/engine"
           /usr/bin/time -v -o "$OUT/logs/karma.time" .venv/bin/python ci/karma_lake.py > "$OUT/logs/karma.log" 2>&1; rc=$?
@@ -41,9 +44,13 @@ jobs:
           grep -o 'Maximum resident set size.*' "$OUT/logs/karma.time" || true
           df -h / | awk 'NR==2{print "disk used " $3 ", free " $4}'
           exit $rc
-      - name: Tests
-        if: always()
-        run: bash "$RUNNER_TEMP/engine/ci/tests.sh"
+      - name: Reference check vs approved v4
+        env:
+          UCL_KEY: ${{ secrets.UCL_KEY }}
+        run: |
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:UCL_KEY -in reference.enc -out "$RUNNER_TEMP/approved_v4.mp4"
+          cd "$RUNNER_TEMP/engine"
+          .venv/bin/python ci/ref_compare.py "$OUT/karma_lake_stepA.mp4" "$RUNNER_TEMP/approved_v4.mp4" "$OUT/reference_check.json"
       - name: Encrypt results
         if: always()
         env:
