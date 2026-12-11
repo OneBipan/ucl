@@ -1,0 +1,60 @@
+name: step-a
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  step-a:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      OUT: ${{ github.workspace }}/../out
+    steps:
+      - uses: actions/checkout@v4
+      - name: Runner facts
+        run: |
+          mkdir -p "$OUT/logs"
+          { nproc; free -m; df -h / "$RUNNER_TEMP"; } > "$OUT/logs/runner.txt"
+          echo "cpus $(nproc), ram $(free -m | awk '/Mem/{print $2}') MB, disk free $(df -h / | awk 'NR==2{print $4}')"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.lock
+      - name: Restore tool cache
+        id: tools
+        uses: actions/cache@v4
+        with:
+          path: ~/ucl-cache
+          key: ucl-tools-v1-${{ hashFiles('requirements.lock') }}
+      - name: Decrypt engine
+        env:
+          UCL_KEY: ${{ secrets.UCL_KEY }}
+        run: openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:UCL_KEY -in private.tar.gz.enc | tar xz -C "$RUNNER_TEMP"
+      - name: Install
+        run: bash "$RUNNER_TEMP/engine/ci/install.sh"
+      - name: Tests
+        run: bash "$RUNNER_TEMP/engine/ci/tests.sh"
+      - name: Re-render benchmark
+        if: always()
+        run: |
+          cd "$RUNNER_TEMP/engine"
+          /usr/bin/time -v -o "$OUT/logs/karma.time" .venv/bin/python ci/karma_lake.py > "$OUT/logs/karma.log" 2>&1; rc=$?
+          tail -1 "$OUT/logs/karma.log" | cut -c1-200
+          grep -o 'Maximum resident set size.*' "$OUT/logs/karma.time" || true
+          df -h / | awk 'NR==2{print "disk used " $3 ", free " $4}'
+          exit $rc
+      - name: Encrypt results
+        if: always()
+        env:
+          UCL_KEY: ${{ secrets.UCL_KEY }}
+        run: |
+          cp "$GITHUB_STEP_SUMMARY" "$OUT/logs/summary.md" 2>/dev/null || true
+          tar czf - -C "$OUT" . | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:UCL_KEY -out results.enc
+          ls -la results.enc | awk '{print "results " $5 " bytes"}'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: step-a-results
+          path: results.enc
+          retention-days: 1
+          compression-level: 0

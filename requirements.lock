@@ -1,0 +1,7 @@
+numpy==2.5.5
+pillow==13.0.0
+sherpa-onnx==2.0.4
+gdown==6.5.2
+yt-dlp==2026.12.6
+opencv-python-headless==5.1.0.95
+PyYAML==6.0.4
