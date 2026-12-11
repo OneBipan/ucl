@@ -32,8 +32,6 @@ jobs:
         run: openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:UCL_KEY -in private.tar.gz.enc | tar xz -C "$RUNNER_TEMP"
       - name: Install
         run: bash "$RUNNER_TEMP/engine/ci/install.sh"
-      - name: Tests
-        run: bash "$RUNNER_TEMP/engine/ci/tests.sh"
       - name: Re-render benchmark
         if: always()
         run: |
@@ -43,6 +41,9 @@ jobs:
           grep -o 'Maximum resident set size.*' "$OUT/logs/karma.time" || true
           df -h / | awk 'NR==2{print "disk used " $3 ", free " $4}'
           exit $rc
+      - name: Tests
+        if: always()
+        run: bash "$RUNNER_TEMP/engine/ci/tests.sh"
       - name: Encrypt results
         if: always()
         env:
