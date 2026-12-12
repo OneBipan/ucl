@@ -1,0 +1,91 @@
+name: analyze
+# UCL stage 1: one parallel job per source of an encrypted job spec. No AI. Output = encrypted evidence pack per source
+# (1-day artifact) + the source footage in the actions cache for the production stage. Nothing is published.
+on:
+  workflow_dispatch:
+    inputs:
+      job:
+        description: job spec name (jobs/<name>.json.enc)
+        required: true
+        default: round1
+permissions:
+  contents: read
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      sources: ${{ steps.s.outputs.sources }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: jobs
+      - id: s
+        env:
+          UCL_KEY: ${{ secrets.UCL_KEY }}
+        run: |
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:UCL_KEY -in "jobs/${{ inputs.job }}.json.enc" \
+            | python3 -c "import json,sys; print('sources=' + json.dumps([s['id'] for s in json.load(sys.stdin)['sources']]))" >> "$GITHUB_OUTPUT"
+  analyze:
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        source: ${{ fromJson(needs.plan.outputs.sources) }}
+    env:
+      OUT: ${{ github.workspace }}/../out
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.lock
+      - name: Restore tool cache
+        uses: actions/cache@v4
+        with:
+          path: ~/ucl-cache
+          key: ucl-tools-v2-${{ hashFiles('requirements.lock') }}
+      - name: Decrypt engine and job
+        env:
+          UCL_KEY: ${{ secrets.UCL_KEY }}
+        run: |
+          mkdir -p "$OUT/logs" "$RUNNER_TEMP/src"
+          dec(){ openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:UCL_KEY -in "$1" -out "$2"; }
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:UCL_KEY -in private.tar.gz.enc | tar xz -C "$RUNNER_TEMP"
+          dec "jobs/${{ inputs.job }}.json.enc" "$RUNNER_TEMP/job.json"
+          for f in sources/*.enc; do b=$(basename "$f" .enc); case "$b" in ${{ matrix.source }}*|s9_int_funded.mp4) ;; *) continue;; esac; dec "$f" "$RUNNER_TEMP/src/$b"; done
+          ls "$RUNNER_TEMP/src" | head
+      - name: Install
+        run: bash "$RUNNER_TEMP/engine/ci/install.sh"
+      - name: Tests
+        run: bash "$RUNNER_TEMP/engine/ci/tests.sh"
+      - name: Analyze
+        run: |
+          cd "$RUNNER_TEMP/engine"
+          export UCL_SRC="$RUNNER_TEMP/src" BULKCLIP_RAPIDOCR_PY="$RUNNER_TEMP/engine/.venv/bin/python"
+          /usr/bin/time -v -o "$OUT/logs/analyze.time" .venv/bin/python ucl/analyze.py "$RUNNER_TEMP/job.json" "${{ matrix.source }}" "$RUNNER_TEMP/job" > "$OUT/logs/analyze.log" 2>&1; rc=$?
+          grep -v WARN "$OUT/logs/analyze.log" | tail -30 | cut -c1-200
+          grep -o 'Maximum resident set size.*' "$OUT/logs/analyze.time" || true
+          exit $rc
+      - name: Keep footage for production
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/job/footage
+          key: ucl-src-${{ inputs.job }}-${{ matrix.source }}-${{ github.run_id }}
+      - name: Encrypt evidence pack
+        if: always()
+        env:
+          UCL_KEY: ${{ secrets.UCL_KEY }}
+        run: |
+          cp -r "$OUT/logs" "$RUNNER_TEMP/job/logs" 2>/dev/null || mkdir -p "$RUNNER_TEMP/job"
+          tar czf - -C "$RUNNER_TEMP/job" --exclude=./footage . | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:UCL_KEY -out pack.enc
+          ls -la pack.enc | awk '{print "pack " $5 " bytes"}'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pack-${{ matrix.source }}
+          path: pack.enc
+          retention-days: 1
+          compression-level: 0
