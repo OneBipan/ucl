@@ -1,0 +1,98 @@
+name: produce
+# UCL stage 2: one parallel job per planned source. Evidence pack (from the analyze run) + the decider's answer
+# -> validated plans -> render -> objective QA. Footage is re-fetched only for the files the plans use.
+# Outputs are encrypted 1-day artifacts. Nothing is published.
+on:
+  workflow_dispatch:
+    inputs:
+      job:
+        description: job name (jobs/<job>.json.enc + jobs/<job>_plans.json.enc)
+        required: true
+        default: round1
+permissions:
+  contents: read
+  actions: read
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      items: ${{ steps.s.outputs.items }}
+      run: ${{ steps.s.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: jobs
+      - id: s
+        env:
+          UCL_KEY: ${{ secrets.UCL_KEY }}
+        run: |
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:UCL_KEY -in "jobs/${{ inputs.job }}_plans.json.enc" > /tmp/p.json
+          python3 -c "import json; d=json.load(open('/tmp/p.json')); print('items=' + json.dumps([{'i': i, 'source': x['source'], 'fid': x['fid']} for i, x in enumerate(d['items'])])); print('run=' + d['analyze_run'])" >> "$GITHUB_OUTPUT"
+  produce:
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        item: ${{ fromJson(needs.plan.outputs.items) }}
+    env:
+      OUT: ${{ github.workspace }}/../out
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.lock
+      - name: Restore tool cache
+        uses: actions/cache@v4
+        with:
+          path: ~/ucl-cache
+          key: ucl-tools-v2-${{ hashFiles('requirements.lock') }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: pack-${{ matrix.item.source }}
+          run-id: ${{ needs.plan.outputs.run }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/packdl
+      - name: Decrypt engine, job, pack, answer
+        env:
+          UCL_KEY: ${{ secrets.UCL_KEY }}
+        run: |
+          mkdir -p "$OUT/logs" "$RUNNER_TEMP/src" "$RUNNER_TEMP/job"
+          dec(){ openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:UCL_KEY -in "$1" -out "$2"; }
+          bash .github/engine.sh
+          dec "jobs/${{ inputs.job }}.json.enc" "$RUNNER_TEMP/job.json"
+          dec "jobs/${{ inputs.job }}_plans.json.enc" "$RUNNER_TEMP/plans.json"
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:UCL_KEY -in "$RUNNER_TEMP/packdl/pack.enc" | tar xz -C "$RUNNER_TEMP/job"
+          python3 -c "import json,sys; d=json.load(open('$RUNNER_TEMP/plans.json'))['items'][${{ matrix.item.i }}]; json.dump(d['answer'], open('$RUNNER_TEMP/answer.json','w')); open('$RUNNER_TEMP/profile.txt','w').write(d.get('profile',''))"
+          for f in sources/*.enc; do b=$(basename "$f" .enc); case "$b" in ${{ matrix.item.source }}*|s9_int_funded.mp4) ;; *) continue;; esac; dec "$f" "$RUNNER_TEMP/src/$b"; done
+      - name: Install
+        run: bash "$RUNNER_TEMP/engine/ci/install.sh"
+      - name: Fetch footage (only the planned file)
+        run: |
+          cd "$RUNNER_TEMP/engine"; export UCL_SRC="$RUNNER_TEMP/src"
+          /usr/bin/time -v -o "$OUT/logs/fetch.time" .venv/bin/python ucl/refetch.py "$RUNNER_TEMP/job.json" "${{ matrix.item.source }}" "$RUNNER_TEMP/job" "${{ matrix.item.fid }}" | tee "$OUT/logs/fetch.json"
+      - name: Plan, render, QA
+        run: |
+          cd "$RUNNER_TEMP/engine"; export BULKCLIP_RAPIDOCR_PY="$RUNNER_TEMP/engine/.venv/bin/python"
+          P=$(cat "$RUNNER_TEMP/profile.txt"); PA=""; [ -n "$P" ] && PA="--profile $P"
+          /usr/bin/time -v -o "$OUT/logs/produce.time" .venv/bin/python ucl/produce.py "$RUNNER_TEMP/job" "${{ matrix.item.fid }}" "$RUNNER_TEMP/answer.json" "$OUT/clips" $PA > "$OUT/logs/produce.log" 2>&1; rc=$?
+          grep -v WARN "$OUT/logs/produce.log" | head -40 | cut -c1-200
+          grep -o 'Maximum resident set size.*' "$OUT/logs/produce.time" || true
+          exit $rc
+      - name: Encrypt clips
+        if: always()
+        env:
+          UCL_KEY: ${{ secrets.UCL_KEY }}
+        run: |
+          tar cf - -C "$OUT" . | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:UCL_KEY -out clips.enc
+          ls -la clips.enc | awk '{print "clips " $5 " bytes"}'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: clips-${{ matrix.item.fid }}
+          path: clips.enc
+          retention-days: 1
+          compression-level: 0
