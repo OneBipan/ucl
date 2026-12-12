@@ -29,7 +29,7 @@ jobs:
       - name: Decrypt engine
         env:
           UCL_KEY: ${{ secrets.UCL_KEY }}
-        run: openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:UCL_KEY -in private.tar.gz.enc | tar xz -C "$RUNNER_TEMP"
+        run: bash .github/engine.sh
       - name: Install
         run: bash "$RUNNER_TEMP/engine/ci/install.sh"
       # Fail fast: regression + fidelity tests (seconds, synthetic clips) run before the source fetch and the render.

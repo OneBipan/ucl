@@ -53,7 +53,7 @@ jobs:
         run: |
           mkdir -p "$OUT/logs" "$RUNNER_TEMP/src"
           dec(){ openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:UCL_KEY -in "$1" -out "$2"; }
-          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:UCL_KEY -in private.tar.gz.enc | tar xz -C "$RUNNER_TEMP"
+          bash .github/engine.sh
           dec "jobs/${{ inputs.job }}.json.enc" "$RUNNER_TEMP/job.json"
           for f in sources/*.enc; do b=$(basename "$f" .enc); case "$b" in ${{ matrix.source }}*|s9_int_funded.mp4) ;; *) continue;; esac; dec "$f" "$RUNNER_TEMP/src/$b"; done
           ls "$RUNNER_TEMP/src" | head
@@ -69,10 +69,17 @@ jobs:
           grep -v WARN "$OUT/logs/analyze.log" | tail -30 | cut -c1-200
           grep -o 'Maximum resident set size.*' "$OUT/logs/analyze.time" || true
           exit $rc
-      - name: Keep footage for production
+      - name: Encrypt footage for the cache
+        env:
+          UCL_KEY: ${{ secrets.UCL_KEY }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/fcache"
+          tar cf - -C "$RUNNER_TEMP/job" footage | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:UCL_KEY -out "$RUNNER_TEMP/fcache/footage.tar.enc"
+          rm -rf "$RUNNER_TEMP/job/footage"
+      - name: Keep encrypted footage for production
         uses: actions/cache/save@v4
         with:
-          path: ${{ runner.temp }}/job/footage
+          path: ${{ runner.temp }}/fcache
           key: ucl-src-${{ inputs.job }}-${{ matrix.source }}-${{ github.run_id }}
       - name: Encrypt evidence pack
         if: always()
