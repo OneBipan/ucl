@@ -7,7 +7,7 @@ permissions:
 jobs:
   controls:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 12
     env:
       OUT: ${{ github.workspace }}/../out
     steps:
@@ -31,7 +31,16 @@ jobs:
           openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:UCL_KEY -in reference.enc -out "$RUNNER_TEMP/approved.mp4"
       - name: Install
         run: bash "$RUNNER_TEMP/engine/ci/install.sh"
+      - name: Fast checks (compile, unit tests, every fixture command on a 2 s synthetic clip)
+        run: |
+          cd "$RUNNER_TEMP/engine"
+          .venv/bin/python -m py_compile ucl/*.py ci/*.py
+          .venv/bin/python ci/unit_qa.py "$OUT/logs/unit.json" > "$OUT/logs/unit.log" 2>&1; rc=$?; tail -1 "$OUT/logs/unit.log"; [ $rc -eq 0 ] || exit $rc
+          ffmpeg -v error -f lavfi -i testsrc2=s=1080x1920:r=30:d=2 -f lavfi -i sine=d=2 -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac -shortest "$RUNNER_TEMP/syn.mp4"
+          .venv/bin/python ci/qa_controls.py "$RUNNER_TEMP/syn.mp4" dev/reference/karma_lake/qa_manifest.json "$RUNNER_TEMP/pf" --preflight 2> "$OUT/logs/preflight.err"
       - name: Positive and negative controls
+        env:
+          QA_DEADLINE_S: "420"
         run: |
           cd "$RUNNER_TEMP/engine"
           /usr/bin/time -v -o "$OUT/logs/controls.time" .venv/bin/python ci/qa_controls.py "$RUNNER_TEMP/approved.mp4" dev/reference/karma_lake/qa_manifest.json "$OUT/controls" 2> "$OUT/logs/controls.err"; rc=$?

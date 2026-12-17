@@ -96,17 +96,35 @@ jobs:
           echo "produce rc $rc; verification: $(grep -o '"verification": "[A-Z ]*"' "$OUT/logs/produce.log" | sort | uniq -c | tr '\n' ' ')"
           grep -o 'Maximum resident set size.*' "$OUT/logs/produce.time" || true
           exit $rc
-      - name: Encrypt clips
+      - name: Package (only verified PASS with matching hash reaches preview)
+        if: always()
+        run: |
+          cd "$RUNNER_TEMP/engine"
+          mkdir -p "$OUT/clips"
+          .venv/bin/python ucl/package.py "$OUT/clips"
+      - name: Encrypt preview and diagnostics separately
         if: always()
         env:
           UCL_KEY: ${{ secrets.UCL_KEY }}
         run: |
-          tar cf - -C "$OUT" . | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:UCL_KEY -out clips.enc
-          ls -la clips.enc | awk '{print "clips " $5 " bytes"}'
+          mkdir -p "$OUT/clips/preview"
+          # preview: only files package.py placed in preview/ (plus its index); built only when every earlier step succeeded
+          if [ "${{ job.status }}" = "success" ]; then
+            tar cf - -C "$OUT/clips" preview package.json | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:UCL_KEY -out preview.enc
+          fi
+          # diagnostics: reports, logs, review/ and diagnostics/ media; never preview/
+          tar cf - -C "$OUT" --exclude=clips/preview . | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:UCL_KEY -out diagnostics.enc
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: preview-${{ matrix.item.fid }}
+          path: preview.enc
+          retention-days: 1
+          compression-level: 0
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: clips-${{ matrix.item.fid }}
-          path: clips.enc
+          name: diagnostics-${{ matrix.item.fid }}
+          path: diagnostics.enc
           retention-days: 1
           compression-level: 0
