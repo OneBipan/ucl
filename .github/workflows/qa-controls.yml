@@ -1,0 +1,54 @@
+name: qa-controls
+# Proof that verification works: the approved clip must PASS, each deliberately broken copy must be caught by the
+# intended check, planned effects with a specific exception must still PASS. One job, no retries. Results encrypted.
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  controls:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      OUT: ${{ github.workspace }}/../out
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.lock
+      - name: Restore tool cache
+        uses: actions/cache@v4
+        with:
+          path: ~/ucl-cache
+          key: ucl-tools-v2-${{ hashFiles('requirements.lock') }}
+      - name: Decrypt engine and approved reference
+        env:
+          UCL_KEY: ${{ secrets.UCL_KEY }}
+        run: |
+          mkdir -p "$OUT/logs"
+          bash .github/engine.sh
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:UCL_KEY -in reference.enc -out "$RUNNER_TEMP/approved.mp4"
+      - name: Install
+        run: bash "$RUNNER_TEMP/engine/ci/install.sh"
+      - name: Positive and negative controls
+        run: |
+          cd "$RUNNER_TEMP/engine"
+          /usr/bin/time -v -o "$OUT/logs/controls.time" .venv/bin/python ci/qa_controls.py "$RUNNER_TEMP/approved.mp4" dev/reference/karma_lake/qa_manifest.json "$OUT/controls" 2> "$OUT/logs/controls.err"; rc=$?
+          grep -o 'Maximum resident set size.*' "$OUT/logs/controls.time" || true
+          rm -f "$OUT"/controls/*.mp4
+          exit $rc
+      - name: Encrypt results
+        if: always()
+        env:
+          UCL_KEY: ${{ secrets.UCL_KEY }}
+        run: |
+          rm -f "$OUT"/controls/*.mp4
+          tar czf - -C "$OUT" . | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:UCL_KEY -out results.enc
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qa-controls
+          path: results.enc
+          retention-days: 1
+          compression-level: 0

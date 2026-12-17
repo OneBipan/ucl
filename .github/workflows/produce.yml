@@ -25,8 +25,10 @@ jobs:
       - id: s
         env:
           UCL_KEY: ${{ secrets.UCL_KEY }}
+          JOB: ${{ inputs.job }}
         run: |
-          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:UCL_KEY -in "jobs/${{ inputs.job }}_plans.json.enc" > /tmp/p.json
+          case "$JOB" in *[!A-Za-z0-9_-]*|"") echo "bad job name"; exit 1;; esac
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:UCL_KEY -in "jobs/${JOB}_plans.json.enc" > /tmp/p.json
           python3 -c "import json; d=json.load(open('/tmp/p.json')); print('items=' + json.dumps([{'i': i, 'source': x['source'], 'fid': x['fid']} for i, x in enumerate(d['items'])])); print('run=' + d['analyze_run'])" >> "$GITHUB_OUTPUT"
   produce:
     needs: plan
@@ -59,27 +61,39 @@ jobs:
       - name: Decrypt engine, job, pack, answer
         env:
           UCL_KEY: ${{ secrets.UCL_KEY }}
+          JOB: ${{ inputs.job }}
+          SRC_ID: ${{ matrix.item.source }}
+          ITEM: ${{ matrix.item.i }}
         run: |
+          case "$JOB$SRC_ID$ITEM" in *[!A-Za-z0-9_-]*) echo "bad name"; exit 1;; esac
           mkdir -p "$OUT/logs" "$RUNNER_TEMP/src" "$RUNNER_TEMP/job"
           dec(){ openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:UCL_KEY -in "$1" -out "$2"; }
           bash .github/engine.sh
-          dec "jobs/${{ inputs.job }}.json.enc" "$RUNNER_TEMP/job.json"
-          dec "jobs/${{ inputs.job }}_plans.json.enc" "$RUNNER_TEMP/plans.json"
+          dec "jobs/$JOB.json.enc" "$RUNNER_TEMP/job.json"
+          dec "jobs/${JOB}_plans.json.enc" "$RUNNER_TEMP/plans.json"
           openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:UCL_KEY -in "$RUNNER_TEMP/packdl/pack.enc" | tar xz -C "$RUNNER_TEMP/job"
-          python3 -c "import json,sys; d=json.load(open('$RUNNER_TEMP/plans.json'))['items'][${{ matrix.item.i }}]; json.dump(d['answer'], open('$RUNNER_TEMP/answer.json','w')); open('$RUNNER_TEMP/profile.txt','w').write(d.get('profile',''))"
-          for f in sources/*.enc; do b=$(basename "$f" .enc); case "$b" in ${{ matrix.item.source }}*|s9_int_funded.mp4) ;; *) continue;; esac; dec "$f" "$RUNNER_TEMP/src/$b"; done
+          python3 -c "import json,sys; d=json.load(open('$RUNNER_TEMP/plans.json'))['items'][$ITEM]; json.dump(d['answer'], open('$RUNNER_TEMP/answer.json','w')); open('$RUNNER_TEMP/profile.txt','w').write(d.get('profile',''))"
+          need=$(python3 -c "import json,os,sys; j=json.load(open(sys.argv[1])); print(' '.join(os.path.basename(s['path']) for s in j['sources'] if s['id']==sys.argv[2] and s.get('path')))" "$RUNNER_TEMP/job.json" "$SRC_ID")
+          for b in $need; do [ -f "sources/$b.enc" ] && dec "sources/$b.enc" "$RUNNER_TEMP/src/$b"; done
+          echo "source files decrypted: $(ls "$RUNNER_TEMP/src" | wc -l)"
       - name: Install
         run: bash "$RUNNER_TEMP/engine/ci/install.sh"
       - name: Fetch footage (only the planned file)
+        env:
+          SRC_ID: ${{ matrix.item.source }}
+          FID: ${{ matrix.item.fid }}
         run: |
+          case "$FID" in *[!A-Za-z0-9_.-]*) echo "bad fid"; exit 1;; esac
           cd "$RUNNER_TEMP/engine"; export UCL_SRC="$RUNNER_TEMP/src"
-          /usr/bin/time -v -o "$OUT/logs/fetch.time" .venv/bin/python ucl/refetch.py "$RUNNER_TEMP/job.json" "${{ matrix.item.source }}" "$RUNNER_TEMP/job" "${{ matrix.item.fid }}" | tee "$OUT/logs/fetch.json"
-      - name: Plan, render, QA
+          /usr/bin/time -v -o "$OUT/logs/fetch.time" .venv/bin/python ucl/refetch.py "$RUNNER_TEMP/job.json" "$SRC_ID" "$RUNNER_TEMP/job" "$FID" > "$OUT/logs/fetch.json"; echo "fetch rc $?"
+      - name: Plan, render, verify
+        env:
+          FID: ${{ matrix.item.fid }}
         run: |
           cd "$RUNNER_TEMP/engine"; export BULKCLIP_RAPIDOCR_PY="$RUNNER_TEMP/engine/.venv/bin/python"
           P=$(cat "$RUNNER_TEMP/profile.txt"); PA=""; [ -n "$P" ] && PA="--profile $P"
-          /usr/bin/time -v -o "$OUT/logs/produce.time" .venv/bin/python ucl/produce.py "$RUNNER_TEMP/job" "${{ matrix.item.fid }}" "$RUNNER_TEMP/answer.json" "$OUT/clips" $PA > "$OUT/logs/produce.log" 2>&1; rc=$?
-          grep -v WARN "$OUT/logs/produce.log" | head -40 | cut -c1-200
+          /usr/bin/time -v -o "$OUT/logs/produce.time" .venv/bin/python ucl/produce.py "$RUNNER_TEMP/job" "$FID" "$RUNNER_TEMP/answer.json" "$OUT/clips" $PA > "$OUT/logs/produce.log" 2>&1; rc=$?
+          echo "produce rc $rc; verification: $(grep -o '"verification": "[A-Z ]*"' "$OUT/logs/produce.log" | sort | uniq -c | tr '\n' ' ')"
           grep -o 'Maximum resident set size.*' "$OUT/logs/produce.time" || true
           exit $rc
       - name: Encrypt clips
