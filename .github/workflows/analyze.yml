@@ -84,7 +84,7 @@ jobs:
         env:
           UCL_KEY: ${{ secrets.UCL_KEY }}
         run: |
-          cp -r "$OUT/logs" "$RUNNER_TEMP/job/logs" 2>/dev/null || mkdir -p "$RUNNER_TEMP/job"
+          mkdir -p "$RUNNER_TEMP/job"; cp -r "$OUT/logs" "$RUNNER_TEMP/job/logs" 2>/dev/null || true
           tar czf - -C "$RUNNER_TEMP/job" --exclude=./footage . | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:UCL_KEY -out pack.enc
           ls -la pack.enc | awk '{print "pack " $5 " bytes"}'
       - uses: actions/upload-artifact@v4
