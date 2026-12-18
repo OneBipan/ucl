@@ -13,6 +13,10 @@ on:
         description: Maximum clips per worker (1–20)
         required: true
         default: "3"
+      stage:
+        description: "sheets = plans + pre-render beat sheets (no render); render = full render + QA"
+        required: true
+        default: sheets
 permissions:
   contents: read
   actions: read
@@ -97,21 +101,32 @@ jobs:
           echo "source files decrypted: $(ls "$RUNNER_TEMP/src" | wc -l)"
       - name: Install
         run: bash "$RUNNER_TEMP/engine/ci/install.sh"
-      - name: Fetch footage (only the planned file)
+      - name: Fetch footage (only the planned intervals; twitch windows as before)
         env:
           SRC_ID: ${{ matrix.item.source }}
           FID: ${{ matrix.item.fid }}
         run: |
           case "$FID" in *[!A-Za-z0-9_.-]*) echo "bad fid"; exit 1;; esac
           cd "$RUNNER_TEMP/engine"; export UCL_SRC="$RUNNER_TEMP/src"
-          /usr/bin/time -v -o "$OUT/logs/fetch.time" .venv/bin/python ucl/refetch.py "$RUNNER_TEMP/job.json" "$SRC_ID" "$RUNNER_TEMP/job" "$FID" > "$OUT/logs/fetch.json"
-          python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["files"] and all(x[2] != "missing" for x in d["files"]), "missing footage"' "$OUT/logs/fetch.json"
+          kind=$(python3 -c "import json,sys; j=json.load(open(sys.argv[1])); print(next(s['kind'] for s in j['sources'] if s['id']==sys.argv[2]))" "$RUNNER_TEMP/job.json" "$SRC_ID")
+          echo "$kind" > "$RUNNER_TEMP/kind.txt"
+          if [ "$kind" = "ytdlp" ]; then
+            /usr/bin/time -v -o "$OUT/logs/fetch.time" .venv/bin/python ucl/sections.py fetch "$RUNNER_TEMP/job.json" "$SRC_ID" "$RUNNER_TEMP/job" "$FID" "$RUNNER_TEMP/answer.json" "$RUNNER_TEMP/sec" > "$OUT/logs/fetch.json"
+            cp "$RUNNER_TEMP/sec/sections.json" "$OUT/logs/sections.json"
+          else
+            /usr/bin/time -v -o "$OUT/logs/fetch.time" .venv/bin/python ucl/refetch.py "$RUNNER_TEMP/job.json" "$SRC_ID" "$RUNNER_TEMP/job" "$FID" > "$OUT/logs/fetch.json"
+            python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["files"] and all(x[2] != "missing" for x in d["files"]), "missing footage"' "$OUT/logs/fetch.json"
+          fi
       - name: Plan, render, verify
         env:
           FID: ${{ matrix.item.fid }}
+          START: ${{ matrix.item.start }}
+          STAGE: ${{ inputs.stage }}
         run: |
           cd "$RUNNER_TEMP/engine"; export BULKCLIP_RAPIDOCR_PY="$RUNNER_TEMP/engine/.venv/bin/python"
-          P=$(cat "$RUNNER_TEMP/profile.txt"); PA=""; [ -n "$P" ] && PA="--profile $P"
+          P=$(cat "$RUNNER_TEMP/profile.txt"); PA="--index-offset $START"; [ -n "$P" ] && PA="$PA --profile $P"
+          [ "$(cat "$RUNNER_TEMP/kind.txt")" = "ytdlp" ] && PA="$PA --sections $RUNNER_TEMP/sec/sections.json"
+          [ "$STAGE" = "sheets" ] && PA="$PA --sheets-only"
           /usr/bin/time -v -o "$OUT/logs/produce.time" .venv/bin/python ucl/produce.py "$RUNNER_TEMP/job" "$FID" "$RUNNER_TEMP/answer.json" "$OUT/clips" $PA > "$OUT/logs/produce.log" 2>&1; rc=$?
           echo "produce rc $rc; verification: $(grep -o '"verification": "[A-Z ]*"' "$OUT/logs/produce.log" | sort | uniq -c | tr '\n' ' ')"
           grep -o 'Maximum resident set size.*' "$OUT/logs/produce.time" || true
