@@ -9,6 +9,10 @@ on:
         description: job name (jobs/<job>.json.enc + jobs/<job>_plans.json.enc)
         required: true
         default: round1
+      per_worker:
+        description: Maximum clips per worker (1–20)
+        required: true
+        default: "3"
 permissions:
   contents: read
   actions: read
@@ -26,16 +30,29 @@ jobs:
         env:
           UCL_KEY: ${{ secrets.UCL_KEY }}
           JOB: ${{ inputs.job }}
+          PER_WORKER: ${{ inputs.per_worker }}
         run: |
           case "$JOB" in *[!A-Za-z0-9_-]*|"") echo "bad job name"; exit 1;; esac
           openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:UCL_KEY -in "jobs/${JOB}_plans.json.enc" > /tmp/p.json
-          python3 -c "import json; d=json.load(open('/tmp/p.json')); print('items=' + json.dumps([{'i': i, 'source': x['source'], 'fid': x['fid']} for i, x in enumerate(d['items'])])); print('run=' + d['analyze_run'])" >> "$GITHUB_OUTPUT"
+          python3 - <<'PYCODE' >> "$GITHUB_OUTPUT"
+          import json, os
+          d=json.load(open('/tmp/p.json')); n=int(os.environ['PER_WORKER'])
+          if not 1<=n<=20: raise ValueError('invalid shard size')
+          items=[]
+          for i,x in enumerate(d['items']):
+              clips=x['answer']['clips']
+              for j in range(0,len(clips),n):
+                  items.append(dict(i=i,source=x['source'],fid=x['fid'],start=j,stop=min(j+n,len(clips)),shard=j//n))
+          if not 1<=len(items)<=256: raise ValueError('matrix must contain 1–256 shards')
+          print('items='+json.dumps(items)); print('run='+str(int(d['analyze_run'])))
+          PYCODE
   produce:
     needs: plan
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
       fail-fast: false
+      max-parallel: 20
       matrix:
         item: ${{ fromJson(needs.plan.outputs.items) }}
     env:
@@ -64,6 +81,8 @@ jobs:
           JOB: ${{ inputs.job }}
           SRC_ID: ${{ matrix.item.source }}
           ITEM: ${{ matrix.item.i }}
+          START: ${{ matrix.item.start }}
+          STOP: ${{ matrix.item.stop }}
         run: |
           case "$JOB$SRC_ID$ITEM" in *[!A-Za-z0-9_-]*) echo "bad name"; exit 1;; esac
           mkdir -p "$OUT/logs" "$RUNNER_TEMP/src" "$RUNNER_TEMP/job"
@@ -72,7 +91,7 @@ jobs:
           dec "jobs/$JOB.json.enc" "$RUNNER_TEMP/job.json"
           dec "jobs/${JOB}_plans.json.enc" "$RUNNER_TEMP/plans.json"
           openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:UCL_KEY -in "$RUNNER_TEMP/packdl/pack.enc" | tar xz -C "$RUNNER_TEMP/job"
-          python3 -c "import json,sys; d=json.load(open('$RUNNER_TEMP/plans.json'))['items'][$ITEM]; json.dump(d['answer'], open('$RUNNER_TEMP/answer.json','w')); open('$RUNNER_TEMP/profile.txt','w').write(d.get('profile',''))"
+          python3 -c "import json,sys; d=json.load(open('$RUNNER_TEMP/plans.json'))['items'][$ITEM]; d['answer']['clips']=d['answer']['clips'][int(sys.argv[1]):int(sys.argv[2])]; json.dump(d['answer'], open('$RUNNER_TEMP/answer.json','w')); open('$RUNNER_TEMP/profile.txt','w').write(d.get('profile',''))" "$START" "$STOP"
           need=$(python3 -c "import json,os,sys; j=json.load(open(sys.argv[1])); print(' '.join(os.path.basename(s['path']) for s in j['sources'] if s['id']==sys.argv[2] and s.get('path')))" "$RUNNER_TEMP/job.json" "$SRC_ID")
           for b in $need; do [ -f "sources/$b.enc" ] && dec "sources/$b.enc" "$RUNNER_TEMP/src/$b"; done
           echo "source files decrypted: $(ls "$RUNNER_TEMP/src" | wc -l)"
@@ -85,7 +104,8 @@ jobs:
         run: |
           case "$FID" in *[!A-Za-z0-9_.-]*) echo "bad fid"; exit 1;; esac
           cd "$RUNNER_TEMP/engine"; export UCL_SRC="$RUNNER_TEMP/src"
-          /usr/bin/time -v -o "$OUT/logs/fetch.time" .venv/bin/python ucl/refetch.py "$RUNNER_TEMP/job.json" "$SRC_ID" "$RUNNER_TEMP/job" "$FID" > "$OUT/logs/fetch.json"; echo "fetch rc $?"
+          /usr/bin/time -v -o "$OUT/logs/fetch.time" .venv/bin/python ucl/refetch.py "$RUNNER_TEMP/job.json" "$SRC_ID" "$RUNNER_TEMP/job" "$FID" > "$OUT/logs/fetch.json"
+          python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["files"] and all(x[2] != "missing" for x in d["files"]), "missing footage"' "$OUT/logs/fetch.json"
       - name: Plan, render, verify
         env:
           FID: ${{ matrix.item.fid }}
@@ -117,14 +137,14 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: success()
         with:
-          name: preview-${{ matrix.item.fid }}
+          name: preview-${{ matrix.item.fid }}-${{ matrix.item.i }}-${{ matrix.item.shard }}
           path: preview.enc
           retention-days: 1
           compression-level: 0
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: diagnostics-${{ matrix.item.fid }}
+          name: diagnostics-${{ matrix.item.fid }}-${{ matrix.item.i }}-${{ matrix.item.shard }}
           path: diagnostics.enc
           retention-days: 1
           compression-level: 0
