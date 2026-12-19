@@ -23,4 +23,14 @@ artifact's `pack.enc`) as `packs/pack-<source>.enc`; `produce.yml` then uses it 
   `face_detection_yunet_2023mar.onnx` (OpenCV Zoo, sha256-checked) into the same cache. Haar cascade, caption fonts and
   Noto Color Emoji are files inside the engine.
 - Each run records versions in `logs/env.txt` and model status in `logs/models.log` (diagnostics artifact).
+- Framing trial only (`.github/workflows/framing-trial.yml`, manual dispatch, helper scripts in `ci/oss/`; not used by produce):
+  - docling-project/ScreenParser (Apache-2.0): YOLO11-L weights `best.pt` from Hugging Face revision `f029e565`
+    (sha256 `dbcb4f58…ab88` checked), run with ultralytics 8.4.249 on torch 2.14.1+cpu / torchvision 0.29.1+cpu
+    (PyTorch CPU index) + opencv-python-headless, in a separate venv. Weights and pip wheels cached in `~/oss-cache`.
+  - osbytes/reelsaw (AGPL-3.0): source at tag v0.60.2 (`4a7b438`), shallow-fetched; Node 24 (`actions/setup-node@v4`),
+    pnpm 11.17.0 via corepack, `pnpm install --frozen-lockfile --filter @reelsaw/server...` (pnpm store cached in
+    `~/.pnpm-store`); YuNet 2026may + PP-OCRv4 det ONNX models with reelsaw's own sha256 pins. Run through `tsx` with
+    `ci/oss/ucl-frame.ts` (layout decision + reelsaw `layoutFilter` render, no database, no LLM). The GHCR image is not
+    used: it ships only the minified server bundle, without the eval/sample tools.
+  - Both caches: `actions/cache` key `oss-trial-v1-<reelsaw sha>-<ScreenParser rev>-<torch>-<ultralytics>`.
 Bench summaries: `docs/bench/README.md`.
