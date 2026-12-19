@@ -35,6 +35,8 @@ jobs:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: requirements.lock
+      - name: Unit tests (framing router, stdlib only)
+        run: python3 -m unittest discover -s framing/tests -t . -v 2>&1 | tail -20
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
@@ -83,7 +85,7 @@ jobs:
           t0=$(date +%s); C=~/oss-cache; mkdir -p $C
           python -m venv "$RUNNER_TEMP/sp"
           "$RUNNER_TEMP/sp/bin/pip" install -q --cache-dir $C/pip --index-url https://download.pytorch.org/whl/cpu "torch==$TORCH" "torchvision==$TORCHVISION"
-          "$RUNNER_TEMP/sp/bin/pip" install -q --cache-dir $C/pip "ultralytics==$ULTRALYTICS" opencv-python-headless
+          "$RUNNER_TEMP/sp/bin/pip" install -q --cache-dir $C/pip -c "$GITHUB_WORKSPACE/ci/oss/constraints-screenparser.txt" "ultralytics==$ULTRALYTICS" opencv-python-headless
           [ -s $C/screenparser.pt ] || curl -fsSL --retry 3 -o $C/screenparser.pt "https://huggingface.co/docling-project/ScreenParser/resolve/$SP_REV/best.pt"
           echo "$SP_SHA256  $C/screenparser.pt" | sha256sum -c -
           "$RUNNER_TEMP/sp/bin/pip" freeze | grep -iE "^(torch|torchvision|ultralytics|opencv|numpy)" > "$OUT/logs/sp_env.txt"
@@ -123,6 +125,11 @@ jobs:
           done < "$OUT/trial_plan.clips.txt"
           echo "reelsaw run $(( $(date +%s)-t0 ))s" | tee -a "$OUT/logs/times.txt"
           exit $rc
+      - name: Framing router (classifier -> facecam_screen method / marked fallbacks -> handoff) + phone stills
+        if: always()
+        run: |
+          FID=$(cat "$RUNNER_TEMP/fid")
+          "$RUNNER_TEMP/engine/.venv/bin/python" -m framing.run "$OUT/trial_plan.json" "$OUT/stills" "$OUT/screenparser" "$OUT/reelsaw" "$RUNNER_TEMP/job/cache/${FID}_words.json" "$OUT/framing" 2>&1 | tee "$OUT/logs/framing.log"
       - name: Encrypt results
         if: always()
         env:

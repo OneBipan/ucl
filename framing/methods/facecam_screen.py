@@ -1,0 +1,116 @@
+"""facecam_screen: a streamer camera picture over a screen (browser, chart, game UI, ...), anywhere in the frame.
+Owner rules (2026-12-19):
+ 1. the cam is detected per shot (live face inside a picture box), never assumed in a corner; a cam that moves inside a
+    shot lowers confidence (the shot should be split upstream);
+ 2. the cam panel is fixed on top; only the lower screen window moves, by smooth pans (no zoom: constant window size);
+ 3. what the person watches or talks about stays whole: an embedded video in view is a must-keep target; transcript cue
+    words pick between video and text targets;
+ 4. lower window at NATIVE scale (no enlargement), 1080 px wide, starting at the target's left edge, as little sidebar as
+    the target allows.
+Input: Shot (samples with ScreenParser regions + live faces, words). Output: FramingResult (layout cam_top_window)."""
+from ..interface import Box, FramingResult, Keyframe, OUT_W, OUT_H
+from ..classify import cam_box
+
+WATCH_CUES = {"video", "watch", "watching", "look", "looking", "clip", "see", "this", "that", "footage", "play", "playing",
+              "replay", "chart", "graph", "picture", "photo", "image", "post", "tweet", "read", "says"}
+VIDEO_CUES = {"video", "watch", "watching", "clip", "footage", "play", "playing", "replay"}
+PAN_PX_S = 600          # max pan speed of the lower window
+MIN_MOVE = 0.6          # s, shortest eased move
+MAX_CAM_FRAC = 0.42
+HOLD_PX = 24            # dead zone: a target within this of the held window does not move it     # cam panel at most this share of the output height
+
+
+def _median_box(boxes):
+    m = lambda v: sorted(v)[len(v) // 2]
+    return Box(m([b.x1 for b in boxes]), m([b.y1 for b in boxes]), m([b.x2 for b in boxes]), m([b.y2 for b in boxes]), "cam")
+
+
+def _overlap(a, b):
+    return max(0, min(a.x2, b.x2) - max(a.x1, b.x1)) * max(0, min(a.y2, b.y2) - max(a.y1, b.y1))
+
+
+def _cues(words, t, span=3.0):
+    return {w["w"].lower().strip(".,!?\"'") for w in words if t - span <= w["s"] <= t + span}
+
+
+def pick_target(sample, cam, words, W, H):
+    """-> (target Box or None, must_keep Box list, why). Regions overlapping the cam are not content."""
+    # the cam picture itself (or a box inside it) is not content; a big page box that merely covers the cam still is
+    cont = [r for r in sample.regions if not (cam and _overlap(r, cam) > 0.6 * r.area())]
+    vids = [r for r in cont if r.label == "Video" and r.w >= 120]
+    pics = [r for r in cont if r.label in ("Image", "Video") and r.w >= 300 and r.h >= 0.25 * H]
+    cues = _cues(words, sample.t)
+    if vids and (cues & VIDEO_CUES or len(vids) == 1):
+        v = max(vids, key=lambda r: r.area()); return v, vids, f"embedded video (cue: {sorted(cues & VIDEO_CUES) or 'only video in view'})"
+    if pics:
+        p = min(pics, key=lambda r: r.w)       # narrowest wide picture = the post column / the embedded picture
+        return p, vids, "post column / picture (narrowest wide Image/Video box)"
+    texts = [r for r in cont if r.label in ("Text", "Heading")]     # nav entries come back as List Item/Link: not content
+    if texts:
+        # densest text column: group by left edge (within 80 px), keep the group with most text area
+        groups = []
+        for r in sorted(texts, key=lambda r: r.x1):
+            if groups and r.x1 - groups[-1][0].x1 <= 80: groups[-1].append(r)
+            else: groups.append([r])
+        groups = [g for g in groups if max(r.x2 for r in g) - min(r.x1 for r in g) >= 250 and len(g) >= 3]
+        if not groups: return None, vids, "text boxes too sparse/narrow for a column"
+        g = max(groups, key=lambda g: sum(r.area() for r in g))
+        return Box(min(r.x1 for r in g), min(r.y1 for r in g), max(r.x2 for r in g), max(r.y2 for r in g), "TextColumn"), vids, "densest text column"
+    return None, vids, "no content region"
+
+
+def frame(shot, footage_type="facecam_screen", **ctx):
+    W, H = shot.W, shot.H; why = []; conf = 1.0
+    found = [c for c in (cam_box(s, W, H) for s in shot.samples) if c]
+    if found:
+        cam = _median_box(found)
+        drift = max(max(abs(c.x1 - cam.x1), abs(c.y1 - cam.y1)) for c in found)
+        why.append(f"cam {int(cam.x1)},{int(cam.y1)}-{int(cam.x2)},{int(cam.y2)} found in {len(found)}/{len(shot.samples)} samples")
+        if drift > 0.05 * W: conf -= 0.3; why.append(f"cam moves {drift:.0f} px inside the shot: split the shot")
+        if len(found) < len(shot.samples) / 2: conf -= 0.2
+    else:
+        faces = [f for s in shot.samples for f in s.faces]
+        if not faces:
+            return FramingResult("facecam_screen", footage_type, "cam_top_window", 0.2, reasons=["no live face: no cam"])
+        f = _median_box(faces); fh = f.h * 3.2; fw = fh * 16 / 9
+        cam = Box(max(0, f.cx - fw / 2), max(0, f.cy - fh / 2), min(W, f.cx + fw / 2), min(H, f.cy + fh / 2), "cam_face_crop")
+        conf -= 0.45; why.append("no picture box around the face: face-sized 16:9 cam crop")
+    cam_h = min(round(OUT_W * cam.h / max(cam.w, 1)), round(MAX_CAM_FRAC * OUT_H))
+    ww, wh = min(OUT_W, W), min(H, OUT_H - cam_h)
+    keys, targets, prev = [], [], None
+    for s in shot.samples:
+        tgt, must, twhy = pick_target(s, cam, shot.words, W, H)
+        if tgt is None:
+            x = prev.x if prev else max(0, min(W - ww, int(cam.x2) if cam.x2 + ww <= W else int((W - ww) / 2)))
+            y = prev.y if prev else 0; conf -= 0.15 / max(1, len(shot.samples)) * 3; why.append(f"t={s.t:.1f}: {twhy}")
+        else:
+            keep = [tgt] + [v for v in must if v is not tgt]
+            x1, x2 = min(b.x1 for b in keep), max(b.x2 for b in keep)
+            if x2 - x1 > ww:                       # cannot keep all whole at native scale: keep the target itself
+                keep = [tgt]; x1, x2 = tgt.x1, tgt.x2
+                if must and any(v is not tgt for v in must): why.append(f"t={s.t:.1f}: not every video fits; kept target")
+            wide = x2 - x1 > ww
+            if wide: conf -= 0.5; why.append(f"t={s.t:.1f}: target {x2 - x1:.0f} px wider than the window (no zoom allowed)")
+            x = int(max(0, min(W - ww, x1)))       # owner rule: start at the target's left edge
+            if not wide and x + ww < x2: x = int(max(0, min(W - ww, x2 - ww)))
+            y1, y2 = min(b.y1 for b in keep), max(b.y2 for b in keep)
+            y = int(max(0, min(H - wh, y1 - 0.02 * H))) if y2 - y1 <= wh else int(max(0, min(H - wh, y1)))
+            if y2 - y1 > wh: conf -= 0.1; why.append(f"t={s.t:.1f}: target taller than the window, top kept")
+            # dead zone: hold when the previous window still keeps everything whole
+            if prev and prev.x <= x1 + HOLD_PX and prev.x + ww >= min(x2, x1 + ww) - HOLD_PX and prev.y <= y1 + HOLD_PX and prev.y + wh >= min(y2, y1 + wh) - HOLD_PX:
+                x, y = prev.x, prev.y
+            targets.append({"t": s.t, "box": [int(tgt.x1), int(tgt.y1), int(tgt.x2), int(tgt.y2)], "label": tgt.label, "why": twhy})
+        k = Keyframe(round(s.t, 2), x, y)
+        if prev is None:
+            keys.append(k)
+        elif (k.x, k.y) != (prev.x, prev.y):
+            dur = max(MIN_MOVE, max(abs(k.x - prev.x), abs(k.y - prev.y)) / PAN_PX_S)
+            ts = max(keys[-1].t, k.t - dur)        # ease from ts to t: arrive when the beat starts
+            if ts > keys[-1].t: keys.append(Keyframe(round(ts, 2), prev.x, prev.y))
+            if k.t - ts < dur * 0.99: why.append(f"t={k.t:.1f}: pan faster than {PAN_PX_S} px/s (beats too close)"); conf -= 0.05
+            keys.append(k)
+        prev = k
+    if cam and _overlap(Box(keys[0].x, keys[0].y, keys[0].x + ww, keys[0].y + wh), cam) > 0.1 * cam.area():
+        why.append("window shows part of the cam picture again"); conf -= 0.05
+    return FramingResult("facecam_screen", footage_type, "cam_top_window", round(max(0.0, min(1.0, conf)), 2), cam=cam,
+                         cam_h=cam_h, window={"w": ww, "h": wh}, path=keys, targets=targets, reasons=why)

@@ -1,0 +1,9 @@
+# resolved on the runner in run 50499095722 (2026-12-19); torch/torchvision from https://download.pytorch.org/whl/cpu
+torch==2.14.1+cpu
+torchvision==0.29.1+cpu
+ultralytics==8.4.249
+ultralytics-thop==2.2.6
+ultralytics-platform==0.2.13
+numpy==2.5.5
+opencv-python==5.1.0.95
+opencv-python-headless==5.1.0.95

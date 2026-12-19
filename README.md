@@ -32,5 +32,10 @@ artifact's `pack.enc`) as `packs/pack-<source>.enc`; `produce.yml` then uses it 
     `~/.pnpm-store`); YuNet 2026may + PP-OCRv4 det ONNX models with reelsaw's own sha256 pins. Run through `tsx` with
     `ci/oss/ucl-frame.ts` (layout decision + reelsaw `layoutFilter` render, no database, no LLM). The GHCR image is not
     used: it ships only the minified server bundle, without the eval/sample tools.
+  - Scene cuts, face tracking and text detection in the trial come from reelsaw's own modules (ffmpeg scene scores,
+    YuNet + its tracker, PP-OCRv4 det); no separate PySceneDetect install is needed for it.
+  - Framing router `framing/` (classifier, method registry, `facecam_screen` method, marked fallbacks, agent handoff,
+    tests; doc `framing/README.md`): pure Python stdlib, plus Pillow from the engine venv for the phone stills. Tests run
+    first in `framing-trial.yml`. Exact ScreenParser-side versions: `ci/oss/constraints-screenparser.txt`.
   - Both caches: `actions/cache` key `oss-trial-v1-<reelsaw sha>-<ScreenParser rev>-<torch>-<ultralytics>`.
 Bench summaries: `docs/bench/README.md`.

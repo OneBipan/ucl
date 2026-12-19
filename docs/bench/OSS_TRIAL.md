@@ -64,3 +64,11 @@ into the engine. ScreenParser weights Apache-2.0, but **ultralytics is AGPL-3.0*
   video regions. If kept, test the ONNX export to drop ultralytics/torch.
 - Post/video window: keep our own detection (page columns from vertical edges/whitespace + OCR text + motion for playing
   video), transcript words to pick the target, window at native scale per the owner rule, fixed cam panel on top.
+
+## Router added after the run (committed, tests 13/13 locally, NOT yet run on GitHub)
+`framing/` (see `framing/README.md`): per-shot classifier -> method registry (one `frame()` interface) -> FramingResult ->
+agent handoff below 0.6. Only `facecam_screen` is a real method; all other types route to a marked fallback
+(`reelsaw:<layout>` or `existing:engine_auto`). Replayed locally on this run's boxes/decisions (no footage re-fetched):
+7 shots, all classified facecam_screen; c1 window at x 629 (reply GIF kept whole, post text edge clipped ~13 px, conf 1.0 —
+a known blind spot), c2 shot 5 at x 616 (post column, conf 0.77), c2 shots 1/3, c3, c4 handed off (ScreenParser gave no
+post box or an over-wide one; no zoom allowed). Next run of framing-trial.yml runs the tests + router on the runner.
