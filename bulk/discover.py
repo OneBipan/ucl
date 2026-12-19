@@ -209,7 +209,7 @@ def discover(words, dur, signals=None, preset=None, timeline=None):
         if len(r["families"]) <= 1 and "chat" not in r["families"]: why.append("one signal family only")
         if not r["compliance"]["ok"]: why += r["compliance"]["flags"]
         r["confidence"] = round(max(0.05, min(0.95, 0.4 + 0.12 * len(r["families"]) + 0.1 * min(3, r["score"] - cfg["floor"]) - (0.4 if not r["compliance"]["ok"] else 0))), 2)
-        r["uncertain"] = bool(why) and r["confidence"] < 0.6
+        r["uncertain"] = (bool(why) and r["confidence"] < 0.6) or not r["compliance"]["ok"]   # a campaign flag always goes to the agent
         r["uncertain_why"] = why
     sel_t = sorted(sel, key=lambda r: r["s"])
     for i, r in enumerate(sel_t, 1): r["id"] = f"D{i:03d}"
