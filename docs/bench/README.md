@@ -19,3 +19,13 @@ edges, profile box only a hint); activity follow with dead zone and smoothing; p
 Plans: the bench 1 agent answer with crops converted to normalised fractions (`jobs/tjr4_plans.json.enc`).
 Known open: caption OCR mask for the source page behind the band (not done); small post text may be hard to read without zoom.
 Results: see the section added after the run.
+
+### Bench 2 results — run 50491216390 (render stage, per_worker 2)
+- success; wall 470 s, runner 769 s, 15 billed min. All rendering, facecam detection, follow and frame checks ran on the runner.
+- 4 clips: 0 PASS, 3 REVIEW, 1 FAIL. FAIL = caption OCR read source-page text behind the band (one critical number missed);
+  REVIEW = cut_edges heuristic on all 4, caption OCR on 2, upper-panel freeze on 1.
+- Crop-basis defect from bench 1 is gone. New defects found by looking at frames: (1) one clip's facecam was detected on an
+  image in the page instead of the streamer's camera (overlay-edge detection trusted over the profile hint); (2) the
+  no-zoom window avoids the facecam only horizontally, so it starts right of the camera column: post text is cut at the
+  left and the page's right sidebar fills ~40 % of the panel; the agent's normalised crop was not used by the window;
+  (3) the pre-render frame check passed all of these.
