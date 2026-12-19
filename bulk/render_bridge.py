@@ -66,7 +66,9 @@ def shots_by_cam(samples, W, H):
 
 
 def install(eng, preset):
-    sys.path.insert(0, eng); sys.path.insert(1, REPO)
+    # engine modules import each other both as packages (ucl.x) and flat (evidence_sheet, verify: ucl/ is on the path when
+    # ucl/produce.py runs as a script), so both roots go on the path (run 50505659678: ModuleNotFoundError evidence_sheet)
+    sys.path.insert(0, eng); sys.path.insert(1, REPO); sys.path.append(os.path.join(eng, "ucl"))   # appended: ucl/framing.py must not shadow framing/
     import numpy as np, cv2
     import ucl.framing as FR, layouts, faces as FD
     from framing.interface import Box, Sample, Shot
