@@ -180,10 +180,10 @@ def main(argv):
     from ucl import produce
     off = set(P.get("graphics_off") or [])          # preset: overlays never drawn (e.g. name_tag badge)
     cstyle = (P.get("captions") or {}).get("style") or "seam_highlight"
-    if cstyle != "seam_highlight":                   # universal caption presets (bulk/caption_styles.py); default untouched
-        import gfx_ass
-        from bulk import caption_styles as CS
-        CS.install(gfx_ass)
+    import gfx_ass                                    # universal caption styles + graphics (bulk/caption_styles.py);
+    from bulk import caption_styles as CS             # a no-op for seam_highlight plans without title_box/quote_line/number_pop
+    CS.install(gfx_ass)
+    if cstyle != "seam_highlight":
         if cstyle in CS.STYLES:
             _r0 = produce.render_one
             def render_one(plan, out, *k, **kw):
