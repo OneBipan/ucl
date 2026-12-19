@@ -4,23 +4,23 @@ usage: study.py <video.mp4> <outdir> <label>
 Writes <outdir>/study.json, measure.json (+_ocr_rows), sheet_1fps.jpg, start_4fps.jpg, end_4fps.jpg, captions_4fps.jpg,
 caption_anim_10fps.jpg. Measures: probe, cuts, zoom/punch (ORB similarity scale between 4 fps frames), layout (horizontal seams +
 Haar faces), caption change times + style (from measure_reference OCR rows at 2 fps), transcript (Parakeet via sherpa-onnx)."""
-import json, os, subprocess, sys, glob
+import json, os, subprocess, sys, glob, time, signal
 import numpy as np, cv2
 from PIL import Image, ImageDraw
 V, OUT, LABEL = sys.argv[1], sys.argv[2], sys.argv[3]
 os.makedirs(OUT, exist_ok=True)
-sh = lambda c: subprocess.run(c, capture_output=True, text=True)
+TM = {}; T0 = time.time()
+def tick(k): TM[k] = round(time.time() - T0, 1); print(LABEL, k, TM[k], flush=True)
+def sh(c, timeout=None):
+    try: return subprocess.run(c, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired: TM.setdefault("timeouts", []).append(c[1][-24:]); return subprocess.CompletedProcess(c, 1, "", "")
 pr = json.loads(sh(["ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", V]).stdout)
 vs = next(s for s in pr["streams"] if s["codec_type"] == "video"); W, H = int(vs["width"]), int(vs["height"])
 dur = float(pr["format"]["duration"])
-# 1. engine measurement tool (cuts, loudness, OCR bands at 2 fps)
-sh([sys.executable, os.path.join(os.path.dirname(__file__), "measure_reference.py"), V, f"{OUT}/measure.json", "--fps", "2"])
-M = json.load(open(f"{OUT}/measure.json"))["measured"] if os.path.exists(f"{OUT}/measure.json") else {}
-rows = json.load(open(f"{OUT}/measure_ocr_rows.json")) if os.path.exists(f"{OUT}/measure_ocr_rows.json") else []
 # 2. 4 fps frames at 360 w
 fd = f"{OUT}/_f"; os.makedirs(fd, exist_ok=True)
 sh(["ffmpeg", "-v", "error", "-i", V, "-vf", "fps=4,scale=360:-2", f"{fd}/%05d.jpg"])
-F = sorted(glob.glob(f"{fd}/*.jpg")); ts = [(i + 0.5) / 4 for i in range(len(F))]
+tick("frames"); F = sorted(glob.glob(f"{fd}/*.jpg")); ts = [(i + 0.5) / 4 for i in range(len(F))]
 def sheet(idx, path, cols=8, title=""):
     idx = [i for i in idx if 0 <= i < len(F)]
     if not idx: return None
@@ -43,7 +43,12 @@ for p in F:
             if A is not None and inl is not None and inl.sum() > 15: s = float(np.hypot(A[0, 0], A[1, 0]))
     if prev is not None: scale.append(round(s, 4))
     prev = (kp, de)
-cuts = M.get("scene_cuts_adaptive_s", [])
+# 1. engine measurement tool (cuts, loudness, OCR bands at 2 fps)
+sh([sys.executable, os.path.join(os.path.dirname(__file__), "measure_reference.py"), V, f"{OUT}/measure.json", "--fps", "2"], timeout=300)
+tick("measure")
+M = json.load(open(f"{OUT}/measure.json"))["measured"] if os.path.exists(f"{OUT}/measure.json") else {}
+rows = json.load(open(f"{OUT}/measure_ocr_rows.json")) if os.path.exists(f"{OUT}/measure_ocr_rows.json") else []
+tick("zoom"); cuts = M.get("scene_cuts_adaptive_s", [])
 near_cut = lambda t: any(abs(t - c) < 0.4 for c in cuts)
 zoom_events = [{"t": ts[i], "scale_step": scale[i]} for i in range(1, len(scale)) if abs(scale[i] - 1) > 0.025 and not near_cut(ts[i])]
 cum = np.cumprod(scale); slow = float(cum.max() / max(cum.min(), 1e-6))
@@ -60,6 +65,7 @@ for i in range(2, len(F), 4):
 nsamp = len(range(2, len(F), 4)) or 1
 seam_med = float(np.median(seams)) if seams else None
 layout_guess = ("split" if len(seams) > 0.5 * nsamp else "full") + ("+face" if len({f['t'] for f in faces}) > 0.3 * nsamp else "")
+tick("layout")
 # 5. captions: caption-band text changes from OCR rows (2 fps)
 per = {}
 for r in rows:
@@ -92,7 +98,9 @@ if anim:
         x, y = (k % 10) * w, (k // 10) * (h + 18); S.paste(Image.open(p), (x, y)); d.text((x + 4, y + h + 2), f"{t:.2f}s", fill="white")
     S.save(f"{OUT}/caption_anim_10fps.jpg", quality=82); sheets["caption_anim_10fps"] = "caption_anim_10fps.jpg"
 # 6. transcript (Parakeet TDT int8, sherpa-onnx), 25 s chunks
-tx = {"text": "", "words": []}
+tick("captions"); tx = {"text": "", "words": []}
+def _al(*_): raise TimeoutError("asr > 300 s")
+signal.signal(signal.SIGALRM, _al); signal.alarm(200)
 try:
     import sherpa_onnx
     md = os.environ["ASR_DIR"]; f = lambda p: os.path.join(md, p)
@@ -106,12 +114,13 @@ try:
     tx["text"] = " ".join(parts)
 except Exception as e:
     tx["error"] = repr(e)[:300]
+signal.alarm(0); tick("asr")
 for p in glob.glob(f"{OUT}/_*/*.jpg"): os.remove(p)
 for d in glob.glob(f"{OUT}/_*"): os.rmdir(d)
 json.dump({"schema": "reference_study/v1", "label": LABEL, "duration_s": round(dur, 2), "size": f"{W}x{H}", "fps": vs.get("r_frame_rate"),
            "cuts_s": cuts, "cuts_hard_s": M.get("scene_cuts_s"), "cuts_per_10s": round(10 * len(cuts) / dur, 2), "mean_shot_s": round(dur / (len(cuts) + 1), 2),
            "loudness": M.get("loudness"), "zoom": {"events": zoom_events[:60], "cum_range": round(slow, 3), "scale_steps": scale},
            "layout": {"guess": layout_guess, "seam_y_frac_median": seam_med, "seam_frames": len(seams), "samples": nsamp, "face_detector": haar is not None, "faces": faces[:80]},
-           "captions": cap, "text_top_band": M.get("text_top_band"), "text_clusters": M.get("text_clusters"), "transcript": tx, "sheets": sheets},
+           "captions": cap, "text_top_band": M.get("text_top_band"), "text_clusters": M.get("text_clusters"), "transcript": tx, "sheets": sheets, "timing_s": TM},
           open(f"{OUT}/study.json", "w"), indent=1)
 print(LABEL, dur, W, H, layout_guess, len(cuts), len(changes), len(zoom_events))
