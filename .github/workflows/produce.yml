@@ -73,7 +73,9 @@ jobs:
         with:
           path: ~/ucl-cache
           key: ucl-tools-v2-${{ hashFiles('requirements.lock') }}
+      # evidence pack: a committed packs/pack-<source>.enc (re-supplied after the analyze artifact expired) wins over the artifact
       - uses: actions/download-artifact@v4
+        if: hashFiles(format('packs/pack-{0}.enc', matrix.item.source)) == ''
         with:
           name: pack-${{ matrix.item.source }}
           run-id: ${{ needs.plan.outputs.run }}
@@ -94,7 +96,8 @@ jobs:
           bash .github/engine.sh
           dec "jobs/$JOB.json.enc" "$RUNNER_TEMP/job.json"
           dec "jobs/${JOB}_plans.json.enc" "$RUNNER_TEMP/plans.json"
-          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:UCL_KEY -in "$RUNNER_TEMP/packdl/pack.enc" | tar xz -C "$RUNNER_TEMP/job"
+          PK="$RUNNER_TEMP/packdl/pack.enc"; [ -f "packs/pack-$SRC_ID.enc" ] && PK="packs/pack-$SRC_ID.enc"; echo "pack: $PK"
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:UCL_KEY -in "$PK" | tar xz -C "$RUNNER_TEMP/job"
           python3 -c "import json,sys; d=json.load(open('$RUNNER_TEMP/plans.json'))['items'][$ITEM]; d['answer']['clips']=d['answer']['clips'][int(sys.argv[1]):int(sys.argv[2])]; json.dump(d['answer'], open('$RUNNER_TEMP/answer.json','w')); open('$RUNNER_TEMP/profile.txt','w').write(d.get('profile',''))" "$START" "$STOP"
           need=$(python3 -c "import json,os,sys; j=json.load(open(sys.argv[1])); print(' '.join(os.path.basename(s['path']) for s in j['sources'] if s['id']==sys.argv[2] and s.get('path')))" "$RUNNER_TEMP/job.json" "$SRC_ID")
           for b in $need; do [ -f "sources/$b.enc" ] && dec "sources/$b.enc" "$RUNNER_TEMP/src/$b"; done
