@@ -77,6 +77,16 @@ def frame(shot, footage_type="facecam_screen", **ctx):
         conf -= 0.45; why.append("no picture box around the face: face-sized 16:9 cam crop")
     cam_h = min(round(OUT_W * cam.h / max(cam.w, 1)), round(MAX_CAM_FRAC * OUT_H))
     ww, wh = min(OUT_W, W), min(H, OUT_H - cam_h)
+    # no gap: the cam panel takes every row the native-scale window cannot fill
+    cam_h = OUT_H - wh
+    ar = OUT_W / cam_h                      # cam crop aspect that fills OUT_W x cam_h
+    if cam.w / max(cam.h, 1) > ar:          # cam box too wide: trim sides around its centre
+        nw = cam.h * ar; cx = cam.cx
+        cam = Box(max(0, cx - nw / 2), cam.y1, min(W, cx + nw / 2), cam.y2, cam.label)
+    else:                                   # too tall: trim top/bottom around its centre
+        nh = cam.w / ar; cy = cam.cy
+        cam = Box(cam.x1, max(0, cy - nh / 2), cam.x2, min(H, cy + nh / 2), cam.label)
+    why.append(f"cam panel {OUT_W}x{cam_h} fills the rows above the {ww}x{wh} window (no gap)")
     keys, targets, prev = [], [], None
     for s in shot.samples:
         tgt, must, twhy = pick_target(s, cam, shot.words, W, H)
