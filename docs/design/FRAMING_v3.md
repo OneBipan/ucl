@@ -74,3 +74,11 @@ Estimate: build is mostly local CPU and agent work; GitHub cost about 2 to 3 min
 
 - **A. Legibility vs "no zoom".** Without any enlargement, post text in a 1920-wide source shown 1080 wide is unreadable on a phone. Proposal: allow a static fit of the content block to the panel width (no animated zoom, no zoom past the content edges). Yes or no.
 - **B. Uncertain layouts.** Ask the agent (default, as above), or always fall back to the safest layout with no question.
+
+## 7. Existing open-source parts to install on GitHub instead of hand-building (found 2026-12-19 20:05)
+
+- **osbytes/reelsaw** (AGPL-3.0, Docker image on GHCR, self-hosted free): layouts face / split / stack with webcam tile / content region / inset / fit; YuNet + tracker; drops static and printed faces (our GIF case); tripod camera; PP-OCR text; scene cuts; LR-ASD active speaker; framing eval fixtures. Gap: a corner webcam over a screen share puts the whole frame on top (sidebars stay). docs/LAYOUTS.md.
+- **docling-project/ScreenParser** (Apache-2.0, YOLO11-L, IBM/ETH): detects 55 web UI classes incl. Side Bar, Navigation Bar, Video, Image, Text, Avatar, Logo. Solves sidebar/chrome vs content. Ultralytics runtime, CPU ok.
+- **lrvaka/reel-maker** (Apache-2.0): OCR + saliency per-shot crop; README documents our exact failure (trading stream sharing a social feed framed the nav sidebar), no chrome concept.
+- Others: pyautoflip, FrameShift, Dynamic-Facial-Framing (gaming facecam mode), vertix, VerticalMaker, AutoFrame (LR-ASD).
+Plan: reelsaw (or its framing logic) for faces/tile/tracking + ScreenParser for content region, inside our produce.yml. Needs license and CPU-time check before adoption.
