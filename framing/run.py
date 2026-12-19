@@ -54,7 +54,7 @@ def main(plan_p, sd, spd, rsd, words_p, od):
                 if res.cam is not None and res.window:
                     cb = res.cam; f.paste(im.crop((int(cb.x1), int(cb.y1), int(cb.x2), int(cb.y2))).resize((OUT_W, res.cam_h), Image.LANCZOS), (0, 0))
                     x, y = window_at(res.path, s.t); ww, wh = res.window["w"], res.window["h"]
-                    f.paste(im.crop((x, y, x + ww, y + wh)), ((OUT_W - ww) // 2, res.cam_h + (OUT_H - res.cam_h - wh) // 2))
+                    f.paste(im.crop((x, y, x + ww, y + wh)), ((OUT_W - ww) // 2, res.cam_h))
                 f.save(os.path.join(od, name + ".phone.jpg"), quality=88)
             summary.append(f'{shot.shot_id} {res.footage_type} {res.layout} conf={res.confidence} fallback={res.fallback} handoff={bool(res.handoff)}')
         json.dump(out, open(os.path.join(od, c["clip"] + ".framing.json"), "w"), indent=1, default=str)
