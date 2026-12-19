@@ -40,7 +40,7 @@ class Facecam(unittest.TestCase):
         r = route(shot([cam_sample(t, 300, 910, [POST]) for t in (1, 5, 9)]))
         self.assertEqual(r.layout, "cam_top_window")
         self.assertEqual(r.window["w"], 1080)                       # native scale: 1080 source px -> 1080 output px
-        self.assertLessEqual(r.cam_h + r.window["h"], OUT_H)
+        self.assertEqual(r.cam_h + r.window["h"], OUT_H)  # no black gap
         self.assertEqual(r.path[0].x, int(POST.x1))                 # starts at the post's left edge
 
     def test_embedded_video_whole(self):
