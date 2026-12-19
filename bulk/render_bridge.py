@@ -1,0 +1,188 @@
+#!/usr/bin/env python3
+"""Real renderer + framing router: runs the engine's ucl/produce.py (plans, captions, audio, graphics, QA) with the
+framing/ router deciding every 'split' clip's layout (footage-type classifier -> facecam_screen method / marked fallback).
+
+What the router replaces inside the engine (patched at import, engine code untouched):
+  ucl.framing.detect      -> stills at the beat times -> ScreenParser regions (separate venv, optional) + YuNet faces ->
+                             samples grouped into shots by cam position -> framing.registry.route() per shot
+                             (non-facecam types: engine detection = fallback; low confidence: handoff file + REVIEW)
+  ucl.framing.window      -> the router's native-scale window (no zoom); the cam panel takes every row above it (no gap)
+  ucl.framing.follow_keys -> the router's eased window path (source clock -> output clock through the beats)
+  layouts.split           -> cam crop (per-shot position, fixed size) on top, window below, no seam bar (no black gap)
+Preset (presets/<campaign>/<type>.json, key "framing") tunes the method: pan_px_s, hold_px, max_cam_frac.
+
+usage: python -m bulk.render_bridge <engine_dir> <produce.py args...> [--preset presets/x/facecam_screen.json]
+         [--words <job_dir>/cache/<fid>_words.json] [--framing-out <dir>]
+env:   UCL_SP_PY (ScreenParser venv python), UCL_SP_PT (weights), UCL_SP_SCRIPT (ci/oss/screenparse.py)
+"""
+import json, os, subprocess, sys, tempfile
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+STATE = {"framing": [], "sections": None, "words": []}
+
+
+def _pop(a, k, d=None):
+    if k in a:
+        i = a.index(k); v = a[i + 1]; del a[i:i + 2]; return v
+    return d
+
+
+def regions_for(stills):
+    """-> {still_path: [Box]} from ScreenParser, or {} when it is not installed (router then works from faces only)."""
+    from framing.interface import Box
+    py, pt = os.environ.get("UCL_SP_PY"), os.environ.get("UCL_SP_PT")
+    sc = os.environ.get("UCL_SP_SCRIPT", os.path.join(REPO, "ci", "oss", "screenparse.py"))
+    if not (py and pt and os.path.exists(py) and os.path.exists(pt)): return {}
+    od = tempfile.mkdtemp(prefix="sp_")
+    r = subprocess.run([py, sc, pt, od, *stills], capture_output=True, text=True)
+    out = {}
+    for p in stills:
+        bp = os.path.join(od, os.path.splitext(os.path.basename(p))[0] + ".boxes.json")
+        if os.path.exists(bp):
+            out[p] = [Box(*d["px"], label=d["label"], conf=d["conf"]) for d in json.load(open(bp))["detections"]]
+    if not out: STATE.setdefault("errors", []).append(f"screenparser rc {r.returncode}: {r.stderr[-300:]}")
+    return out
+
+
+def _words_local(path):
+    S = STATE["sections"]
+    if not S: return []
+    w = next((x for x in S["windows"] if os.path.abspath(x["path"]) == os.path.abspath(path)), None)
+    if not w: return []
+    return [dict(x, s=x["s"] - w["a"], e=x["e"] - w["a"]) for x in STATE["words"] if w["a"] <= x["s"] <= w["b"]]
+
+
+def shots_by_cam(samples, W, H):
+    """Consecutive samples whose cam box stays put (<= 5 % of width) form one shot; the cam is re-detected per shot."""
+    from framing.classify import cam_box
+    groups, prev = [], None
+    for s in samples:
+        c = cam_box(s, W, H)
+        if groups and (c is None or prev is None or (abs(c.cx - prev.cx) <= 0.05 * W and abs(c.cy - prev.cy) <= 0.05 * H)):
+            groups[-1].append(s)
+        else: groups.append([s])
+        prev = c or prev
+    return groups
+
+
+def install(eng, preset):
+    sys.path.insert(0, eng); sys.path.insert(1, REPO)
+    import numpy as np, cv2
+    import ucl.framing as FR, layouts, faces as FD
+    from framing.interface import Box, Sample, Shot
+    from framing.registry import route
+    from framing.methods import facecam_screen as FS
+    from framing.run import window_at
+    fp = (preset or {}).get("framing") or {}
+    FS.PAN_PX_S = fp.get("pan_px_s", FS.PAN_PX_S); FS.HOLD_PX = fp.get("hold_px", FS.HOLD_PX); FS.MAX_CAM_FRAC = fp.get("max_cam_frac", FS.MAX_CAM_FRAC)
+    orig_detect, orig_window, orig_follow, orig_split = FR.detect, FR.window, FR.follow_keys, layouts.split
+
+    def detect(path, times, hint=None):
+        sw, sh = FR.size(path); td = tempfile.mkdtemp(prefix="st_")
+        ts = sorted(set(round(t, 2) for t in times))
+        if len(ts) < 8 and ts:            # at least 8 samples across the clip span (cams move; shots change)
+            a, b = ts[0], ts[-1]; ts = sorted(set(ts + [round(a + (b - a) * i / 7, 2) for i in range(8)]))
+        stills = []
+        for t in ts:
+            im = FR.still(path, t)
+            if im is not None:
+                p = os.path.join(td, f"s_{t:08.2f}.jpg"); cv2.imwrite(p, im, [cv2.IMWRITE_JPEG_QUALITY, 92]); stills.append((t, p, im))
+        if not stills: return orig_detect(path, times, hint)
+        regs = regions_for([p for _, p, _ in stills])
+        samples = []
+        for t, p, im in stills:
+            fs = [Box(x, y, x + w, y + h, "face", sc) for x, y, w, h, sc in FD.detect(im, min_size=20)]
+            samples.append(Sample(t, regs.get(p, []), fs))
+        words = _words_local(path); shots = []
+        for k, g in enumerate(shots_by_cam(samples, sw, sh)):
+            a, b = g[0].t, g[-1].t
+            shot = Shot(f"{os.path.basename(path)}_s{k + 1}", a, b, sw, sh, g, [w for w in words if a - 3 <= w["s"] <= b + 3])
+            shots.append((shot, route(shot)))
+        rec = {"path": os.path.basename(path), "screenparser": bool(regs), "shots": [dict(r.to_json(), shot=s.shot_id, start=s.start, end=s.end)
+                                                                                      for s, r in shots]}
+        STATE["framing"].append(rec)
+        good = [(s, r) for s, r in shots if r.method == "facecam_screen" and r.cam is not None and r.window]
+        if not good:
+            d = orig_detect(path, times, hint); d["why"] = "router: no facecam_screen shot -> engine fallback; " + d.get("why", ""); rec["used"] = "engine_fallback"
+            return d
+        # one output geometry per clip: the shot with the largest cam panel need decides cam_h; window = router window
+        s0, r0 = good[0]
+        ww, wh = r0.window["w"], r0.window["h"]; cam_h = (1920 - wh) // 2 * 2; wh = 1920 - cam_h
+        cw = int(min(r.cam.w for _, r in good)) // 2 * 2; ch = int(round(cw * cam_h / 1080)) // 2 * 2
+        cam_pos = []
+        for s, r in good:   # per shot: crop of constant size centred on that shot's cam
+            x = int(max(0, min(sw - cw, r.cam.cx - cw / 2))) // 2 * 2; y = int(max(0, min(sh - ch, r.cam.cy - ch / 2))) // 2 * 2
+            cam_pos.append((s.start, s.end, x, y))
+        path_src = []
+        for s, r in good: path_src += [(k.t, k.x, k.y) for k in r.path]
+        conf = min(r.confidence for _, r in good)
+        layouts.SEAM = cam_h
+        rec.update(used="router", cam_h=cam_h, window=[ww, wh], cam_crop=[cw, ch], cam_pos=cam_pos, confidence=conf,
+                   handoff=[r.handoff for _, r in shots if r.handoff], targets=[t for _, r in good for t in r.targets])
+        cam = {"x": cam_pos[0][2], "y": cam_pos[0][3], "w": cw, "h": ch, "router": True, "seam": cam_h, "cam_pos": cam_pos,
+               "path_src": sorted(path_src), "win": [ww, wh], "conf": conf}
+        return {"kind": "cam_activity", "cam": cam, "activity": [0, 0, sw, sh],
+                "why": f"router facecam_screen conf {conf} ({len(good)} shot(s), screenparser={'on' if regs else 'off'})"}
+
+    def window(nc, sw, sh, pw, ph, bounds=None, avoid=None):
+        rec = STATE["framing"][-1] if STATE["framing"] else {}
+        if rec.get("used") != "router": return orig_window(nc, sw, sh, pw, ph, bounds, avoid)
+        ww, wh = rec["window"]; k = (rec["shots"][0].get("path") or [{"x": 0, "y": 0}])[0]
+        dw, dh = min(pw, ww) // 2 * 2, min(ph, wh) // 2 * 2
+        return {"x": int(k["x"]) // 2 * 2, "y": int(k["y"]) // 2 * 2, "w": ww // 2 * 2, "h": wh // 2 * 2, "s": 1.0, "dw": dw, "dh": dh,
+                "pad": dw < pw - 1 or dh < ph - 1, "free": [0, 0, sw, sh], "router": True}
+
+    def follow_keys(path, beats, win, sw, sh, cam=None, bounds=None):
+        if not (cam and cam.get("router")): return orig_follow(path, beats, win, sw, sh, cam, bounds)
+        from framing.interface import Keyframe
+        P = [Keyframe(t, x, y) for t, x, y in cam["path_src"]]
+        keys, ck = [], []
+        for b in beats:
+            n = max(2, int((b["e"] - b["s"]) * 4))
+            for i in range(n + 1):
+                t = b["s"] + (b["e"] - b["s"]) * i / n; x, y = window_at(P, t) if P else (win["x"], win["y"])
+                x = int(max(0, min(sw - win["w"], x))) // 2 * 2; y = int(max(0, min(sh - win["h"], y))) // 2 * 2
+                keys.append((round(b["at"] + t - b["s"], 3), x, y))
+            pos = next(((x, y) for a, e, x, y in cam["cam_pos"] if a - 0.5 <= (b["s"] + b["e"]) / 2 <= e + 0.5), cam["cam_pos"][0][2:])
+            ck.append((round(b["at"], 3), pos[0], pos[1]))
+        cam["cam_keys"] = ck
+        out = FR.simplify(keys, tol=2)
+        if len({(k[1], k[2]) for k in out}) == 1: out = out[:1] + [(out[0][0] + 0.001, out[0][1], out[0][2])]   # constant: keep keys
+        return out
+
+    def split(cam, fps, panel=None):
+        if not (cam and cam.get("router") and panel): return orig_split(cam, fps, panel)
+        seam = int(cam["seam"]); cw, ch = cam["w"], cam["h"]
+        ck = cam.get("cam_keys") or [(0, cam["x"], cam["y"])]
+        if len({(x, y) for _, x, y in ck}) > 1:      # cam moved between shots: step to each shot's position
+            ex = lambda i: "'" + "".join(f"if(lt(t\\,{t1:.3f})\\,{a[i]}\\," for a, (t1, _, _) in zip(ck, ck[1:])) + str(ck[-1][i]) + ")" * (len(ck) - 1) + "'"
+            cx, cy = ex(1), ex(2)
+        else: cx, cy = ck[0][1], ck[0][2]
+        f = [f"[vc]fps={fps},split[c1][c2]",
+             f"[c1]crop={cw}:{ch}:{cx}:{cy},scale=1080:{seam}:flags=lanczos,unsharp=5:5:0.7:5:5:0,eq=contrast=1.05:saturation=1.1[cam]",
+             *FR.chain("c2", "game", panel["win"], 1080, 1920 - seam, panel.get("keys")),
+             "[cam][game]vstack[st]"]
+        return f, {"caption_y": seam, "bar_y": seam - 6, "action": (0, seam, 1080, 1920 - seam)}
+
+    FR.detect, FR.window, FR.follow_keys, layouts.split = detect, window, follow_keys, split
+
+
+def main(argv):
+    a = list(argv); eng = a.pop(0)
+    preset = _pop(a, "--preset"); words = _pop(a, "--words"); fo = _pop(a, "--framing-out")
+    P = json.load(open(preset)) if preset and os.path.exists(preset) else {}
+    if "--sections" in a: STATE["sections"] = json.load(open(a[a.index("--sections") + 1]))
+    if words and os.path.exists(words):
+        W = json.load(open(words)); STATE["words"] = W.get("words", []) if isinstance(W, dict) else W
+    os.chdir(eng); install(eng, P)
+    from ucl import produce
+    try: produce.main(a)
+    finally:
+        if fo:
+            os.makedirs(fo, exist_ok=True)
+            json.dump({"preset": preset, "framing": STATE["framing"], "errors": STATE.get("errors", [])}, open(os.path.join(fo, "framing.json"), "w"), indent=1, default=str)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

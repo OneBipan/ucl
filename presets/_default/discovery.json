@@ -1,0 +1,4 @@
+{"version": "ucl-preset-1", "kind": "discovery", "campaign": "_default", "status": "default",
+ "target_per_hour": 10, "max_per_hour": 30, "min_len": 15, "max_len": 60, "floor": 1.2,
+ "compliance": {"exact_money": true, "hashtags": [], "negative_patterns": [], "banned_patterns": [], "render_checks": ["no_black_gap", "face_in_cam"]},
+ "history": []}

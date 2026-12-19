@@ -37,6 +37,14 @@ def pick_target(sample, cam, words, W, H):
     """-> (target Box or None, must_keep Box list, why). Regions overlapping the cam are not content."""
     # the cam picture itself (or a box inside it) is not content; a big page box that merely covers the cam still is
     cont = [r for r in sample.regions if not (cam and _overlap(r, cam) > 0.6 * r.area())]
+    if cam:   # a page box that also covers the cam is trimmed to the side away from the cam (the window never shows the cam)
+        trimmed = []
+        for r in cont:
+            if _overlap(r, cam) > 0:
+                if cam.cx < r.cx and cam.x2 < r.x2 - 120: r = Box(cam.x2, r.y1, r.x2, r.y2, r.label, r.conf)
+                elif cam.cx >= r.cx and cam.x1 > r.x1 + 120: r = Box(r.x1, r.y1, cam.x1, r.y2, r.label, r.conf)
+            trimmed.append(r)
+        cont = trimmed
     vids = [r for r in cont if r.label == "Video" and r.w >= 120]
     pics = [r for r in cont if r.label in ("Image", "Video") and r.w >= 300 and r.h >= 0.25 * H]
     cues = _cues(words, sample.t)
@@ -75,6 +83,7 @@ def frame(shot, footage_type="facecam_screen", **ctx):
         f = _median_box(faces); fh = f.h * 3.2; fw = fh * 16 / 9
         cam = Box(max(0, f.cx - fw / 2), max(0, f.cy - fh / 2), min(W, f.cx + fw / 2), min(H, f.cy + fh / 2), "cam_face_crop")
         conf -= 0.45; why.append("no picture box around the face: face-sized 16:9 cam crop")
+    cam_full = cam                          # detected picture box: the window must keep clear of all of it
     cam_h = min(round(OUT_W * cam.h / max(cam.w, 1)), round(MAX_CAM_FRAC * OUT_H))
     ww, wh = min(OUT_W, W), min(H, OUT_H - cam_h)
     # no gap: the cam panel takes every row the native-scale window cannot fill
@@ -89,9 +98,9 @@ def frame(shot, footage_type="facecam_screen", **ctx):
     why.append(f"cam panel {OUT_W}x{cam_h} fills the rows above the {ww}x{wh} window (no gap)")
     keys, targets, prev = [], [], None
     for s in shot.samples:
-        tgt, must, twhy = pick_target(s, cam, shot.words, W, H)
+        tgt, must, twhy = pick_target(s, cam_full, shot.words, W, H)
         if tgt is None:
-            x = prev.x if prev else max(0, min(W - ww, int(cam.x2) if cam.x2 + ww <= W else int((W - ww) / 2)))
+            x = prev.x if prev else max(0, min(W - ww, int(cam_full.x2) if cam_full.x2 + ww <= W else int((W - ww) / 2)))
             y = prev.y if prev else 0; conf -= 0.15 / max(1, len(shot.samples)) * 3; why.append(f"t={s.t:.1f}: {twhy}")
         else:
             keep = [tgt] + [v for v in must if v is not tgt]
@@ -120,7 +129,7 @@ def frame(shot, footage_type="facecam_screen", **ctx):
             if k.t - ts < dur * 0.99: why.append(f"t={k.t:.1f}: pan faster than {PAN_PX_S} px/s (beats too close)"); conf -= 0.05
             keys.append(k)
         prev = k
-    if cam and _overlap(Box(keys[0].x, keys[0].y, keys[0].x + ww, keys[0].y + wh), cam) > 0.1 * cam.area():
+    if cam and _overlap(Box(keys[0].x, keys[0].y, keys[0].x + ww, keys[0].y + wh), cam_full) > 0.1 * cam_full.area():
         why.append("window shows part of the cam picture again"); conf -= 0.05
     return FramingResult("facecam_screen", footage_type, "cam_top_window", round(max(0.0, min(1.0, conf)), 2), cam=cam,
                          cam_h=cam_h, window={"w": ww, "h": wh}, path=keys, targets=targets, reasons=why)

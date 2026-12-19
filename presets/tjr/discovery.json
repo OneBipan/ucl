@@ -1,0 +1,10 @@
+{"version": "ucl-preset-1", "kind": "discovery", "campaign": "tjr", "status": "draft",
+ "target_per_hour": 10, "max_per_hour": 30, "min_len": 15, "max_len": 60, "floor": 1.2,
+ "extra_cues": {"money": ["funded", "payout", "account"], "trade": ["nasdaq", "es", "spy", "candle", "liquidity"]},
+ "compliance": {
+   "subject": "TJR", "featured": "TJR must be on screen (facecam) in the clip: checked at render (face_in_cam)",
+   "exact_money": true, "hashtags": ["#TJR"],
+   "negative_patterns": ["\\btjr\\b.{0,40}\\b(?:scam\\w*|fraud\\w*|liar|fake|grifter)\\b", "\\b(?:scam(?:mer)?|fraud|grift\\w*)\\b"],
+   "banned_patterns": ["\\bn[i1]gg\\w*", "\\bf[a@]gg?\\w*\\b"],
+   "render_checks": ["no_logos_readable", "no_japanese_text", "face_in_cam", "no_black_gap", "captions_exact"]},
+ "history": []}

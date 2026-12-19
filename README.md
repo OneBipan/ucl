@@ -39,3 +39,20 @@ artifact's `pack.enc`) as `packs/pack-<source>.enc`; `produce.yml` then uses it 
     first in `framing-trial.yml`. Exact ScreenParser-side versions: `ci/oss/constraints-screenparser.txt`.
   - Both caches: `actions/cache` key `oss-trial-v1-<reelsaw sha>-<ScreenParser rev>-<torch>-<ultralytics>`.
 Bench summaries: `docs/bench/README.md`.
+
+## Bulk clipping (`.github/workflows/bulk.yml`, operator guide `AGENT.md`)
+Two dispatches per source: `stage=discover` (one job on the whole source) then `stage=render` (one job per clip,
+`max-parallel: 20`, `fail-fast: false`). Both start with the `tests` job (framing corpus + router + bulk unit tests,
+stdlib only); render jobs run only when it is green. Code: `bulk/` (discover, signals, plan bridge, presets, render
+bridge, output QA), `framing/` (router), `presets/` (styles per campaign/footage type).
+Extra runner dependencies (everything else as above):
+- Discovery signals (`bulk/signals.py`, engine venv): low-res proxy of the whole source via yt-dlp (default format
+  `160p/160p30/worst[height>=144]/worst`, deleted after the signal step); ffmpeg decode for audio RMS/shout and
+  2 fps 64x36 scene/motion; **CED-tiny** AudioSet tagger (`sherpa-onnx-ced-tiny-audio-tagging-2024-04-19`, int8 ONNX,
+  k2-fsa release, sha256 `84baf315…23c3` checked, run by the pinned `sherpa-onnx`) for laughter / shout / cheer, cached in
+  `~/ced`; chat replay: Kick (`kick.com/api/v2/channels/<slug>` -> `web.kick.com/api/v1/chat/<id>/history?start_time=`,
+  5 s pages, `curl_cffi` chrome impersonation, no login), YouTube (yt-dlp `live_chat` subtitles), Twitch (engine
+  `chat.py` GQL). A missing chat source is recorded and discovery runs on the rest.
+- Render: ScreenParser venv (torch CPU + ultralytics, versions in the workflow env and
+  `ci/oss/constraints-screenparser.txt`) installed once by the `warm` job and cached (`~/sp-venv`, `~/sp-weights`);
+  footage segments of each clip's span cached under `~/seg` (key = source + span hash). No paid service, no LLM.

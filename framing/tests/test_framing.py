@@ -64,10 +64,15 @@ class Facecam(unittest.TestCase):
         self.assertEqual(len({(r.window["w"], r.window["h"])}), 1)  # constant window: no zoom
 
     def test_wide_target_hands_off(self):
-        wide = Box(250, 0, 1600, 1080, "Image", 0.15)
-        r = route(shot([cam_sample(t, 300, 910, [wide]) for t in (1, 5)]))
+        wide = Box(100, 0, 1300, 1080, "Image", 0.15)               # 1200 px wide, clear of the cam
+        r = route(shot([cam_sample(t, 1620, 910, [wide]) for t in (1, 5)]))
         self.assertLess(r.confidence, HANDOFF_BELOW); self.assertIsNotNone(r.handoff)
-        self.assertEqual(r.path[0].x, 250)                          # left edge kept, not right-aligned
+        self.assertEqual(r.path[0].x, 100)                          # left edge kept, not right-aligned
+
+    def test_page_box_over_cam_is_trimmed(self):
+        page = Box(0, 0, 1269, 1080, "Image", 0.2)                   # page box that also covers a bottom-left cam
+        r = route(shot([cam_sample(t, 300, 910, [page]) for t in (1, 5)]))
+        self.assertGreaterEqual(r.path[0].x, 600 - 24)                # right of the DETECTED cam box (0-600), never shows it
 
     def test_no_content_hands_off(self):
         r = route(shot([cam_sample(t, 300, 910) for t in (1, 5)]))

@@ -1,0 +1,5 @@
+{"version": "ucl-preset-1", "kind": "style", "campaign": "tjr", "footage_type": "facecam_screen", "status": "draft",
+ "framing": {"method": "facecam_screen", "pan_px_s": 600, "hold_px": 24, "max_cam_frac": 0.42},
+ "captions": {"style": "seam_highlight", "red_cap": 2, "words_per_page": 3},
+ "cuts": {"min_len": 15, "max_len": 60, "edge_pad_s": 0.25, "sentence_edges": true},
+ "approved": [], "history": []}
