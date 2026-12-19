@@ -22,5 +22,8 @@
   "sentence_edges": true
  },
  "approved": [],
- "history": []
+ "history": [],
+ "graphics_off": [
+  "name_tag"
+ ]
 }

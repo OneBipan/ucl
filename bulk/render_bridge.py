@@ -178,6 +178,13 @@ def main(argv):
         W = json.load(open(words)); STATE["words"] = W.get("words", []) if isinstance(W, dict) else W
     os.chdir(eng); install(eng, P)
     from ucl import produce
+    off = set(P.get("graphics_off") or [])          # preset: overlays never drawn (e.g. name_tag badge)
+    if off:
+        _r1 = produce.render_one
+        def render_one(plan, out, *k, **kw):
+            plan["graphics"] = [g for g in plan.get("graphics", []) if g.get("id") not in off]
+            return _r1(plan, out, *k, **kw)
+        produce.render_one = render_one
     try: produce.main(a)
     finally:
         if fo:

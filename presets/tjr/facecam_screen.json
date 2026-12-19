@@ -1,5 +1,51 @@
-{"version": "ucl-preset-1", "kind": "style", "campaign": "tjr", "footage_type": "facecam_screen", "status": "draft",
- "framing": {"method": "facecam_screen", "pan_px_s": 600, "hold_px": 24, "max_cam_frac": 0.42},
- "captions": {"style": "seam_highlight", "red_cap": 2, "words_per_page": 3},
- "cuts": {"min_len": 15, "max_len": 60, "edge_pad_s": 0.25, "sentence_edges": true},
- "approved": [], "history": []}
+{
+ "version": "ucl-preset-1",
+ "kind": "style",
+ "campaign": "tjr",
+ "footage_type": "facecam_screen",
+ "status": "approved",
+ "framing": {
+  "method": "facecam_screen",
+  "pan_px_s": 600,
+  "hold_px": 24,
+  "max_cam_frac": 0.42
+ },
+ "captions": {
+  "style": "seam_highlight",
+  "red_cap": 2,
+  "words_per_page": 3
+ },
+ "cuts": {
+  "min_len": 15,
+  "max_len": 60,
+  "edge_pad_s": 0.25,
+  "sentence_edges": true
+ },
+ "approved": [
+  {
+   "at": "2026-12-19T21:43:00+0545",
+   "clip": "c11_D024",
+   "job_id": "tjr5",
+   "style": {}
+  }
+ ],
+ "history": [
+  {
+   "at": "2026-12-19T21:43:00+0545",
+   "job_id": "tjr5",
+   "clip": "c11_D024",
+   "verdict": "approve",
+   "reasons": [],
+   "preserve": [
+    "captions",
+    "cuts",
+    "framing"
+   ],
+   "changes": [],
+   "note": "owner: liked; remove streamer name badge (top-left 'TJR') -> graphics_off name_tag"
+  }
+ ],
+ "graphics_off": [
+  "name_tag"
+ ]
+}
