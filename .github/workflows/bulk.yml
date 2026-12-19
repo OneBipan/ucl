@@ -1,0 +1,375 @@
+name: bulk
+# UCL universal BULK clipping (2026-12-19). Docs: AGENT.md ("Bulk"), README.md (dependencies), docs/bench/BULK.md.
+#  stage=discover: tests -> ONE job on the whole source: low-res proxy (signals only, deleted after), chat replay
+#                  (Kick / YouTube / Twitch), CED-tiny audio tags, scene/motion -> bulk/discover.py (ranked, de-duplicated,
+#                  sized to the stream) -> engine planner via bulk/plan.py -> encrypted artifact (candidates, plans, agent_request)
+#  stage=render:   tests -> one matrix job PER CLIP (max-parallel 20, fail-fast false): selective retrieval of the clip's span
+#                  only, framing/ router inside the real renderer (bulk/render_bridge.py), engine QA + bulk/qa_output.py,
+#                  per-step timing; tools / models / ScreenParser venv / footage segments cached (actions/cache).
+# Render jobs start only when the regression tests (framing corpus + unit tests) are green. Nothing is published.
+on:
+  workflow_dispatch:
+    inputs:
+      stage:
+        description: "discover | render"
+        required: true
+        default: discover
+      job:
+        description: job spec name (jobs/<job>.json.enc); render reads jobs/<job>_bulkplans.json.enc
+        required: true
+      source:
+        description: source id inside the job spec
+        required: true
+      campaign:
+        description: preset folder (presets/<campaign>/); falls back to presets/_default
+        required: true
+        default: _default
+      profile:
+        description: optional engine profile (e.g. profiles/tjr.json), empty for none
+        required: false
+        default: ""
+      max_clips:
+        description: clips to plan / render (1-20)
+        required: true
+        default: "20"
+permissions:
+  contents: read
+  actions: read
+env:
+  SP_REV: f029e565f1206577402e43206454522075be3f72
+  SP_SHA256: dbcb4f583ccfdb8100a68e606525c247890a2de4c1a54b14741e0ee29ce0ab88
+  TORCH: 2.14.1+cpu
+  TORCHVISION: 0.29.1+cpu
+  ULTRALYTICS: 8.4.249
+  CED_TAG: sherpa-onnx-ced-tiny-audio-tagging-2024-04-19
+  CED_SHA256: 84baf315b57d61aa69480c4fee878dab54cbc7be3e877db334e65d8b087e23c3
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            framing
+            bulk
+            presets
+      - name: Regression tests (framing corpus + router + bulk units, stdlib only)
+        run: |
+          python3 -m unittest discover -s framing/tests -t . -v 2>&1 | tail -25
+          python3 -m unittest discover -s bulk/tests -t . -v 2>&1 | tail -15
+          python3 -m unittest discover -s framing/tests -t . >/dev/null 2>&1 && python3 -m unittest discover -s bulk/tests -t . >/dev/null 2>&1
+
+  discover:
+    needs: tests
+    if: inputs.stage == 'discover'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      OUT: ${{ github.workspace }}/../out
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.lock
+      - name: Restore tool cache
+        uses: actions/cache@v4
+        with:
+          path: ~/ucl-cache
+          key: ucl-tools-v2-${{ hashFiles('requirements.lock') }}
+      - name: Restore audio-tag model cache
+        uses: actions/cache@v4
+        with:
+          path: ~/ced
+          key: ced-${{ env.CED_TAG }}
+      - name: Decrypt engine, job, pack
+        env:
+          UCL_KEY: ${{ secrets.UCL_KEY }}
+          JOB: ${{ inputs.job }}
+          SRC: ${{ inputs.source }}
+        run: |
+          t0=$(date +%s); case "$JOB$SRC" in *[!A-Za-z0-9_-]*|"") echo "bad name"; exit 1;; esac
+          mkdir -p "$OUT/logs" "$RUNNER_TEMP/job"
+          bash .github/engine.sh
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:UCL_KEY -in "jobs/$JOB.json.enc" -out "$RUNNER_TEMP/job.json"
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:UCL_KEY -in "packs/pack-$SRC.enc" | tar xz -C "$RUNNER_TEMP/job"
+          echo "decrypt $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"
+      - name: Install engine (ffmpeg static + venv + models, cached)
+        run: t0=$(date +%s); bash "$RUNNER_TEMP/engine/ci/install.sh"; echo "install $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"
+      - name: Install audio-tag model (CED-tiny int8, sha256-pinned)
+        run: |
+          t0=$(date +%s)
+          if [ ! -s ~/ced/model.int8.onnx ]; then
+            mkdir -p ~/ced; curl -fsSL --retry 3 -o /tmp/ced.tar.bz2 "https://github.com/k2-fsa/sherpa-onnx/releases/download/audio-tagging-models/$CED_TAG.tar.bz2"
+            echo "$CED_SHA256  /tmp/ced.tar.bz2" | sha256sum -c -
+            tar xjf /tmp/ced.tar.bz2 -C /tmp "$CED_TAG/model.int8.onnx" "$CED_TAG/class_labels_indices.csv"; mv /tmp/$CED_TAG/* ~/ced/
+          fi
+          ls -la ~/ced; echo "ced_install $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"
+      - name: Fetch low-res proxy of the whole source (signals only; deleted after this job's signal step)
+        env:
+          SRC: ${{ inputs.source }}
+        run: |
+          t0=$(date +%s); cd "$RUNNER_TEMP/engine"
+          .venv/bin/python - "$RUNNER_TEMP/job.json" "$SRC" "$RUNNER_TEMP/proxy.mp4" <<'PY'
+          import json, sys, yt_dlp
+          j = json.load(open(sys.argv[1])); s = next(x for x in j["sources"] if x["id"] == sys.argv[2])
+          open(sys.argv[3] + ".url", "w").write(s["url"])
+          o = {"format": s.get("signal_format", "160p/160p30/worst[height>=144]/worst"), "outtmpl": sys.argv[3], "quiet": True, "no_warnings": True,
+               "noprogress": True, "concurrent_fragment_downloads": 8, "retries": 5, "fragment_retries": 10}
+          with yt_dlp.YoutubeDL(o) as y: y.download([s["url"]])
+          PY
+          ls -la "$RUNNER_TEMP/proxy.mp4" | awk '{print "proxy " $5 " bytes"}' | tee -a "$OUT/logs/proxy.txt"
+          echo "proxy_fetch $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"
+      - name: Signals (audio RMS/shout, CED-tiny laugh/shout/cheer, scene/motion, chat replay)
+        env:
+          SRC: ${{ inputs.source }}
+        run: |
+          t0=$(date +%s); cd "$RUNNER_TEMP/engine"
+          DUR=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['dur'])" "$RUNNER_TEMP/job/decisions/analysis_$SRC.json")
+          echo "$DUR" > "$RUNNER_TEMP/dur"
+          PYTHONPATH="$GITHUB_WORKSPACE:$RUNNER_TEMP/engine" UCL_CED_DIR=~/ced /usr/bin/time -v -o "$OUT/logs/signals.time" \
+            .venv/bin/python -m bulk.signals "$RUNNER_TEMP/proxy.mp4" "$(cat "$RUNNER_TEMP/proxy.mp4.url")" "$DUR" "$OUT/signals.json" | tee "$OUT/logs/signals.log"
+          rm -f "$RUNNER_TEMP/proxy.mp4"; echo "signals $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"
+      - name: Discover (rank, de-duplicate, size to the stream, compliance, uncertain -> agent_request)
+        env:
+          SRC: ${{ inputs.source }}
+          JOB: ${{ inputs.job }}
+          CAMPAIGN: ${{ inputs.campaign }}
+        run: |
+          t0=$(date +%s); case "$CAMPAIGN" in *[!A-Za-z0-9_-]*|"") echo "bad campaign"; exit 1;; esac
+          PR=$(python3 -m bulk.presets resolve "$CAMPAIGN" discovery); echo "discovery preset: $PR"
+          python3 -m bulk.discover "$RUNNER_TEMP/job/cache/${SRC}_words.json" "$(cat "$RUNNER_TEMP/dur")" "$OUT/signals.json" "$PR" "$OUT/discovery" \
+            --job-id "$JOB" --fid "$SRC" --timeline "$RUNNER_TEMP/job/cache/timeline_$SRC.json" | tee "$OUT/logs/discover.log"
+          echo "discover $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"
+      - name: Plan (engine planner on the ranked candidates)
+        env:
+          SRC: ${{ inputs.source }}
+          PROFILE: ${{ inputs.profile }}
+          MAXC: ${{ inputs.max_clips }}
+        run: |
+          t0=$(date +%s); case "$PROFILE$MAXC" in *[!A-Za-z0-9_./-]*) echo "bad input"; exit 1;; esac
+          PA="--source $SRC --max-clips $MAXC"; [ -n "$PROFILE" ] && PA="$PA --profile $PROFILE"
+          cd "$RUNNER_TEMP/engine"
+          PYTHONPATH="$GITHUB_WORKSPACE" .venv/bin/python -m bulk.plan "$RUNNER_TEMP/engine" "$RUNNER_TEMP/job" "$SRC" "$OUT/discovery/candidates.json" \
+            "$OUT/plan_work" "$OUT/discovery/bulkplans.json" $PA 2>&1 | tail -5 | tee "$OUT/logs/plan.log"
+          echo "plan $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"; cat "$OUT/logs/times.txt"
+      - name: Encrypt results
+        if: always()
+        env:
+          UCL_KEY: ${{ secrets.UCL_KEY }}
+        run: |
+          rm -f "$RUNNER_TEMP/proxy.mp4"
+          tar czf - -C "$OUT" . | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:UCL_KEY -out discovery.enc
+          ls -la discovery.enc | awk '{print "discovery.enc " $5 " bytes"}'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: discovery
+          path: discovery.enc
+          retention-days: 1
+          compression-level: 0
+
+  warm:
+    # one ScreenParser install saved to the cache before the matrix starts, so 20 parallel clip jobs restore it instead of
+    # installing it 20 times (no-op when the cache already exists)
+    needs: tests
+    if: inputs.stage == 'render'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: ci
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - id: spc
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/sp-venv
+            ~/sp-weights
+          key: sp-venv-v1-py312-${{ env.TORCH }}-${{ env.ULTRALYTICS }}-${{ env.SP_REV }}-${{ hashFiles('ci/oss/constraints-screenparser.txt') }}
+      - name: Install ScreenParser once (pinned; weights sha256-checked)
+        if: steps.spc.outputs.cache-hit != 'true'
+        run: |
+          t0=$(date +%s); python -m venv ~/sp-venv
+          ~/sp-venv/bin/pip install -q --index-url https://download.pytorch.org/whl/cpu "torch==$TORCH" "torchvision==$TORCHVISION"
+          ~/sp-venv/bin/pip install -q -c ci/oss/constraints-screenparser.txt "ultralytics==$ULTRALYTICS" opencv-python-headless
+          mkdir -p ~/sp-weights; curl -fsSL --retry 3 -o ~/sp-weights/screenparser.pt "https://huggingface.co/docling-project/ScreenParser/resolve/$SP_REV/best.pt"
+          echo "$SP_SHA256  $HOME/sp-weights/screenparser.pt" | sha256sum -c -
+          ~/sp-venv/bin/python -c "import ultralytics, torch; print('ultralytics', ultralytics.__version__, 'torch', torch.__version__)"
+          echo "screenparser install $(( $(date +%s)-t0 )) s"
+
+  matrix:
+    needs: [tests, warm]
+    if: inputs.stage == 'render'
+    runs-on: ubuntu-24.04
+    outputs:
+      items: ${{ steps.s.outputs.items }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: jobs
+      - id: s
+        env:
+          UCL_KEY: ${{ secrets.UCL_KEY }}
+          JOB: ${{ inputs.job }}
+          MAXC: ${{ inputs.max_clips }}
+        run: |
+          case "$JOB" in *[!A-Za-z0-9_-]*|"") echo "bad job"; exit 1;; esac
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:UCL_KEY -in "jobs/${JOB}_bulkplans.json.enc" > /tmp/p.json
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import hashlib, json, os, re
+          d = json.load(open('/tmp/p.json')); n = int(os.environ['MAXC']); assert 1 <= n <= 20
+          items = []
+          for i, x in enumerate(d['items']):
+              for j, c in enumerate(x['answer']['clips'][:n]):
+                  sp = [float(v) for b in c['beats'] for m in [re.match(r'\s*(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)', str(b.get('span')))] if m for v in m.groups()]
+                  key = hashlib.sha1(f"{x['source']}:{min(sp):.2f}-{max(sp):.2f}".encode()).hexdigest()[:12]
+                  items.append(dict(i=i, j=j, n=j + 1, source=x['source'], fid=x['fid'], seg=key))
+          assert 1 <= len(items) <= 20, 'matrix must hold 1-20 clips'
+          print('items=' + json.dumps(items))
+          PY
+
+  render:
+    needs: matrix
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        item: ${{ fromJson(needs.matrix.outputs.items) }}
+    env:
+      OUT: ${{ github.workspace }}/../out
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.lock
+      - name: Restore tool cache (ffmpeg, engine models)
+        uses: actions/cache@v4
+        with:
+          path: ~/ucl-cache
+          key: ucl-tools-v2-${{ hashFiles('requirements.lock') }}
+      - name: Restore ScreenParser cache (venv + weights)
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/sp-venv
+            ~/sp-weights
+          key: sp-venv-v1-py312-${{ env.TORCH }}-${{ env.ULTRALYTICS }}-${{ env.SP_REV }}-${{ hashFiles('ci/oss/constraints-screenparser.txt') }}
+      - name: Restore footage segment cache (this clip's span only)
+        id: segcache
+        uses: actions/cache@v4
+        with:
+          path: ~/seg
+          key: seg-v1-${{ matrix.item.seg }}
+      - name: Decrypt engine, job, pack, this clip's plan
+        env:
+          UCL_KEY: ${{ secrets.UCL_KEY }}
+          JOB: ${{ inputs.job }}
+          SRC: ${{ matrix.item.source }}
+          I: ${{ matrix.item.i }}
+          J: ${{ matrix.item.j }}
+        run: |
+          t0=$(date +%s); case "$JOB$SRC$I$J" in *[!A-Za-z0-9_-]*) echo "bad name"; exit 1;; esac
+          mkdir -p "$OUT/logs" "$RUNNER_TEMP/job"
+          dec(){ openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:UCL_KEY -in "$1" -out "$2"; }
+          bash .github/engine.sh
+          dec "jobs/$JOB.json.enc" "$RUNNER_TEMP/job.json"; dec "jobs/${JOB}_bulkplans.json.enc" "$RUNNER_TEMP/plans.json"
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:UCL_KEY -in "packs/pack-$SRC.enc" | tar xz -C "$RUNNER_TEMP/job"
+          python3 - "$RUNNER_TEMP" "$I" "$J" <<'PY'
+          import json, sys
+          rt, i, j = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]); x = json.load(open(f"{rt}/plans.json"))["items"][i]
+          json.dump({"clips": [x["answer"]["clips"][j]], "rejected": []}, open(f"{rt}/answer.json", "w"))
+          meta = [m for m in x["meta"] if "rank" in m][j]; json.dump(meta, open(f"{rt}/meta.json", "w"))
+          open(f"{rt}/profile.txt", "w").write(x.get("profile") or "")
+          PY
+          echo "decrypt $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"
+      - name: Install engine (cached)
+        run: t0=$(date +%s); bash "$RUNNER_TEMP/engine/ci/install.sh"; echo "install $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"
+      - name: Install ScreenParser (only on cache miss; pinned, weights sha256-checked)
+        run: |
+          t0=$(date +%s)
+          if [ ! -x ~/sp-venv/bin/python ] || ! ~/sp-venv/bin/python -c "import ultralytics" 2>/dev/null; then
+            rm -rf ~/sp-venv; python -m venv ~/sp-venv
+            ~/sp-venv/bin/pip install -q --index-url https://download.pytorch.org/whl/cpu "torch==$TORCH" "torchvision==$TORCHVISION"
+            ~/sp-venv/bin/pip install -q -c ci/oss/constraints-screenparser.txt "ultralytics==$ULTRALYTICS" opencv-python-headless
+          fi
+          mkdir -p ~/sp-weights; [ -s ~/sp-weights/screenparser.pt ] || curl -fsSL --retry 3 -o ~/sp-weights/screenparser.pt "https://huggingface.co/docling-project/ScreenParser/resolve/$SP_REV/best.pt"
+          echo "$SP_SHA256  $HOME/sp-weights/screenparser.pt" | sha256sum -c -
+          echo "screenparser_install $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"
+      - name: Fetch this clip's span only (selective retrieval; skipped on segment cache hit)
+        env:
+          SRC: ${{ matrix.item.source }}
+          FID: ${{ matrix.item.fid }}
+        run: |
+          t0=$(date +%s); case "$FID" in *[!A-Za-z0-9_.-]*) echo "bad fid"; exit 1;; esac
+          cd "$RUNNER_TEMP/engine"
+          if [ -s ~/seg/sections.json ]; then echo "segment cache hit"; echo "cache_hit 1" >> "$OUT/logs/times.txt"
+          else .venv/bin/python ucl/sections.py fetch "$RUNNER_TEMP/job.json" "$SRC" "$RUNNER_TEMP/job" "$FID" "$RUNNER_TEMP/answer.json" ~/seg > "$OUT/logs/fetch.json"; fi
+          cp ~/seg/sections.json "$OUT/logs/sections.json"
+          echo "fetch $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"
+      - name: Render (engine produce + framing router) and verify
+        env:
+          FID: ${{ matrix.item.fid }}
+          N: ${{ matrix.item.n }}
+          CAMPAIGN: ${{ inputs.campaign }}
+        run: |
+          t0=$(date +%s); case "$CAMPAIGN" in *[!A-Za-z0-9_-]*|"") echo "bad campaign"; exit 1;; esac
+          cd "$RUNNER_TEMP/engine"; export BULKCLIP_RAPIDOCR_PY="$RUNNER_TEMP/engine/.venv/bin/python"
+          export UCL_SP_PY=~/sp-venv/bin/python UCL_SP_PT=~/sp-weights/screenparser.pt UCL_SP_SCRIPT="$GITHUB_WORKSPACE/ci/oss/screenparse.py"
+          PS=$(cd "$GITHUB_WORKSPACE" && python3 -m bulk.presets resolve "$CAMPAIGN" facecam_screen); echo "style preset: $PS"
+          P=$(cat "$RUNNER_TEMP/profile.txt"); PA="--index-offset $((N-1)) --sections $HOME/seg/sections.json"; [ -n "$P" ] && PA="$PA --profile $P"
+          PYTHONPATH="$GITHUB_WORKSPACE" /usr/bin/time -v -o "$OUT/logs/produce.time" .venv/bin/python -m bulk.render_bridge "$RUNNER_TEMP/engine" \
+            "$RUNNER_TEMP/job" "$FID" "$RUNNER_TEMP/answer.json" "$OUT/clips" $PA --preset "$PS" \
+            --words "$RUNNER_TEMP/job/cache/${FID}_words.json" --framing-out "$OUT/framing" > "$OUT/logs/produce.log" 2>&1; rc=$?
+          echo "produce rc $rc; engine verification: $(grep -o '"verification": "[A-Z ]*"' "$OUT/logs/produce.log" | sort | uniq -c | tr '\n' ' ')"
+          [ $rc -ne 0 ] && tail -30 "$OUT/logs/produce.log" | cut -c1-300
+          echo "render $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"; exit $rc
+      - name: Output QA (face in cam, black gap, window edges, caption layer, cut edges) + verdict
+        if: always()
+        env:
+          FID: ${{ matrix.item.fid }}
+          N: ${{ matrix.item.n }}
+        run: |
+          t0=$(date +%s); cd "$RUNNER_TEMP/engine"; C="$OUT/clips"; mp4="$C/${FID}_c$N.mp4"
+          if [ -s "$mp4" ]; then
+            PYTHONPATH="$GITHUB_WORKSPACE" .venv/bin/python -m bulk.qa_output "$RUNNER_TEMP/engine" "$mp4" "$C/${FID}_c$N.plan.json" "$OUT/framing/framing.json" \
+              "$C/sub_c$N/cache/${FID}_words.json" "$RUNNER_TEMP/meta.json" "$C/${FID}_c$N.qa_output.json" || true
+          fi
+          python3 - "$C" "$FID" "$N" "$RUNNER_TEMP/meta.json" "$OUT/verdict.json" <<'PY'
+          import json, os, sys
+          C, fid, n, mp, out = sys.argv[1:6]; R = {"PASS": 0, "REVIEW": 1, "FAIL": 2}
+          pr = os.path.join(C, f"produce_{fid}.json"); qo = os.path.join(C, f"{fid}_c{n}.qa_output.json")
+          eng = (json.load(open(pr))["clips"][0] if os.path.exists(pr) else {}); qa = json.load(open(qo)) if os.path.exists(qo) else {}
+          ev = (eng.get("verification") or {}).get("overall") or ("FAIL" if not eng.get("executed") else "REVIEW")
+          ov = qa.get("overall", "FAIL")
+          final = max([ev, ov], key=lambda s: R.get(s, 1))
+          why = [f"engine:{c['id']}={c['status']}" for c in (eng.get("verification") or {}).get("checks", []) if c.get("status") not in ("PASS", "SKIPPED", None)]
+          why += [f"output:{r}" for r in qa.get("reasons", [])]
+          if not eng.get("executed", False): why.append(f"render error: {str(eng.get('error'))[:200]}")
+          v = {"clip": n, "file": f"{fid}_c{n}.mp4", "final": final, "engine": ev, "output_qa": ov, "reasons": why, "meta": json.load(open(mp))}
+          json.dump(v, open(out, "w"), indent=1); print(json.dumps({k: v[k] for k in ("clip", "final", "engine", "output_qa", "reasons")}))
+          PY
+          echo "qa_output $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"; cat "$OUT/logs/times.txt"
+      - name: Encrypt clip outputs
+        if: always()
+        env:
+          UCL_KEY: ${{ secrets.UCL_KEY }}
+        run: |
+          tar cf - -C "$OUT" . | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:UCL_KEY -out clip.enc
+          ls -la clip.enc | awk '{print "clip.enc " $5 " bytes"}'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: clip-${{ matrix.item.n }}
+          path: clip.enc
+          retention-days: 1
+          compression-level: 0
