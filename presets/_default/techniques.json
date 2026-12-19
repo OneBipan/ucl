@@ -1,0 +1,32 @@
+{
+ "version": "ucl-techniques-1",
+ "source": "docs/style/REFERENCE_STUDY.md",
+ "techniques": [
+  {"id": "title_box_hook", "observed": "7/7", "what": "Persistent hook title in a white rounded box, black sentence-case text + 1-2 emoji, sitting on the panel seam for the whole clip.",
+   "when": "Always, unless the source already carries a burned-in title in the same place.", "avoid": "More than 3 lines; ALL CAPS; text that repeats the first spoken line.",
+   "engine": "graphics id title_box (bulk/caption_styles.py)"},
+  {"id": "stakes_number_pop", "observed": "2/7", "what": "Big green (+) or red (-) number at the payoff second (P&L, score, price), pop-in 120 ms, ~1.5 s.",
+   "when": "The payoff is a number visible or said in the source (money won/lost, score, count).", "avoid": "Numbers not verified from the transcript or screen.",
+   "engine": "graphics id number_pop"},
+  {"id": "quote_line", "observed": "1/7", "what": "Small white outlined quote of the key spoken line under the title.",
+   "when": "One short line (<= 6 words) carries the story and audio is hard to hear (music, crowd).", "avoid": "Using it together with speech captions.",
+   "engine": "graphics id quote_line"},
+  {"id": "stack_cam_over_content", "observed": "5/7", "what": "Face cam panel on top, watched content (screen/chart/game) below, seam ~0.38-0.53 of height, title on the seam.",
+   "when": "Source has a face cam and a content screen.", "avoid": "Cropping the key content area; seam through faces.",
+   "engine": "framing method facecam_screen"},
+  {"id": "full_cam_blur_pad", "observed": "1/7", "what": "Talking-head only: cam fills upper ~70 %, blurred copy pads the rest, title box near top.",
+   "when": "Moment is pure speech, nothing on screen matters.", "avoid": "Moments whose payoff is on screen.",
+   "engine": "framing fallback vertical_whole / blur pad"},
+  {"id": "react_stack", "observed": "1/7", "what": "Reacted-to source (podcast/video) on top, the reactor's cam below.",
+   "when": "The creator is reacting to another video.", "avoid": "Rights-risky full-length source playback.",
+   "engine": "framing: two-panel stack (source panel + cam panel)"},
+  {"id": "cold_open", "observed": "7/7", "what": "Start mid-action, no intro card; title already on frame 0; first spoken words within ~0.5 s.",
+   "when": "Always.", "avoid": "Lead-in silence, logos, 'wait for it' cards.", "engine": "cuts.edge_pad_s <= 0.25, sentence_edges"},
+  {"id": "end_on_peak", "observed": "7/7", "what": "Cut right after the reaction peak (scream, laugh, payoff line); no end card, no outro.",
+   "when": "Always for reaction moments; loop-friendly.", "avoid": "Trailing calm talk after the peak.", "engine": "cuts: end <= 1 s after the payoff"},
+  {"id": "tight_jump_cuts", "observed": "5/7", "what": "Dead air removed; mean shot 1-3.6 s inside the same layout.",
+   "when": "Clips > 15 s with pauses.", "avoid": "Cutting inside a word; cutting the payoff build-up.", "engine": "cuts + silence trim"},
+  {"id": "peak_punch_in", "observed": "1-2/7", "what": "One hard cut to a tighter face crop at the loudest reaction.",
+   "when": "Single strongest reaction second, face large and sharp.", "avoid": "More than one per clip; low-res cam (blur).", "engine": "not built yet (technique only)"}
+ ]
+}

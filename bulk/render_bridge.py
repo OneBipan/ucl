@@ -179,6 +179,18 @@ def main(argv):
     os.chdir(eng); install(eng, P)
     from ucl import produce
     off = set(P.get("graphics_off") or [])          # preset: overlays never drawn (e.g. name_tag badge)
+    cstyle = (P.get("captions") or {}).get("style") or "seam_highlight"
+    if cstyle != "seam_highlight":                   # universal caption presets (bulk/caption_styles.py); default untouched
+        import gfx_ass
+        from bulk import caption_styles as CS
+        CS.install(gfx_ass)
+        if cstyle in CS.STYLES:
+            _r0 = produce.render_one
+            def render_one(plan, out, *k, **kw):
+                c = plan.get("captions")
+                if c and c.get("style") == "seam_highlight": c["ucl_style"] = cstyle
+                return _r0(plan, out, *k, **kw)
+            produce.render_one = render_one
     if off:
         _r1 = produce.render_one
         def render_one(plan, out, *k, **kw):
