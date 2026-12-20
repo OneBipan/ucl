@@ -57,7 +57,9 @@ class Discover(unittest.TestCase):
 
     def test_compliance_negative_goes_to_agent(self):
         w = inject(self.words, 1700, "honestly this guy is a scam and a fraud!")
-        r = D.discover(w, self.dur, self.sig, {"compliance": {"negative_patterns": [r"\bscam\b"]}, "floor": 0.0})
+        sig = {k: list(v) for k, v in self.sig.items()}
+        for k in range(1700, 1705): sig["audio_db"][k] = -8; sig["shout"][k] = 0.6     # a real moment: words + loud audio
+        r = D.discover(w, self.dur, sig, {"compliance": {"negative_patterns": [r"\bscam\b"]}, "floor": 0.0})
         flagged = [c for c in r["candidates"] if not c["compliance"]["ok"]]
         self.assertTrue(flagged); self.assertTrue(all(c["uncertain"] for c in flagged))
         rq = D.agent_request(r, "job", "src")
@@ -104,3 +106,21 @@ class Plan(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class QualityNotQuota(unittest.TestCase):
+    def test_dead_stream_gives_few(self):
+        dur = 3600.0; w = words_for(dur); n = int(dur) + 1; rnd = random.Random(3)
+        sig = {"audio_db": [-30 + rnd.random() for _ in range(n)], "chat_msgs": [rnd.randint(0, 2) for _ in range(n)]}
+        w = inject(w, 900, "no way that's insane!")              # one word-only spike, nothing else happens
+        r = D.discover(w, dur, sig, {})
+        self.assertLessEqual(r["selected"], 2)                   # never filled up to 10/h
+
+    def test_length_restore(self):
+        clip = {"beats": [{"span": "100.00-102.00", "role": "cause"}, {"span": "120.00-124.00", "role": "payoff"}],
+                "dropped": [{"span": "102.00-120.00", "why": "dead air 18 s"}]}
+        audio = [-20.0] * 200
+        for t in range(102, 112): audio[t] = -80.0                 # quiet, then a loud reaction 112-120
+        st, d, add = PL.restore_length(clip, audio, [], 15, 60)
+        self.assertEqual(st, "restored"); self.assertGreaterEqual(d, 13.5)
+        self.assertTrue(all(a >= 112 for a, b in add))           # the quiet part stays cut

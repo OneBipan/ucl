@@ -63,7 +63,8 @@ def window_edges(F, seam, rec):
         P.sort()
         for tg in rec.get("targets") or []:
             x1, y1, x2, y2 = tg["box"]; k = min(P, key=lambda k: abs(k[0] - tg["t"])) if P else None
-            if k and x2 - x1 <= ww and (x1 < k[1] - 4 or x2 > k[1] + ww + 4):
+            tol = 0.05 * ww if tg.get("label") not in ("Panel", "Screen") else 10 ** 9   # same 5 % rule as the router
+            if k and x2 - x1 <= ww + tol and (x1 < k[1] - 4 - tol / 2 or x2 > k[1] + ww + 4 + tol / 2):
                 issues.append(f"t={tg['t']}: target {tg['label']} {x1}-{x2} outside window {k[1]}-{k[1] + ww}")
     edge = []
     for t, im in F:

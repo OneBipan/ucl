@@ -108,3 +108,16 @@ class Router(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Tolerance(unittest.TestCase):
+    def test_one_px_over_is_centred_not_handed_off(self):
+        post = Box(700, 0, 1781, 1080, "Image", 0.12)              # 1081 px: 1 px wider than the window
+        r = route(shot([cam_sample(t, 300, 910, [post]) for t in (1, 5, 9)]))
+        self.assertIsNone(r.handoff)
+        self.assertFalse(any("wider than the window" in x for x in r.reasons))
+
+    def test_chart_panel_is_a_target(self):
+        chart = Box(620, 60, 1900, 1040, "Figure", 0.3)             # one big chart, no text column, no picture
+        r = route(shot([cam_sample(t, 300, 910, [chart]) for t in (1, 5)]))
+        self.assertEqual(r.targets[0]["label"], "Panel")

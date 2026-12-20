@@ -17,6 +17,7 @@ VIDEO_CUES = {"video", "watch", "watching", "clip", "footage", "play", "playing"
 PAN_PX_S = 600          # max pan speed of the lower window
 MIN_MOVE = 0.6          # s, shortest eased move
 MAX_CAM_FRAC = 0.42
+FIT_TOL = 0.05          # a target up to 5 % wider than the window keeps its centre; only page margin (<= 54 px) is trimmed
 HOLD_PX = 24            # dead zone: a target within this of the held window does not move it     # cam panel at most this share of the output height
 
 
@@ -64,6 +65,10 @@ def pick_target(sample, cam, words, W, H):
         if not groups: return None, vids, "text boxes too sparse/narrow for a column"
         g = max(groups, key=lambda g: sum(r.area() for r in g))
         return Box(min(r.x1 for r in g), min(r.y1 for r in g), max(r.x2 for r in g), max(r.y2 for r in g), "TextColumn"), vids, "densest text column"
+    # chart / full-page shot: no column, no picture box -> the largest non-cam panel of any kind (chart, game, page)
+    panels = [r for r in cont if r.w >= 300 and r.h >= 0.3 * H and r.label not in ("List Item", "Link")]
+    if panels:
+        p = max(panels, key=lambda r: r.area()); return Box(p.x1, p.y1, p.x2, p.y2, "Panel"), vids, "largest panel (chart / full page)"
     return None, vids, "no content region"
 
 
@@ -108,10 +113,17 @@ def frame(shot, footage_type="facecam_screen", **ctx):
             if x2 - x1 > ww:                       # cannot keep all whole at native scale: keep the target itself
                 keep = [tgt]; x1, x2 = tgt.x1, tgt.x2
                 if must and any(v is not tgt for v in must): why.append(f"t={s.t:.1f}: not every video fits; kept target")
-            wide = x2 - x1 > ww
+            over = x2 - x1 - ww
+            soft = tgt.label in ("Panel", "Screen")     # a chart / page side: any centred 1080 px of it is fine
+            wide = over > (FIT_TOL * ww if not soft else 10 ** 9)
             if wide: conf -= 0.5; why.append(f"t={s.t:.1f}: target {x2 - x1:.0f} px wider than the window (no zoom allowed)")
-            x = int(max(0, min(W - ww, x1)))       # owner rule: start at the target's left edge
-            if not wide and x + ww < x2: x = int(max(0, min(W - ww, x2 - ww)))
+            if over > 0 and not wide:              # within tolerance (or a soft panel): keep the centre, trim margins evenly
+                x = int(max(0, min(W - ww, x1 + over / 2)))
+                if over > 2: why.append(f"t={s.t:.1f}: target {over:.0f} px over the window, centred (margin trimmed)")
+                x1, x2 = x, x + ww
+            else:
+                x = int(max(0, min(W - ww, x1)))   # owner rule: start at the target's left edge
+                if not wide and x + ww < x2: x = int(max(0, min(W - ww, x2 - ww)))
             y1, y2 = min(b.y1 for b in keep), max(b.y2 for b in keep)
             y = int(max(0, min(H - wh, y1 - 0.02 * H))) if y2 - y1 <= wh else int(max(0, min(H - wh, y1)))
             if y2 - y1 > wh: conf -= 0.1; why.append(f"t={s.t:.1f}: target taller than the window, top kept")

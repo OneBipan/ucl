@@ -5,7 +5,7 @@ Input: transcript words [{w,s,e}] (source seconds), duration, optional per-secon
 them: audio energy, shouting, laughter-like bursts, scene change, motion, chat velocity, chat spam, emote floods), a
 discovery preset (weights, lengths, cue lexicons, compliance rules; presets/<campaign>/discovery.json).
 Output (candidates.json): every moment worth watching, ranked, de-duplicated, sized to the stream
-(target >= preset.target_per_hour per hour when signals exist), each with its signals, cue categories and a reason;
+(only moments that stand out from the stream's own peaks; no quota: a dead stream gives few or none), each with its signals, cue categories and a reason;
 campaign compliance per candidate; agent_request.json (ucl-agent-request-1) only for uncertain candidates.
 
 usage: python -m bulk.discover <words.json> <dur_s> <signals.json|-> <preset.json> <out_dir> [--job-id ID] [--timeline t.json]
@@ -31,7 +31,7 @@ FAMILY = {"audio": ("audio_db", "shout", "laugh", "shout_tag", "cheer"), "visual
           "transcript": ("cue",)}
 DEFAULT = {
     "target_per_hour": 10, "max_per_hour": 30, "min_len": 15, "max_len": 60, "pre_s": 14, "post_s": 7, "chat_lag_s": 6,
-    "overlap_max": 0.35, "floor": 1.2, "min_signal": 0.6, "uncertain_band": 0.15,
+    "overlap_max": 0.35, "floor": 1.2, "min_families": 2, "fill_to_target": False, "rel_z": 1.5, "min_signal": 0.6, "uncertain_band": 0.15,
     "weights": {"audio_db": 0.6, "shout": 0.9, "laugh": 1.2, "shout_tag": 0.9, "cheer": 0.8, "scene": 0.25, "motion": 0.2, "chat_msgs": 1.2, "chat_spam": 0.8,
                 "chat_emote": 0.8, "cue": 1.0},
     "cue_weights": {"funny": 1.0, "roast": 1.0, "money": 0.9, "spend": 0.7, "trade": 0.4, "shock": 0.8, "hot_take": 0.7, "hype": 0.8, "clip_request": 1.5},
@@ -197,8 +197,20 @@ def discover(words, dur, signals=None, preset=None, timeline=None):
         if all(_ov(r, k) <= cfg["overlap_max"] for k in kept): kept.append(r)
     hours = dur / 3600.0
     target = max(1, int(math.ceil(cfg["target_per_hour"] * hours))); cap = max(target, int(math.ceil(cfg["max_per_hour"] * hours)))
-    sel = [r for r in kept if r["score"] >= cfg["floor"]]
-    if len(sel) < target: sel = kept[:target]          # sized to the stream: fill to the target from the ranked list
+    # the bar is relative to THIS stream: a moment must stand out from the stream's own peaks (median + rel_z x spread),
+    # so a hype-heavy stream does not turn every shout into a clip and a calm one still surfaces its real highlights
+    sc = sorted(r["score"] for r in kept)
+    if len(sc) >= 30:                     # enough peaks for the stream to have its own "ordinary"
+        med = sc[len(sc) // 2]; spread = 1.4826 * sorted(abs(x - med) for x in sc)[len(sc) // 2] or 1e-6
+        bar = max(cfg["floor"], med + cfg["rel_z"] * spread)
+    else: bar = cfg["floor"]
+    sel = [r for r in kept if r["score"] >= bar]
+    # quality, not quota (owner 2026-12-20): only strong moments, never filled up to a count. A moment needs the score
+    # floor AND two signal families (or a chat explosion); a dead stream gives few or none. fill_to_target is opt-in.
+    need = min(cfg["min_families"], len({_family(k) for k in avail}))     # transcript-only source: one family is all there is
+    strong = lambda r: len(r["families"]) >= need or r["signals"].get("chat_msgs", 0) >= 3 or r["signals"].get("chat_emote", 0) >= 3
+    sel = [r for r in sel if strong(r)]
+    if cfg["fill_to_target"] and len(sel) < target: sel = kept[:target]
     sel = sel[:cap]
     cut = sel[-1]["score"] if sel else 0
     for i, r in enumerate(sel, 1):
@@ -219,7 +231,7 @@ def discover(words, dur, signals=None, preset=None, timeline=None):
     return {"version": VERSION, "dur": round(dur, 2), "hours": round(hours, 3), "target": target, "cap": cap,
             "signals_available": avail, "peaks": len(rows), "after_dedupe": len(kept), "selected": len(sel_t),
             "per_hour": {f"h{h + 1}": c for h, c in sorted(per_hour.items())},
-            "per_hour_rate": round(len(sel_t) / max(hours, 1e-6), 1), "preset": {k: cfg[k] for k in ("target_per_hour", "floor", "min_len", "max_len")},
+            "per_hour_rate": round(len(sel_t) / max(hours, 1e-6), 1), "bar": round(bar, 3), "preset": {k: cfg[k] for k in ("target_per_hour", "floor", "min_len", "max_len")},
             "candidates": sel_t}
 
 

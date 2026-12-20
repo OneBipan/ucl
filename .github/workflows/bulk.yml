@@ -148,9 +148,12 @@ jobs:
           SRC: ${{ inputs.source }}
           PROFILE: ${{ inputs.profile }}
           MAXC: ${{ inputs.max_clips }}
+          CAMPAIGN: ${{ inputs.campaign }}
         run: |
           t0=$(date +%s); case "$PROFILE$MAXC" in *[!A-Za-z0-9_./-]*) echo "bad input"; exit 1;; esac
-          PA="--source $SRC --max-clips $MAXC"; [ -n "$PROFILE" ] && PA="$PA --profile $PROFILE"
+          PA="--source $SRC --max-clips $MAXC --signals $OUT/signals.json"; [ -n "$PROFILE" ] && PA="$PA --profile $PROFILE"
+          PR=$(cd "$GITHUB_WORKSPACE" && python3 -m bulk.presets resolve "$CAMPAIGN" discovery)
+          PA="$PA $(cd "$GITHUB_WORKSPACE" && python3 -c "import json,sys; p=json.load(open(sys.argv[1])); print('--min-len', p.get('min_len', 15), '--max-len', p.get('max_len', 60))" "$PR")"
           cd "$RUNNER_TEMP/engine"
           PYTHONPATH="$GITHUB_WORKSPACE" .venv/bin/python -m bulk.plan "$RUNNER_TEMP/engine" "$RUNNER_TEMP/job" "$SRC" "$OUT/discovery/candidates.json" \
             "$OUT/plan_work" "$OUT/discovery/bulkplans.json" $PA 2>&1 | tail -5 | tee "$OUT/logs/plan.log"
