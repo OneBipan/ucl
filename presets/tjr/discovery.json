@@ -1,5 +1,5 @@
 {"version": "ucl-preset-1", "kind": "discovery", "campaign": "tjr", "status": "draft",
- "target_per_hour": 10, "max_per_hour": 30, "min_len": 15, "max_len": 60, "floor": 1.2,
+ "target_per_hour": 10, "max_per_hour": 30, "min_len": 10, "max_len": 70, "floor": 1.2,
  "extra_cues": {"money": ["funded", "payout", "account"], "trade": ["nasdaq", "es", "spy", "candle", "liquidity"]},
  "compliance": {
    "subject": "TJR", "featured": "TJR must be on screen (facecam) in the clip: checked at render (face_in_cam)",

@@ -16,8 +16,8 @@
   "words_per_page": 3
  },
  "cuts": {
-  "min_len": 15,
-  "max_len": 60,
+  "min_len": 10,
+  "max_len": 70,
   "edge_pad_s": 0.25,
   "sentence_edges": true
  },

@@ -28,12 +28,12 @@ CUES = {
     "hype": r"\b(?:let'?s go+|lets go+|yes+!*|boom|huge|massive|we did it|gg|baby|come on+|let'?s f\w*)\b",
 }
 FAMILY = {"audio": ("audio_db", "shout", "laugh", "shout_tag", "cheer"), "visual": ("scene", "motion"), "chat": ("chat_msgs", "chat_spam", "chat_emote"),
-          "transcript": ("cue",)}
+          "transcript": ("cue",), "audience": ("replay", "viewer_clips")}
 DEFAULT = {
-    "target_per_hour": 10, "max_per_hour": 30, "min_len": 15, "max_len": 60, "pre_s": 14, "post_s": 7, "chat_lag_s": 6,
+    "target_per_hour": 10, "max_per_hour": 30, "min_len": 10, "max_len": 70, "pre_s": 20, "post_s": 7, "edge_frac": 0.35, "chat_lag_s": 6,
     "overlap_max": 0.35, "floor": 1.2, "min_families": 2, "fill_to_target": False, "rel_z": 1.5, "min_signal": 0.6, "uncertain_band": 0.15,
     "weights": {"audio_db": 0.6, "shout": 0.9, "laugh": 1.2, "shout_tag": 0.9, "cheer": 0.8, "scene": 0.25, "motion": 0.2, "chat_msgs": 1.2, "chat_spam": 0.8,
-                "chat_emote": 0.8, "cue": 1.0},
+                "chat_emote": 0.8, "cue": 1.0, "replay": 1.5, "viewer_clips": 2.0},
     "cue_weights": {"funny": 1.0, "roast": 1.0, "money": 0.9, "spend": 0.7, "trade": 0.4, "shock": 0.8, "hot_take": 0.7, "hype": 0.8, "clip_request": 1.5},
     "extra_cues": {}, "compliance": {},
 }
@@ -56,7 +56,10 @@ def robust_z(xs, cap=4.0):
     med = v[len(v) // 2]; mad = sorted(abs(x - med) for x in v)[len(v) // 2] * 1.4826
     if mad <= 1e-9:
         mad = (v[int(len(v) * 0.98)] - med) / 3 or 0
-        if mad <= 1e-9: return [0.0] * len(xs)
+        if mad <= 1e-9:                    # sparse series (viewer clips, rare tags): mostly zero, a few hot seconds
+            top = v[-1] - med
+            if top <= 1e-9: return [0.0] * len(xs)
+            mad = top / cap
     return [0.0 if x is None or not math.isfinite(x) else max(0.0, min(cap, (x - med) / mad)) for x in xs]
 
 
@@ -94,7 +97,7 @@ def fuse(words, dur, signals, cfg):
     n = int(math.ceil(dur)) + 1
     cue, hits = cue_series(words, n, cfg)
     Z, avail = {}, []
-    for k in FAMILY["audio"] + FAMILY["visual"] + FAMILY["chat"]:
+    for k in FAMILY["audio"] + FAMILY["visual"] + FAMILY["chat"] + FAMILY["audience"]:
         s = (signals or {}).get(k)
         if not s: continue
         s = (list(s) + [0.0] * n)[:n]
@@ -111,8 +114,22 @@ def fuse(words, dur, signals, cfg):
 def _family(k): return next(f for f, ks in FAMILY.items() if k in ks)
 
 
-def windows(F, S, dur, cfg):
-    """Peaks of the fused curve -> sentence-aligned windows [setup .. peak .. reaction/payoff]."""
+def _snap_start(t, starts, lo):
+    c = [x for x in starts if lo <= x <= t + 0.5]
+    return c[-1] if c else max(lo, t)
+
+
+def _snap_end(t, ends, hi):
+    c = [x for x in ends if t - 0.5 <= x <= hi]
+    return c[0] if c else min(hi, t)
+
+
+def windows(F, S, dur, cfg, spans=()):
+    """Peaks of the fused curve -> windows sized by the moment itself, not a fixed length.
+    Edges, in order of trust: (1) a viewer clip that covers the peak (viewers chose its start and end); (2) the signal's own
+    shape: start where the curve first rises above edge_frac x peak (plus the sentence that sets it up), end when it has
+    fallen back below that for 2 s (the reaction is over); both snapped to sentence edges. Reference shorts: open
+    mid-action, end on the reaction, 10.8-66.6 s. min_len / max_len are only guard rails."""
     n = len(F); peaks = []
     for i in range(n):
         if F[i] < cfg["min_signal"]: continue
@@ -120,17 +137,36 @@ def windows(F, S, dur, cfg):
         if F[i] >= max(F[lo:hi]) and (not peaks or i - peaks[-1] >= 8): peaks.append(i)
     out = []
     starts = [x["s"] for x in S]; ends = [x["e"] for x in S]
+    base = sorted(F)[int(0.75 * (n - 1))] if n else 0.0        # the stream's ordinary level (75th pct of every second)
     for p in peaks:
-        a0, b0 = max(0.0, p - cfg["pre_s"]), min(dur, p + cfg["post_s"])
-        sa = [x for x in starts if x <= a0]; a = sa[-1] if sa else (starts[0] if starts else a0)
-        eb = [x for x in ends if x >= b0]; b = eb[0] if eb else min(dur, b0)
+        lvl = base + cfg["edge_frac"] * max(0.0, F[p] - base); how = "signal shape"
+        cov = [x for x in spans if x[0] - 1 <= p <= x[1] + 1]
+        if cov:
+            a0, b0, _ = max(cov, key=lambda x: x[2]); how = "viewer clip"
+        else:
+            r, dip = p, 0
+            while r > 0 and p - r < cfg["pre_s"]:
+                dip = dip + 1 if F[r - 1] < lvl else 0
+                if dip > 2: break
+                r -= 1
+            f, dip = p, 0
+            while f < n - 1 and f - p < cfg["max_len"]:
+                dip = dip + 1 if F[f + 1] < lvl else 0
+                if dip > 2: break
+                f += 1
+            a0, b0 = r, f + 1
+        a = _snap_start(a0, starts, max(0.0, a0 - 6))
+        if how == "signal shape":                     # one setup sentence when the rise starts mid-thought
+            prev = [x for x in starts if a - 8 <= x < a - 0.5]
+            if p - a < 4 and prev: a = prev[-1]
+        b = _snap_end(b0, ends, min(dur, b0 + 4))
         if b - a < cfg["min_len"]:
-            eb = [x for x in ends if x >= a + cfg["min_len"]]; b = eb[0] if eb else min(dur, a + cfg["min_len"])
+            eb = [x for x in ends if x >= a + cfg["min_len"]]; b = eb[0] if eb and eb[0] - a <= cfg["min_len"] + 6 else min(dur, a + cfg["min_len"])
         if b - a > cfg["max_len"]:          # keep the peak: trim the setup first, then the tail
             sa = [x for x in starts if b - cfg["max_len"] <= x <= p]; a = sa[0] if sa else max(a, b - cfg["max_len"])
             if b - a > cfg["max_len"]:
                 eb = [x for x in ends if p < x <= a + cfg["max_len"]]; b = eb[-1] if eb else a + cfg["max_len"]
-        if b - a >= cfg["min_len"] * 0.8: out.append((round(a, 2), round(b, 2), p))
+        if b - a >= cfg["min_len"] * 0.8: out.append((round(a, 2), round(b, 2), p, how))
     return out
 
 
@@ -174,7 +210,8 @@ def discover(words, dur, signals=None, preset=None, timeline=None):
     F, Z, hits, avail = fuse(words, dur, signals, cfg)
     S = _sentences(words)
     rows = []
-    for a, b, p in windows(F, S, dur, cfg):
+    spans = [tuple(x) for x in ((signals or {}).get("clip_spans") or [])]
+    for a, b, p, how in windows(F, S, dur, cfg, spans):
         seg = F[int(a):int(b) + 1] or [0]
         top = sorted(seg, reverse=True)[:5]; score = sum(top) / len(top)
         contrib = {k: round(max(Z[k][int(a):int(b) + 1] or [0]), 2) for k in Z}
@@ -191,7 +228,7 @@ def discover(words, dur, signals=None, preset=None, timeline=None):
         cue_bonus = min(2.0, 0.25 * sum(Z["cue"][int(a):int(b) + 1]))      # density of cue words over the whole window
         rows.append({"s": a, "e": b, "peak": p, "score": round(score + cue_bonus + 0.25 * len(fams), 3), "category": kind,
                      "families": fams, "signals": contrib, "cues": {k: [list(h) for h in v[:6]] for k, v in cats.items()},
-                     "reason": reason, "text": text, "compliance": compliance(text, cfg)})
+                     "reason": reason, "text": text, "compliance": compliance(text, cfg), "edges": how})
     rows.sort(key=lambda r: -r["score"]); kept = []
     for r in rows:
         if all(_ov(r, k) <= cfg["overlap_max"] for k in kept): kept.append(r)
@@ -208,7 +245,7 @@ def discover(words, dur, signals=None, preset=None, timeline=None):
     # quality, not quota (owner 2026-12-20): only strong moments, never filled up to a count. A moment needs the score
     # floor AND two signal families (or a chat explosion); a dead stream gives few or none. fill_to_target is opt-in.
     need = min(cfg["min_families"], len({_family(k) for k in avail}))     # transcript-only source: one family is all there is
-    strong = lambda r: len(r["families"]) >= need or r["signals"].get("chat_msgs", 0) >= 3 or r["signals"].get("chat_emote", 0) >= 3
+    strong = lambda r: "audience" in r["families"] or len(r["families"]) >= need     # viewers replayed / clipped it or r["signals"].get("chat_msgs", 0) >= 3 or r["signals"].get("chat_emote", 0) >= 3
     sel = [r for r in sel if strong(r)]
     if cfg["fill_to_target"] and len(sel) < target: sel = kept[:target]
     sel = sel[:cap]

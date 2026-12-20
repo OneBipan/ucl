@@ -38,7 +38,7 @@ class Discover(unittest.TestCase):
         hit = sum(any(c["s"] <= t <= c["e"] for c in r["candidates"]) for t in self.events)
         self.assertGreaterEqual(hit, 11)                                 # the planted moments are found
         for c in r["candidates"]:
-            self.assertLessEqual(c["e"] - c["s"], 60 + 1e-6); self.assertGreaterEqual(c["e"] - c["s"], 12)
+            self.assertLessEqual(c["e"] - c["s"], 70 + 1e-6); self.assertGreaterEqual(c["e"] - c["s"], 8)
             self.assertTrue(c["reason"]); self.assertIn("signals", c)
 
     def test_dedupe(self):
@@ -124,3 +124,27 @@ class QualityNotQuota(unittest.TestCase):
         st, d, add = PL.restore_length(clip, audio, [], 15, 60)
         self.assertEqual(st, "restored"); self.assertGreaterEqual(d, 13.5)
         self.assertTrue(all(a >= 112 for a, b in add))           # the quiet part stays cut
+
+
+
+class SmartEdges(unittest.TestCase):
+    def setUp(self):
+        self.dur = 3600.0; self.w = words_for(self.dur, 4); n = int(self.dur) + 1; rnd = random.Random(5)
+        self.sig = {"audio_db": [-30 + rnd.random() for _ in range(n)], "chat_msgs": [rnd.randint(0, 2) for _ in range(n)], "shout": [0.0] * n}
+
+    def test_long_moment_long_clip(self):
+        for k in range(1000, 1040): self.sig["audio_db"][k] = -8; self.sig["shout"][k] = 0.6; self.sig["chat_msgs"][k + 6] = 25
+        r = D.discover(self.w, self.dur, self.sig, {})
+        c = next(c for c in r["candidates"] if c["s"] <= 1020 <= c["e"])
+        self.assertGreaterEqual(c["e"] - c["s"], 38)              # a 40 s moment is not cut to a fixed length
+        self.assertLessEqual(c["s"], 1001); self.assertGreaterEqual(c["e"], 1039)
+
+    def test_viewer_clip_sets_edges(self):
+        for k in range(2000, 2006): self.sig["audio_db"][k] = -8; self.sig["shout"][k] = 0.6
+        n = int(self.dur) + 1; vc = [0.0] * n
+        for k in range(1985, 2015): vc[k] = 4.0
+        self.sig["viewer_clips"] = vc; self.sig["clip_spans"] = [[1985.0, 2015.0, 9000]]
+        r = D.discover(self.w, self.dur, self.sig, {})
+        c = next(c for c in r["candidates"] if c["s"] <= 2003 <= c["e"])
+        self.assertEqual(c["edges"], "viewer clip"); self.assertIn("audience", c["families"])
+        self.assertLess(abs(c["s"] - 1985), 6.5); self.assertLess(abs(c["e"] - 2015), 4.5)
