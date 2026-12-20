@@ -30,7 +30,7 @@ CUES = {
 FAMILY = {"audio": ("audio_db", "shout", "laugh", "shout_tag", "cheer"), "visual": ("scene", "motion"), "chat": ("chat_msgs", "chat_spam", "chat_emote"),
           "transcript": ("cue",), "audience": ("replay", "viewer_clips")}
 DEFAULT = {
-    "target_per_hour": 10, "max_per_hour": 30, "min_len": 10, "max_len": 70, "pre_s": 20, "post_s": 7, "edge_frac": 0.35, "chat_lag_s": 6,
+    "target_per_hour": 10, "max_per_hour": 30, "min_len": 10, "max_len": 70, "pre_s": 20, "post_s": 7, "edge_frac": 0.35, "setup_s": 14, "tail_s": 7, "chat_lag_s": 6,
     "overlap_max": 0.35, "floor": 1.2, "min_families": 2, "fill_to_target": False, "rel_z": 1.5, "min_signal": 0.6, "uncertain_band": 0.15,
     "weights": {"audio_db": 0.6, "shout": 0.9, "laugh": 1.2, "shout_tag": 0.9, "cheer": 0.8, "scene": 0.25, "motion": 0.2, "chat_msgs": 1.2, "chat_spam": 0.8,
                 "chat_emote": 0.8, "cue": 1.0, "replay": 1.5, "viewer_clips": 2.0},
@@ -156,9 +156,12 @@ def windows(F, S, dur, cfg, spans=()):
                 f += 1
             a0, b0 = r, f + 1
         a = _snap_start(a0, starts, max(0.0, a0 - 6))
-        if how == "signal shape":                     # one setup sentence when the rise starts mid-thought
-            prev = [x for x in starts if a - 8 <= x < a - 0.5]
-            if p - a < 4 and prev: a = prev[-1]
+        if how == "signal shape":                     # the setup: a stranger needs the line that leads in (owner-approved
+            lead = p - cfg["setup_s"]                  # clip c11_D024: 10 s of lead-in before the peak)
+            if a > lead:
+                prev = [x for x in starts if lead - 3 <= x <= a]
+                a = prev[0] if prev else a
+        b0 = max(b0, p + cfg["tail_s"]) if how == "signal shape" else b0   # let the reaction land
         b = _snap_end(b0, ends, min(dur, b0 + 4))
         if b - a < cfg["min_len"]:
             eb = [x for x in ends if x >= a + cfg["min_len"]]; b = eb[0] if eb and eb[0] - a <= cfg["min_len"] + 6 else min(dur, a + cfg["min_len"])
