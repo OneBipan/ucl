@@ -45,7 +45,7 @@ def black_gap(F):
     import numpy as np
     worst = 0; where = None
     for t, im in F:
-        g = im.mean(2); rows = (g.mean(1) < 12) & (g.std(1) < 4)
+        g = im.mean(2); rows = (g.mean(1) < 6) & (g.std(1) < 3)          # true black pad, not a dark app bar
         run = best = 0
         for i, r in enumerate(rows):
             run = run + 1 if r else 0
@@ -110,6 +110,23 @@ def cut_edges(P, words):
              first=inside[0]["w"], last=inside[-1]["w"])
 
 
+def screen_text(F, meta, seam):
+    """Campaign 'banned_screen' patterns (casino / broker logos ...) read by OCR on 4 frames of the screen panel -> FAIL."""
+    pats = (meta.get("compliance") or {}).get("banned_screen") or []
+    if not pats: return c("screen_text", "PASS", why="no banned screen words for this campaign")
+    try:
+        from ucl import verify as V
+    except Exception:
+        import verify as V
+    hits = []
+    for t, im in F[::2]:
+        txt = " ".join(x["text"] for x in V.ocr(im[seam:] if seam else im)).lower()
+        for p in pats:
+            m = re.search(p, txt)
+            if m: hits.append(f"t={t}: '{m.group(0)}'")
+    return c("screen_text", "FAIL" if hits else "PASS", hits=hits[:8], why=(meta.get("compliance") or {}).get("banned_screen_why", ""))
+
+
 def main(a):
     eng, mp4, pp, fp, wp, mp, out = a[:7]
     sys.path.insert(0, eng); os.chdir(eng)
@@ -124,7 +141,7 @@ def main(a):
     F, dur = frames(mp4)
     checks = []
     for fn in (lambda: face_in_cam(F, seam), lambda: black_gap(F), lambda: window_edges(F, seam, rec),
-               lambda: caption_layer(P, W, meta), lambda: cut_edges(P, W)):
+               lambda: caption_layer(P, W, meta), lambda: cut_edges(P, W), lambda: screen_text(F, meta, seam)):
         try: checks.append(fn())
         except Exception as ex: checks.append(c("error", "REVIEW", error=f"{type(ex).__name__}: {ex}"))
     if rec and rec.get("handoff"): checks.append(c("framing_handoff", "REVIEW", shots=len(rec["handoff"]), confidence=rec.get("confidence")))

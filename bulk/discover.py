@@ -189,7 +189,9 @@ def compliance(text, cfg):
         m = re.search(pat, low)
         if m: flags.append(f"banned content: '{m.group(0)}'")
     money = sorted(set(m.group(0).strip() for m in MONEY.finditer(text)))
-    return {"ok": not flags, "flags": flags, "money_exact": money if C.get("exact_money", True) else [],
+    hits = [k for k in (C.get("casino_words") or []) if re.search(r"\b" + re.escape(k) + r"\b", low)]
+    if hits: flags.append(f"casino / gambling talk ({', '.join(hits[:4])}): check the screen for banned logos")
+    return {"ok": not flags, "flags": flags, "money_exact": money if C.get("exact_money", True) else [], "banned_screen": C.get("banned_screen", []),
             "hashtags": C.get("hashtags", []), "render_checks": C.get("render_checks", [])}
 
 

@@ -9,7 +9,7 @@ Owner rules (2026-12-19):
     the target allows.
 Input: Shot (samples with ScreenParser regions + live faces, words). Output: FramingResult (layout cam_top_window)."""
 from ..interface import Box, FramingResult, Keyframe, OUT_W, OUT_H
-from ..classify import cam_box
+from ..classify import cam_box, cam_boxes
 
 WATCH_CUES = {"video", "watch", "watching", "look", "looking", "clip", "see", "this", "that", "footage", "play", "playing",
               "replay", "chart", "graph", "picture", "photo", "image", "post", "tweet", "read", "says"}
@@ -75,6 +75,9 @@ def pick_target(sample, cam, words, W, H):
 def frame(shot, footage_type="facecam_screen", **ctx):
     W, H = shot.W, shot.H; why = []; conf = 1.0
     found = [c for c in (cam_box(s, W, H) for s in shot.samples) if c]
+    multi = sum(len(cam_boxes(s, W, H)) >= 2 for s in shot.samples)
+    if multi:                               # a guest call / second camera: which one is the creator is a judgement call
+        conf -= 0.5; why.append(f"two or more cameras in view in {multi}/{len(shot.samples)} samples: which is the creator? (agent)")
     if found:
         cam = _median_box(found)
         drift = max(max(abs(c.x1 - cam.x1), abs(c.y1 - cam.y1)) for c in found)

@@ -38,6 +38,27 @@ def _loud_runs(a, b, audio, quiet):
     return [(round(x, 2), round(y, 2)) for x, y in runs if y - x >= 0.8]
 
 
+def clean_heading(clip, comp):
+    """The engine heading is the first words of the clip with a 'Name:' prefix, cut mid-phrase. Hook title instead: the
+    shortest complete sentence (3-9 words) of the payoff / event with an exact money amount or a strong cue word, never a
+    speaker label (owner: no name text on screen). None good -> no heading at all (better than a broken one)."""
+    import re as _re
+    strong = _re.compile(r"\$|\d|million|thousand|\bk\b|win|won|lost|insane|crazy|no way|oh my god|let'?s go|funded|giveaway|giving", _re.I)
+    txt = " ".join(str(clip.get(k) or "") for k in ("payoff", "event", "cause"))
+    sents = [x.strip() for x in _re.split(r"(?<=[.!?])\s+", txt) if x.strip()]
+    sents = [_re.sub(r"^[A-Z][A-Za-z0-9_ ]{0,20}:\s*", "", x) for x in sents]
+    good = [x for x in sents if 3 <= len(x.split()) <= 9 and strong.search(x)]
+    seen, uniq = set(), []
+    for x in good:
+        k = _re.sub(r"\W+", "", x.lower())
+        if k not in seen: seen.add(k); uniq.append(x)
+    pick = min(uniq, key=lambda x: (0 if _re.search(r"\$|\d", x) else 1, len(x))) if uniq else ""
+    for k in ("heading", "title"):
+        if k in clip: clip[k] = pick.upper() if k == "heading" else pick
+    if not pick and clip.get("opening") == "heading": clip["opening"] = "none"
+    return pick
+
+
 def restore_length(clip, audio, words, min_len, max_len):
     """Edits clip['beats'] / clip['dropped'] in place. -> (status, edited_s, added list). status ok | restored | short"""
     beats = [dict(b) for b in clip.get("beats") or []]
@@ -128,6 +149,7 @@ def main(a):
         if st == "short":
             meta.append({"plan_id": pclip["id"], "candidate": src["id"], "dropped": [f"edited {edited} s < min {lo:g} s after restoring sound and next sentences"]}); continue
         comp = src["compliance"]
+        clean_heading(aclip, comp)
         cap = (aclip.get("heading") or aclip.get("title") or "").strip()
         if comp.get("money_exact"): cap += " (" + ", ".join(comp["money_exact"][:3]) + ")"
         aclip["layout"] = "split" if aclip.get("layout") in ("split", "activity", "auto", None) else aclip["layout"]

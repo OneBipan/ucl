@@ -131,3 +131,12 @@ class EmbeddedVideo(unittest.TestCase):
         r = route(Shot("t", 0, 30, W, H, [Sample(t, [cam, vid], [cface, vface]) for t in (1, 5, 9)], [], {}))
         self.assertTrue(r.cam.contains(1700, 880))
         self.assertEqual(r.targets[0]["label"], "Video")
+
+
+class TwoCameras(unittest.TestCase):
+    def test_guest_camera_hands_off(self):
+        cam = Box(0, 760, 420, 1060, "Image", 0.4); f1 = Box(150, 820, 260, 950, "face")
+        guest = Box(700, 40, 1200, 400, "Video", 0.4); f2 = Box(900, 120, 1010, 260, "face")
+        r = route(Shot("t", 0, 30, W, H, [Sample(t, [cam, guest, POST], [f1, f2]) for t in (1, 5, 9)], [], {}))
+        self.assertIsNotNone(r.handoff)
+        self.assertTrue(any("two or more cameras" in x for x in r.reasons))

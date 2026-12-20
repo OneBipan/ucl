@@ -4,6 +4,19 @@ Never assumes where a facecam sits: a cam is 'a live face inside a smaller pictu
 from .interface import Box, Shot
 
 
+def cam_boxes(sample, W, H):
+    """Every picture box that frames a live face (one per face, smallest box). Two or more = a guest / second camera."""
+    out = []
+    for f in sample.faces:
+        best = None
+        for r in sample.regions:
+            if r.label not in ("Image", "Video", "Window") or r.w >= 0.6 * W or r.h >= 0.6 * H: continue
+            if r.label == "Video" and f.h < 0.18 * r.h: continue
+            if r.contains(f.cx, f.cy) and r.w > 1.3 * f.w and r.h > 1.3 * f.h and (best is None or r.area() < best.area()): best = r
+        if best is not None and all(abs(best.cx - o.cx) > 40 or abs(best.cy - o.cy) > 40 for o in out): out.append(best)
+    return out
+
+
 def cam_box(sample, W, H):
     """Smallest picture box (Image/Video, < 60 % of the width and height) that contains a live face, any position."""
     best = None
