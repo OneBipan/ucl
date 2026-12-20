@@ -183,6 +183,18 @@ def main(argv):
     import gfx_ass                                    # universal caption styles + graphics (bulk/caption_styles.py);
     from bulk import caption_styles as CS             # a no-op for seam_highlight plans without title_box/quote_line/number_pop
     CS.install(gfx_ass)
+    try:                                              # register our graphics so the engine's plan validator accepts them
+        from ucl import editplan as EP
+    except Exception:
+        import editplan as EP
+    _reg0 = EP.registry
+    def registry():
+        r = _reg0()
+        for gid in CS.GRAPHICS:
+            r.setdefault(gid, {"id": gid, "kind": "graphic", "renderer": "ffmpeg_libass", "params": [], "required_params": [],
+                               "tested": "partial", "licence": "own code (bulk/caption_styles.py)"})
+        return r
+    EP.registry = registry
     if cstyle != "seam_highlight":
         if cstyle in CS.STYLES:
             _r0 = produce.render_one
