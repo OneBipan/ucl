@@ -354,8 +354,17 @@ jobs:
           eng = (json.load(open(pr))["clips"][0] if os.path.exists(pr) else {}); qa = json.load(open(qo)) if os.path.exists(qo) else {}
           ev = (eng.get("verification") or {}).get("overall") or ("FAIL" if not eng.get("executed") else "REVIEW")
           ov = qa.get("overall", "FAIL")
+          # engine 'captions' REVIEW comes from OCR of the frame, which also reads page text behind the band; the output
+          # caption_layer check compares the caption layer itself with the spoken words. Caption layer PASS settles a REVIEW
+          # (never an engine FAIL).
+          checks = [dict(c) for c in (eng.get("verification") or {}).get("checks", [])]
+          lay = next((c for c in qa.get("checks", []) if c.get("id") == "caption_layer"), {})
+          for c in checks:
+              if c.get("id") == "captions" and c.get("status") == "REVIEW" and lay.get("status") == "PASS": c["status"] = "PASS"; c["settled_by"] = "caption_layer"
+          if eng.get("executed") and checks:
+              ev = max((c.get("status") for c in checks if c.get("status") in R), key=lambda s: R[s], default=ev)
           final = max([ev, ov], key=lambda s: R.get(s, 1))
-          why = [f"engine:{c['id']}={c['status']}" for c in (eng.get("verification") or {}).get("checks", []) if c.get("status") not in ("PASS", "SKIPPED", None)]
+          why = [f"engine:{c['id']}={c['status']}" for c in checks if c.get("status") not in ("PASS", "SKIPPED", None)]
           why += [f"output:{r}" for r in qa.get("reasons", [])]
           if not eng.get("executed", False): why.append(f"render error: {str(eng.get('error'))[:200]}")
           v = {"clip": n, "file": f"{fid}_c{n}.mp4", "final": final, "engine": ev, "output_qa": ov, "reasons": why, "meta": json.load(open(mp))}

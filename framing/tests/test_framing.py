@@ -121,3 +121,13 @@ class Tolerance(unittest.TestCase):
         chart = Box(620, 60, 1900, 1040, "Figure", 0.3)             # one big chart, no text column, no picture
         r = route(shot([cam_sample(t, 300, 910, [chart]) for t in (1, 5)]))
         self.assertEqual(r.targets[0]["label"], "Panel")
+
+
+class EmbeddedVideo(unittest.TestCase):
+    def test_small_face_in_video_is_not_the_cam(self):
+        from framing.interface import Sample
+        cam = Box(1500, 760, 1900, 1060, "Image", 0.4); cface = Box(1650, 820, 1760, 950, "face")
+        vid = Box(500, 100, 1400, 700, "Video", 0.4); vface = Box(900, 300, 960, 370, "face")   # IRL footage: small person
+        r = route(Shot("t", 0, 30, W, H, [Sample(t, [cam, vid], [cface, vface]) for t in (1, 5, 9)], [], {}))
+        self.assertTrue(r.cam.contains(1700, 880))
+        self.assertEqual(r.targets[0]["label"], "Video")

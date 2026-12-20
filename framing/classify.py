@@ -11,6 +11,9 @@ def cam_box(sample, W, H):
         for r in sample.regions:
             if r.label not in ("Image", "Video", "Window"): continue
             if r.w >= 0.6 * W or r.h >= 0.6 * H: continue
+            # a cam frames one person close (face >= 18 % of the box height); a small face inside a big Video box is
+            # footage the streamer is watching (IRL video, clip), not the streamer's camera
+            if r.label == "Video" and f.h < 0.18 * r.h: continue
             if r.contains(f.cx, f.cy) and r.w > 1.3 * f.w and r.h > 1.3 * f.h:
                 if best is None or r.area() < best.area(): best = r
     return best
