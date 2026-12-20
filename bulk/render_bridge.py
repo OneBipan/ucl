@@ -191,6 +191,22 @@ def main(argv):
                 if c and c.get("style") == "seam_highlight": c["ucl_style"] = cstyle
                 return _r0(plan, out, *k, **kw)
             produce.render_one = render_one
+    # hook title (reference study: white box, whole clip, on the panel line) replaces the engine's 3.8 s headline
+    ttl = (P.get("hook") or {}).get("whole_clip", True)
+    if ttl:
+        _rt = produce.render_one
+        def render_one(plan, out, *k, **kw):
+            seam = int(((((plan.get("video") or [{}])[0].get("layout") or {}).get("cam") or {}).get("seam")) or 0)
+            gs = []
+            for g in plan.get("graphics", []):
+                if g.get("id") == "headline" and seam:
+                    txt = " ".join((g.get("params") or {}).get("lines") or []).strip()
+                    if txt: gs.append({"id": "title_box", "text": txt, "t0": 0, "t1": plan.get("duration") or g.get("t1"), "y": seam + 210,
+                                       "why": "hook title for the whole clip (reference style)"}); continue
+                gs.append(g)
+            plan["graphics"] = gs
+            return _rt(plan, out, *k, **kw)
+        produce.render_one = render_one
     if off:
         _r1 = produce.render_one
         def render_one(plan, out, *k, **kw):

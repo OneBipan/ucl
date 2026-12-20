@@ -128,12 +128,18 @@ def frame(shot, footage_type="facecam_screen", **ctx):
                 x = int(max(0, min(W - ww, x1)))   # owner rule: start at the target's left edge
                 if not wide and x + ww < x2: x = int(max(0, min(W - ww, x2 - ww)))
             y1, y2 = min(b.y1 for b in keep), max(b.y2 for b in keep)
-            y = int(max(0, min(H - wh, y1 - 0.02 * H))) if y2 - y1 <= wh else int(max(0, min(H - wh, y1)))
+            pad_y = 0 if tgt.label == "Video" else 0.02 * H       # a video's own black bar above it is not shown
+            y = int(max(0, min(H - wh, y1 - pad_y))) if y2 - y1 <= wh else int(max(0, min(H - wh, y1)))
             if y2 - y1 > wh: conf -= 0.1; why.append(f"t={s.t:.1f}: target taller than the window, top kept")
             # dead zone: hold when the previous window still keeps everything whole
             if prev and prev.x <= x1 + HOLD_PX and prev.x + ww >= min(x2, x1 + ww) - HOLD_PX and prev.y <= y1 + HOLD_PX and prev.y + wh >= min(y2, y1 + wh) - HOLD_PX:
                 x, y = prev.x, prev.y
             targets.append({"t": s.t, "box": [int(tgt.x1), int(tgt.y1), int(tgt.x2), int(tgt.y2)], "label": tgt.label, "why": twhy})
+        # the creator's camera is already the top panel: the lower window never shows it again (overrides the target rule)
+        if cam_full.x1 < x + ww and cam_full.x2 > x and cam_full.y1 < y + wh and cam_full.y2 > y:
+            if cam_full.cx < W / 2 and cam_full.x2 + ww <= W: x = int(cam_full.x2)
+            elif cam_full.cx >= W / 2 and cam_full.x1 - ww >= 0: x = int(cam_full.x1 - ww)
+            else: conf -= 0.1; why.append(f"t={s.t:.1f}: window cannot avoid the cam picture")
         k = Keyframe(round(s.t, 2), x, y)
         if prev is None:
             keys.append(k)

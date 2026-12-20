@@ -105,7 +105,9 @@ BOX_STYLE = "Style: CapBox,{fam},60,&H00000000,&H00000000,&H00FFFFFF,&H00000000,
 
 def title_box(g, G, W=1080):
     """{id:title_box, text, t0, t1, y}: persistent hook title (white box, black text), max 2 lines of ~26 chars."""
-    words, ln, cur = g["text"].split(), [], ""
+    import re as _re
+    txt = _re.sub(r"[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F]", "", g["text"]).strip()     # libass has no colour-emoji font
+    words, ln, cur = txt.split(), [], ""
     for w in words:
         if len(cur) + len(w) + 1 > 26 and cur: ln.append(cur); cur = w
         else: cur = (cur + " " + w).strip()

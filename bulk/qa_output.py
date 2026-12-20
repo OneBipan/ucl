@@ -41,6 +41,14 @@ def face_in_cam(F, seam):
     return c("face_in_cam", "PASS" if share >= 0.6 else "FAIL", share=round(share, 2), frames=len(F), seam=seam)
 
 
+def face_in_window(F, seam):
+    """A face inside the lower window on 2+ frames: the creator's cam shown twice, or a guest -> REVIEW (never silent)."""
+    import faces as FD
+    if not seam: return c("face_in_window", "PASS", why="no split layout")
+    hits = [t for t, im in F if FD.detect(im[seam:], min_size=60)]
+    return c("face_in_window", "REVIEW" if len(hits) >= 2 else "PASS", frames=hits)
+
+
 def black_gap(F):
     import numpy as np
     worst = 0; where = None
@@ -141,7 +149,8 @@ def main(a):
     F, dur = frames(mp4)
     checks = []
     for fn in (lambda: face_in_cam(F, seam), lambda: black_gap(F), lambda: window_edges(F, seam, rec),
-               lambda: caption_layer(P, W, meta), lambda: cut_edges(P, W), lambda: screen_text(F, meta, seam)):
+               lambda: caption_layer(P, W, meta), lambda: cut_edges(P, W), lambda: screen_text(F, meta, seam),
+               lambda: face_in_window(F, seam)):
         try: checks.append(fn())
         except Exception as ex: checks.append(c("error", "REVIEW", error=f"{type(ex).__name__}: {ex}"))
     if rec and rec.get("handoff"): checks.append(c("framing_handoff", "REVIEW", shots=len(rec["handoff"]), confidence=rec.get("confidence")))
