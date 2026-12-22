@@ -371,6 +371,42 @@ jobs:
           json.dump(v, open(out, "w"), indent=1); print(json.dumps({k: v[k] for k in ("clip", "final", "engine", "output_qa", "reasons")}))
           PY
           echo "qa_output $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"; cat "$OUT/logs/times.txt"
+      - name: Public results (owner rule 2026-12-22) - verdict.json, PASS clip with audio, one still per REVIEW clip; nothing else
+        if: always()
+        env:
+          FID: ${{ matrix.item.fid }}
+          N: ${{ matrix.item.n }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/pub"; C="$OUT/clips"; mp4="$C/${FID}_c$N.mp4"; V="$OUT/verdict.json"; P="$RUNNER_TEMP/pub"
+          [ -s "$V" ] || { echo "no verdict"; exit 0; }
+          FINAL=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['final'])" "$V")
+          AUD=none
+          if [ -s "$mp4" ]; then
+            if [ -n "$(ffprobe -v error -select_streams a -show_entries stream=index -of csv=p=0 "$mp4")" ]; then
+              MV=$(ffmpeg -v info -i "$mp4" -vn -af volumedetect -f null - 2>&1 | grep -o 'max_volume: [-0-9.]*' | awk '{print $2}')
+              AUD=$(python3 -c "import sys;v=sys.argv[1];print('ok' if v and float(v)>-50 else 'silent')" "${MV:-}")
+            fi
+          fi
+          python3 - "$V" "$P/verdict_c$N.json" "$AUD" <<'PY'
+          import json, sys
+          v = json.load(open(sys.argv[1])); v["audio"] = sys.argv[3]
+          if v["final"] == "PASS" and sys.argv[3] != "ok": v["final"] = "REVIEW"; v["reasons"].append(f"publish:audio={sys.argv[3]}")
+          json.dump(v, open(sys.argv[2], "w"), indent=1); print(json.dumps({k: v[k] for k in ("clip", "final", "audio")}))
+          PY
+          PUB=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['final'])" "$P/verdict_c$N.json")
+          if [ "$PUB" = PASS ]; then cp "$mp4" "$P/${FID}_c$N.mp4"
+          elif [ "$PUB" = REVIEW ] && [ -s "$mp4" ]; then
+            D=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$mp4")
+            ffmpeg -v error -ss "$(python3 -c "print(float('${D:-0}' or 0)/2)")" -i "$mp4" -frames:v 1 -q:v 3 "$P/${FID}_c${N}_review.jpg" || true
+          fi
+          ls -la "$P" | awk 'NR>1{print $5, $9}'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: public-${{ matrix.item.n }}
+          path: ${{ runner.temp }}/pub/
+          retention-days: 1
+          if-no-files-found: ignore
       - name: Encrypt clip outputs
         if: always()
         env:
