@@ -117,6 +117,14 @@ class MediaLocator(unittest.TestCase):
         rec = dict(REC, media=[{"t": 12.0, "label": "Image", "box": [800, 200, 870, 290]}])
         self.assertIsNone(self.loc(rec)(2.0, (200, 200, 60, 80)))
 
+    def test_full_height_post_column_is_media(self):
+        rec = dict(REC, media=[{"t": 12.0, "label": "Image", "box": [617, 3, 1191, 1080]}])   # X post column, run 51090889963
+        self.assertEqual(self.loc(rec)(2.0, (200, 200, 60, 80)), "Image")
+
+    def test_face_in_window_box_always_counts(self):
+        rec = dict(REC, media=REC["media"] + [{"t": 12.0, "label": "Window", "box": [760, 180, 900, 320]}])
+        self.assertIsNone(self.loc(rec)(2.0, (200, 200, 60, 80)))
+
     def test_missing_data_gives_no_locator(self):
         from bulk.qa_output import media_locator
         self.assertIsNone(media_locator(plan(), {}, 840))

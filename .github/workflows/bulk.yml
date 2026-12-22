@@ -364,6 +364,17 @@ jobs:
           lay = next((c for c in qa.get("checks", []) if c.get("id") == "caption_layer"), {})
           for c in checks:
               if c.get("id") == "captions" and c.get("status") == "REVIEW" and lay.get("status") == "PASS": c["status"] = "PASS"; c["settled_by"] = "caption_layer"
+          # engine cut_edges 'audio already at speech level in the first 40 ms' is a loudness heuristic for "a word was running
+          # when the clip began". Its end-edge twin already requires a heard word touching the edge; the start rule does not.
+          # Settled only when the word timings prove the opening cut sits in a pause: no word spans the cut, the previous word
+          # ended >= 0.3 s before it, the next starts >= 0.1 s after. Any other flag (end edge, other reason) stays REVIEW.
+          e0 = next((e for e in ((qa.get("diag") or {}).get("edges") or []) if e.get("beat") == 0 and e.get("side") == "start"), None)
+          for c in checks:
+              fl = (c.get("evidence") or {}).get("flags") or []
+              if c.get("id") == "cut_edges" and c.get("status") == "REVIEW" and fl and e0 and all(
+                      f.get("edge") == "start" and f.get("why") and all(str(w).startswith("audio already at speech level") for w in f["why"]) for f in fl) \
+                      and not e0.get("mid_word") and (e0.get("gap_prev_word") is None or e0["gap_prev_word"] >= 0.3) and (e0.get("gap_next_word") or 0) >= 0.1:
+                  c["status"] = "PASS"; c["settled_by"] = "word_gaps: start cut in a pause (prev word ends %s s before, next starts %s s after)" % (e0.get("gap_prev_word"), e0.get("gap_next_word"))
           if eng.get("executed") and checks:
               ev = max((c.get("status") for c in checks if c.get("status") in R), key=lambda s: R[s], default=ev)
           final = max([ev, ov], key=lambda s: R.get(s, 1))

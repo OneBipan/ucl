@@ -101,10 +101,12 @@ def media_locator(P, rec, seam, out_h=1920):
         wx, wy = win_xy(t); x, y, w, h = box[:4]
         X, Y, FW, FH = wx + (x + w / 2) * sx, wy + (y + h / 2) * sy, w * sx, h * sy
         if any(cx <= X <= cx + cw and cy <= Y <= cy + ch for a, e, cx, cy in cams if a - 1 <= st <= e + 1): return None
-        for m in media:
-            if m["t"] != near: continue
+        inside = lambda m: m["box"][0] <= X <= m["box"][2] and m["box"][1] <= Y <= m["box"][3]
+        here = [m for m in media if m["t"] == near and inside(m)]
+        if any(m["label"] == "Window" for m in here): return None          # a call / app window: its faces always count
+        for m in here:
             x1, y1, x2, y2 = m["box"]
-            if x1 <= X <= x2 and y1 <= Y <= y2 and (x2 - x1) > 1.3 * FW and (y2 - y1) > 1.3 * FH: return m["label"]
+            if m["label"] in ("Image", "Video") and (x2 - x1) > 1.3 * FW and (y2 - y1) > 1.3 * FH: return m["label"]
         return None
     return at
 
@@ -228,7 +230,7 @@ def _module():
     return {"file": f, "sha256_12": hashlib.sha256(open(f, "rb").read()).hexdigest()[:12], "version": QA_VERSION}
 
 
-QA_VERSION = "qa_output 2026-12-22b media-box face rule"
+QA_VERSION = "qa_output 2026-12-22c page-area face rule, window boxes, freeze source diag"
 MODULE = _module()
 
 
@@ -248,6 +250,22 @@ def _panel_motion(mp4, a, b, seam, fps=10):
     return out
 
 
+def _static_run(path, a, b, w=135, h=240):
+    """Same grid and threshold as the engine freeze rule (135x240 grey, mean abs diff < 0.25): longest run of static frame
+    pairs and how many of the pairs in a..b are exactly identical (diff 0). Run on the rendered clip and on the source span
+    to tell a frozen source (stream stall) from a freeze the render made."""
+    import numpy as np
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{max(0, a - 0.2):.2f}", "-t", f"{max(0.3, b - a + 0.4):.2f}", "-i", path, "-vf",
+                          f"scale={w}:{h},format=gray", "-f", "rawvideo", "-"], capture_output=True).stdout
+    n = len(raw) // (w * h)
+    if n < 2: return {"frames": n}
+    v = np.frombuffer(raw[:n * w * h], np.uint8).reshape(n, h, w).astype(np.float32)
+    d = np.abs(np.diff(v, axis=0)).mean((1, 2)); best = run = 0
+    for x in d < 0.25:
+        run = run + 1 if x else 0; best = max(best, run)
+    return {"frames": n, "longest_static_pairs": int(best), "identical_pairs": int((d == 0).sum()), "median_diff": round(float(np.median(d)), 3)}
+
+
 def engine_context(mp4, P, words, seam):
     """Diagnostics only (no verdict effect): what the rendered clip shows where the engine flagged freeze / cut_edges /
     frame_check, so the next fix rests on evidence. Reads produce_<fid>.json next to the clip."""
@@ -260,7 +278,20 @@ def engine_context(mp4, P, words, seam):
     fz = (chk.get("freeze") or {}).get("evidence") or {}
     iv = (fz.get("frozen_review") or []) + (fz.get("frozen_fail") or [])
     if iv:
-        out["freeze"] = [dict(x, motion=_panel_motion(mp4, x["start"] - 0.3, x["end"] + 0.3, seam)) for x in iv[:6]]
+        src = ((P.get("sources") or {}).get("main") or {}).get("path", "")
+        clips = ((P.get("video") or [{}])[0].get("clips") or [])
+        def to_src(t):
+            for k in clips:
+                if k["at"] - 0.05 <= t <= k["at"] + (k["out"] - k["in"]) + 0.05: return k["in"] + t - k["at"]
+        fr = []
+        for x in iv[:6]:
+            d = dict(x, motion=_panel_motion(mp4, x["start"] - 0.3, x["end"] + 0.3, seam), output_static=_static_run(mp4, x["start"], x["end"]))
+            a, b = to_src(x["start"]), to_src(x["end"])
+            if src and os.path.exists(src) and a is not None and b is not None:
+                d["source_span"] = [round(a, 2), round(b, 2)]; d["source_static"] = _static_run(src, a, b)
+            else: d["source_static"] = {"why": "source file or mapping unavailable", "src_exists": bool(src and os.path.exists(src))}
+            fr.append(d)
+        out["freeze"] = fr
     beats = (P.get("director") or {}).get("beats") or []
     if beats and words:
         edges = []
@@ -294,7 +325,10 @@ def main(a):
                lambda: face_in_window(F, seam, in_media=media_locator(P, rec, seam, F[0][1].shape[0] if F else 1920))):
         try: checks.append(fn())
         except Exception as ex: checks.append(c("error", "REVIEW", error=f"{type(ex).__name__}: {ex}"))
-    if rec and rec.get("handoff"): checks.append(c("framing_handoff", "REVIEW", shots=len(rec["handoff"]), confidence=rec.get("confidence")))
+    if rec and rec.get("handoff"):
+        why = [r for sh in rec.get("shots", []) for r in (sh.get("reasons") or [])][:12]
+        checks.append(c("framing_handoff", "REVIEW", shots=len(rec["handoff"]), confidence=rec.get("confidence"),
+                        reasons=[str(r)[:200] for r in why], handoff=json.loads(json.dumps(rec["handoff"], default=str))[:2]))
     if rec and rec.get("used") == "engine_fallback": checks.append(c("framing_fallback", "REVIEW", why="router found no facecam_screen shot; engine framing used"))
     overall = max((x["status"] for x in checks), key=lambda s: RANK.get(s, 1)) if checks else "REVIEW"
     if F:
