@@ -342,9 +342,12 @@ jobs:
           FID: ${{ matrix.item.fid }}
           N: ${{ matrix.item.n }}
         run: |
-          t0=$(date +%s); cd "$RUNNER_TEMP/engine"; C="$OUT/clips"; mp4="$C/${FID}_c$N.mp4"
+          t0=$(date +%s); C="$OUT/clips"; mp4="$C/${FID}_c$N.mp4"
+          # run from the repo root so the repo's bulk/qa_output.py is first on sys.path (python -m puts the cwd first); the module
+          # prints its own path + sha256 so the log shows which copy ran
+          cd "$GITHUB_WORKSPACE"
           if [ -s "$mp4" ]; then
-            PYTHONPATH="$GITHUB_WORKSPACE" .venv/bin/python -m bulk.qa_output "$RUNNER_TEMP/engine" "$mp4" "$C/${FID}_c$N.plan.json" "$OUT/framing/framing.json" \
+            PYTHONPATH="$GITHUB_WORKSPACE" "$RUNNER_TEMP/engine/.venv/bin/python" -m bulk.qa_output "$RUNNER_TEMP/engine" "$mp4" "$C/${FID}_c$N.plan.json" "$OUT/framing/framing.json" \
               "$C/sub_c$N/cache/${FID}_words.json" "$RUNNER_TEMP/meta.json" "$C/${FID}_c$N.qa_output.json" || true
           fi
           python3 - "$C" "$FID" "$N" "$RUNNER_TEMP/meta.json" "$OUT/verdict.json" <<'PY'
@@ -367,7 +370,13 @@ jobs:
           why = [f"engine:{c['id']}={c['status']}" for c in checks if c.get("status") not in ("PASS", "SKIPPED", None)]
           why += [f"output:{r}" for r in qa.get("reasons", [])]
           if not eng.get("executed", False): why.append(f"render error: {str(eng.get('error'))[:200]}")
-          v = {"clip": n, "file": f"{fid}_c{n}.mp4", "final": final, "engine": ev, "output_qa": ov, "reasons": why, "meta": json.load(open(mp))}
+          cut = lambda x, k=3000: x if len(json.dumps(x, default=str)) <= k else {"truncated": json.dumps(x, default=str)[:k]}
+          v = {"clip": n, "file": f"{fid}_c{n}.mp4", "final": final, "engine": ev, "output_qa": ov, "reasons": why, "meta": json.load(open(mp)),
+               "qa_module": qa.get("module"),
+               "output_checks": [dict(id=c.get("id"), status=c.get("status"), evidence=cut(c.get("evidence"))) for c in qa.get("checks", [])],
+               "engine_checks": [dict(id=c.get("id"), status=c.get("status"), settled_by=c.get("settled_by"), evidence=cut(c.get("evidence")))
+                                 for c in checks if c.get("status") not in ("SKIPPED", None)],
+               "diag": cut(qa.get("diag"), 6000)}
           json.dump(v, open(out, "w"), indent=1); print(json.dumps({k: v[k] for k in ("clip", "final", "engine", "output_qa", "reasons")}))
           PY
           echo "qa_output $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"; cat "$OUT/logs/times.txt"

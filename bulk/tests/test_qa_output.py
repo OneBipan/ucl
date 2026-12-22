@@ -62,9 +62,64 @@ class FaceInWindow(unittest.TestCase):
         r = self.run_check(frames, [[(32, 115, 76, 90, 0.9), (392, 415, 76, 90, 0.9)]] * 3)
         self.assertEqual(r["status"], "REVIEW", r)
 
+    def test_live_face_in_post_video_is_pass(self):
+        frames = [frame(i, [(texture(50 + i), 200, 300)]) for i in range(4)]      # live pixels, but inside a page video box
+        from bulk.qa_output import face_in_window
+        F = [(float(i), im) for i, im in enumerate(frames)]
+        r = face_in_window(F, SEAM, detect=fake_detect([[(212, 315, 76, 90, 0.9)]] * 4), in_media=lambda t, b: "Video")
+        self.assertEqual(r["status"], "PASS", r); self.assertEqual(len(r["evidence"]["media_frames"]), 4)
+
+    def test_live_cam_outside_media_still_review(self):
+        frames = [frame(i, [(texture(50 + i), 200, 300), (texture(90 + i), 20, 20)]) for i in range(4)]
+        from bulk.qa_output import face_in_window
+        F = [(float(i), im) for i, im in enumerate(frames)]
+        r = face_in_window(F, SEAM, detect=fake_detect([[(212, 315, 76, 90, 0.9), (30, 30, 70, 80, 0.9)]] * 4),
+                           in_media=lambda t, b: "Video" if b[0] > 100 else None)
+        self.assertEqual(r["status"], "REVIEW", r)
+
     def test_no_split_layout_is_pass(self):
         from bulk.qa_output import face_in_window
         self.assertEqual(face_in_window([], 0, detect=lambda *a, **k: [])["status"], "PASS")
+
+
+def plan(keys=None):
+    return {"video": [{"clips": [{"in": 10.0, "out": 20.0, "at": 0.0}],
+                       "layout": {"panel": {"win": {"x": 600, "y": 0, "w": 1080, "h": 1080}, "keys": keys}}}]}
+
+
+REC = {"media": [{"t": 12.0, "label": "Video", "box": [700, 100, 1100, 500]}],
+       "cam_pos": [[10.0, 20.0, 1300, 600]], "cam_crop": [400, 300]}
+
+
+class MediaLocator(unittest.TestCase):
+    """Pure mapping, no numpy: output lower-panel pixels -> source pixels -> page picture box."""
+    def loc(self, rec=REC, keys=None):
+        from bulk.qa_output import media_locator
+        return media_locator(plan(keys), rec, 840, 1920)
+
+    def test_face_inside_post_video_is_media(self):
+        self.assertEqual(self.loc()(2.0, (200, 200, 60, 80)), "Video")      # source centre (830, 240)
+
+    def test_face_outside_media_is_not(self):
+        self.assertIsNone(self.loc()(2.0, (700, 700, 60, 80)))              # source (1330, 740)
+
+    def test_face_in_router_cam_crop_never_media(self):
+        rec = dict(REC, media=REC["media"] + [{"t": 12.0, "label": "Image", "box": [1250, 550, 1750, 950]}])
+        self.assertIsNone(self.loc(rec)(2.0, (700, 700, 60, 80)))
+
+    def test_no_page_sample_near_in_time(self):
+        self.assertIsNone(self.loc()(7.5, (200, 200, 60, 80)))              # source t 17.5, sample at 12.0
+
+    def test_window_pan_keys_followed(self):
+        self.assertIsNone(self.loc(keys=[[0.0, 1000, 0], [10.0, 1000, 0]])(2.0, (200, 200, 60, 80)))
+
+    def test_box_must_be_bigger_than_face(self):
+        rec = dict(REC, media=[{"t": 12.0, "label": "Image", "box": [800, 200, 870, 290]}])
+        self.assertIsNone(self.loc(rec)(2.0, (200, 200, 60, 80)))
+
+    def test_missing_data_gives_no_locator(self):
+        from bulk.qa_output import media_locator
+        self.assertIsNone(media_locator(plan(), {}, 840))
 
 
 if __name__ == "__main__":

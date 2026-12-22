@@ -102,6 +102,11 @@ def install(eng, preset):
             shots.append((shot, route(shot)))
         rec = {"path": os.path.basename(path), "screenparser": bool(regs), "shots": [dict(r.to_json(), shot=s.shot_id, start=s.start, end=s.end)
                                                                                       for s, r in shots]}
+        # picture boxes of the page (a post's photo or video player), source pixels, per sampled still: output QA uses them to
+        # tell a face IN the page's media (content) from a camera. Page-sized boxes (>= 60 % of the frame) are not media.
+        rec["media"] = [{"t": t, "label": b.label, "box": [round(b.x1), round(b.y1), round(b.x2), round(b.y2)]}
+                        for t, p, _ in stills for b in regs.get(p, [])
+                        if b.label in ("Image", "Video") and b.w < 0.6 * sw and b.h < 0.6 * sh]
         STATE["framing"].append(rec)
         good = [(s, r) for s, r in shots if r.method == "facecam_screen" and r.cam is not None and r.window]
         if not good:

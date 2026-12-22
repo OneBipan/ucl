@@ -66,21 +66,74 @@ def _static_face(F, i, seam, box):
     return False
 
 
-def face_in_window(F, seam, detect=None):
+def media_locator(P, rec, seam, out_h=1920):
+    """-> f(t_out, (x, y, w, h) in lower-panel pixels) = 'Video' / 'Image' when the face sits inside a picture box of the page
+    (ScreenParser, recorded per sampled still by bulk/render_bridge.py), else None. Never for a face inside the router's cam
+    crop. Returns None (no exclusion at all) when the plan or the framing record lacks what the mapping needs."""
+    media = (rec or {}).get("media") or []
+    vid = (P.get("video") or [{}])[0]; panel = ((vid.get("layout") or {}).get("panel") or {}); win = panel.get("win") or {}
+    clips = vid.get("clips") or []
+    if not (media and win.get("w") and win.get("h") and clips and seam): return None
+    keys = sorted(panel.get("keys") or [])
+    sx, sy = win["w"] / 1080.0, win["h"] / float(out_h - seam)
+    cw, ch = ((rec.get("cam_crop") or [0, 0]) + [0, 0])[:2]
+    cams = [(a, e, x, y) for a, e, x, y in (rec.get("cam_pos") or [])]
+    times = sorted({m["t"] for m in media})
+
+    def src_t(t):
+        for k in clips:
+            if k["at"] - 0.05 <= t <= k["at"] + (k["out"] - k["in"]) + 0.05: return k["in"] + t - k["at"]
+        return None
+
+    def win_xy(t):
+        if not keys: return win.get("x", 0), win.get("y", 0)
+        if t <= keys[0][0]: return keys[0][1], keys[0][2]
+        for (t0, x0, y0), (t1, x1, y1) in zip(keys, keys[1:]):
+            if t0 <= t <= t1:
+                f = (t - t0) / max(1e-6, t1 - t0); return x0 + f * (x1 - x0), y0 + f * (y1 - y0)
+        return keys[-1][1], keys[-1][2]
+
+    def at(t, box):
+        st = src_t(t)
+        if st is None: return None
+        near = min(times, key=lambda u: abs(u - st))
+        if abs(near - st) > 2.0: return None                               # no page sample close enough in time
+        wx, wy = win_xy(t); x, y, w, h = box[:4]
+        X, Y, FW, FH = wx + (x + w / 2) * sx, wy + (y + h / 2) * sy, w * sx, h * sy
+        if any(cx <= X <= cx + cw and cy <= Y <= cy + ch for a, e, cx, cy in cams if a - 1 <= st <= e + 1): return None
+        for m in media:
+            if m["t"] != near: continue
+            x1, y1, x2, y2 = m["box"]
+            if x1 <= X <= x2 and y1 <= Y <= y2 and (x2 - x1) > 1.3 * FW and (y2 - y1) > 1.3 * FH: return m["label"]
+        return None
+    return at
+
+
+def face_in_window(F, seam, detect=None, in_media=None):
     """A LIVE face inside the lower window on 2+ frames: the creator's cam shown twice, or a guest -> REVIEW (never silent).
-    Faces in still pictures (people in a post's photo, an avatar) are ignored: their pixels re-appear unchanged in another
-    sampled frame (run 50645884319: 5 false REVIEWs on X posts with people)."""
+    Not counted: faces in still pictures (pixels re-appear unchanged in another sample; run 50645884319) and faces inside a
+    photo or video player of the page (ScreenParser Image/Video box; run 51077733116: c1-c3 were people in post videos).
+    A face outside every page media box, or inside the router's cam crop, still counts."""
     if detect is None:
         import faces as FD
         detect = FD.detect
     if not seam: return c("face_in_window", "PASS", why="no split layout")
-    live, still = [], []
+    live, still, media, faces = [], [], [], []
     for i, (t, im) in enumerate(F):
         fs = detect(im[seam:], min_size=60)
         if not fs: continue
-        lv = [b for b in fs if not _static_face(F, i, seam, b)]
-        (live if lv else still).append(t)
-    return c("face_in_window", "REVIEW" if len(live) >= 2 else "PASS", frames=live, still_picture_frames=still)
+        kinds = []
+        for b in fs:
+            m = None
+            try: m = in_media(t, b) if in_media else None
+            except Exception: m = None
+            k = ("media_" + m.lower()) if m else ("still" if _static_face(F, i, seam, b) else "live")
+            kinds.append(k); faces.append({"t": t, "box": [int(v) for v in b[:4]], "kind": k})
+        if "live" in kinds: live.append(t)
+        elif any(k.startswith("media") for k in kinds): media.append(t)
+        else: still.append(t)
+    return c("face_in_window", "REVIEW" if len(live) >= 2 else "PASS", frames=live, still_picture_frames=still,
+             media_frames=media, media_check="on" if in_media else "off (no page boxes)", faces=faces[:24])
 
 
 def black_gap(F):
@@ -169,6 +222,60 @@ def screen_text(F, meta, seam):
     return c("screen_text", "FAIL" if hits else "PASS", hits=hits[:8], why=(meta.get("compliance") or {}).get("banned_screen_why", ""))
 
 
+def _module():
+    import hashlib
+    f = os.path.abspath(__file__)
+    return {"file": f, "sha256_12": hashlib.sha256(open(f, "rb").read()).hexdigest()[:12], "version": QA_VERSION}
+
+
+QA_VERSION = "qa_output 2026-12-22b media-box face rule"
+MODULE = _module()
+
+
+def _panel_motion(mp4, a, b, seam, fps=10):
+    """Mean abs difference between consecutive frames (grey, 1/4 size) in the cam panel and in the lower window, a..b s."""
+    import numpy as np
+    w, h = 270, 480
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{max(0, a):.2f}", "-t", f"{max(0.2, b - a):.2f}", "-i", mp4, "-vf",
+                          f"fps={fps},scale={w}:{h},format=gray", "-f", "rawvideo", "-"], capture_output=True).stdout
+    n = len(raw) // (w * h)
+    if n < 2: return None
+    v = np.frombuffer(raw[:n * w * h], np.uint8).reshape(n, h, w).astype(np.float32); s4 = int(seam * h / 1920) if seam else 0
+    d = np.abs(np.diff(v, axis=0))
+    out = {"frames": n, "whole": round(float(d.mean()), 2)}
+    if s4: out.update(cam=round(float(d[:, :s4].mean()), 2), window=round(float(d[:, s4:].mean()), 2),
+                      window_max_step=round(float(d[:, s4:].mean(axis=(1, 2)).max()), 2))
+    return out
+
+
+def engine_context(mp4, P, words, seam):
+    """Diagnostics only (no verdict effect): what the rendered clip shows where the engine flagged freeze / cut_edges /
+    frame_check, so the next fix rests on evidence. Reads produce_<fid>.json next to the clip."""
+    import glob
+    pr = sorted(glob.glob(os.path.join(os.path.dirname(mp4), "produce_*.json")))
+    if not pr: return {"why": "no produce json"}
+    eng = (json.load(open(pr[0])).get("clips") or [{}])[0]
+    chk = {x.get("id"): x for x in (eng.get("verification") or {}).get("checks", [])}
+    out = {}
+    fz = (chk.get("freeze") or {}).get("evidence") or {}
+    iv = (fz.get("frozen_review") or []) + (fz.get("frozen_fail") or [])
+    if iv:
+        out["freeze"] = [dict(x, motion=_panel_motion(mp4, x["start"] - 0.3, x["end"] + 0.3, seam)) for x in iv[:6]]
+    beats = (P.get("director") or {}).get("beats") or []
+    if beats and words:
+        edges = []
+        for k, b in enumerate(beats):
+            for side, cut in (("start", b["s"]), ("end", b["e"])):
+                strad = [w["w"] for w in words if w["s"] + 0.02 < cut < w["e"] - 0.02]
+                before = [w for w in words if w["e"] <= cut + 0.02]; after = [w for w in words if w["s"] >= cut - 0.02]
+                edges.append({"beat": k, "side": side, "cut": cut, "mid_word": strad[:2],
+                              "gap_prev_word": round(cut - before[-1]["e"], 2) if before else None,
+                              "gap_next_word": round(after[0]["s"] - cut, 2) if after else None})
+        out["edges"] = edges
+    out["engine_flags"] = {k: (v.get("evidence") or {}) for k, v in chk.items() if v.get("status") not in ("PASS", "SKIPPED", None)}
+    return out
+
+
 def main(a):
     eng, mp4, pp, fp, wp, mp, out = a[:7]
     sys.path.insert(0, eng); os.chdir(eng)
@@ -184,7 +291,7 @@ def main(a):
     checks = []
     for fn in (lambda: face_in_cam(F, seam), lambda: black_gap(F), lambda: window_edges(F, seam, rec),
                lambda: caption_layer(P, W, meta), lambda: cut_edges(P, W), lambda: screen_text(F, meta, seam),
-               lambda: face_in_window(F, seam)):
+               lambda: face_in_window(F, seam, in_media=media_locator(P, rec, seam, F[0][1].shape[0] if F else 1920))):
         try: checks.append(fn())
         except Exception as ex: checks.append(c("error", "REVIEW", error=f"{type(ex).__name__}: {ex}"))
     if rec and rec.get("handoff"): checks.append(c("framing_handoff", "REVIEW", shots=len(rec["handoff"]), confidence=rec.get("confidence")))
@@ -193,9 +300,12 @@ def main(a):
     if F:
         t, im = F[len(F) // 2]; h = int(im.shape[0] * 540 / im.shape[1])
         cv2.imwrite(mp4[:-4] + ".phone.jpg", cv2.resize(im, (540, h), interpolation=cv2.INTER_AREA), [cv2.IMWRITE_JPEG_QUALITY, 85])
-    res = {"clip": os.path.basename(mp4), "dur": round(dur, 2), "overall": overall, "checks": checks,
+    try: diag = engine_context(mp4, P, W, seam)
+    except Exception as ex: diag = {"error": f"{type(ex).__name__}: {ex}"}
+    res = {"clip": os.path.basename(mp4), "dur": round(dur, 2), "overall": overall, "checks": checks, "diag": diag, "module": MODULE,
            "reasons": [f"{x['id']}: {x['status']}" for x in checks if x["status"] != "PASS"]}
     json.dump(res, open(out, "w"), indent=1, default=str)
+    print("qa_output module:", json.dumps(MODULE))
     print(json.dumps({"clip": res["clip"], "overall": overall, "reasons": res["reasons"]}))
     return 0
 
