@@ -8,6 +8,7 @@ Checks (each PASS / REVIEW / FAIL with evidence):
                   detail (gradient energy at the 6-px edge vs the panel's inner median)                           REVIEW
   caption_layer   planned caption words == the words of the planned beats (same text, same order); every exact
                   money amount of the moment is in the captions                                                     FAIL
+  face_in_window  a live face (moving between samples) in the lower window on >= 2 frames; still pictures ignored   REVIEW
   cut_edges       clip starts at a sentence start and ends at a sentence end (punctuation or >= 0.3 s pause)       REVIEW
 Overall = worst of these and the engine verification (verify.py). Also writes <clip>.phone.jpg (one still, 540 px wide).
 
@@ -41,12 +42,45 @@ def face_in_cam(F, seam):
     return c("face_in_cam", "PASS" if share >= 0.6 else "FAIL", share=round(share, 2), frames=len(F), seam=seam)
 
 
-def face_in_window(F, seam):
-    """A face inside the lower window on 2+ frames: the creator's cam shown twice, or a guest -> REVIEW (never silent)."""
-    import faces as FD
+STATIC_CORR, STATIC_MAD = 0.97, 6.0      # a face whose pixels re-appear unchanged in another sampled frame is a still picture
+
+
+def _static_face(F, i, seam, box):
+    """True when this face's crop (padded 25 %) shows up near-identical (normalised correlation >= STATIC_CORR and mean
+    abs diff <= STATIC_MAD), anywhere in the window panel of another sampled frame: a photo in a post, possibly scrolled.
+    A live face (the creator's cam shown twice, a guest cam, a person on a call) changes between samples seconds apart."""
+    import cv2, numpy as np
+    g = cv2.cvtColor(F[i][1][seam:], cv2.COLOR_BGR2GRAY)
+    x, y, w, h = box[:4]; px, py = w // 4, h // 4
+    x0, y0, x1, y1 = max(0, x - px), max(0, y - py), min(g.shape[1], x + w + px), min(g.shape[0], y + h + py)
+    crop = g[y0:y1, x0:x1]
+    if crop.size == 0 or crop.std() < 8: return False                   # flat crop: correlation means nothing -> not proven
+    for j, (_, im) in enumerate(F):
+        if j == i: continue
+        q = cv2.cvtColor(im[seam:], cv2.COLOR_BGR2GRAY)
+        if q.shape[0] < crop.shape[0] or q.shape[1] < crop.shape[1]: continue
+        _, best, _, (lx, ly) = cv2.minMaxLoc(cv2.matchTemplate(q, crop, cv2.TM_CCOEFF_NORMED))
+        if best < STATIC_CORR: continue
+        mad = float(np.abs(q[ly:ly + crop.shape[0], lx:lx + crop.shape[1]].astype(np.float32) - crop.astype(np.float32)).mean())
+        if mad <= STATIC_MAD: return True
+    return False
+
+
+def face_in_window(F, seam, detect=None):
+    """A LIVE face inside the lower window on 2+ frames: the creator's cam shown twice, or a guest -> REVIEW (never silent).
+    Faces in still pictures (people in a post's photo, an avatar) are ignored: their pixels re-appear unchanged in another
+    sampled frame (run 50645884319: 5 false REVIEWs on X posts with people)."""
+    if detect is None:
+        import faces as FD
+        detect = FD.detect
     if not seam: return c("face_in_window", "PASS", why="no split layout")
-    hits = [t for t, im in F if FD.detect(im[seam:], min_size=60)]
-    return c("face_in_window", "REVIEW" if len(hits) >= 2 else "PASS", frames=hits)
+    live, still = [], []
+    for i, (t, im) in enumerate(F):
+        fs = detect(im[seam:], min_size=60)
+        if not fs: continue
+        lv = [b for b in fs if not _static_face(F, i, seam, b)]
+        (live if lv else still).append(t)
+    return c("face_in_window", "REVIEW" if len(live) >= 2 else "PASS", frames=live, still_picture_frames=still)
 
 
 def black_gap(F):
