@@ -1,0 +1,21 @@
+{
+ "_doc": "Open-licence caption fonts (SIL OFL 1.1) installed on the render runner by python -m bulk.fonts into the engine fonts dir (the libass fontsdir of the engine's ass filter). sha256 pinned (measured 2026-12-22 from these URLs); a download or hash failure skips that font with a warning and the style falls back to the engine font (listed in spec_unhonoured).",
+ "version": "ucl-fonts-1",
+ "fonts": [
+  {"family": "Montserrat ExtraBold", "file": "Montserrat-ExtraBold.ttf", "licence": "OFL-1.1", "licence_url": "https://github.com/JulietaUla/Montserrat/blob/master/OFL.txt",
+   "url": "https://github.com/JulietaUla/Montserrat/raw/master/fonts/ttf/Montserrat-ExtraBold.ttf",
+   "sha256": "d3ac6a843d3ba6d5cafd44cf39e437055c8aed7e261010f595f57d3c7b3e2c1b"},
+  {"family": "Poppins Black", "file": "Poppins-Black.ttf", "licence": "OFL-1.1", "licence_url": "https://github.com/google/fonts/blob/main/ofl/poppins/OFL.txt",
+   "url": "https://github.com/google/fonts/raw/main/ofl/poppins/Poppins-Black.ttf",
+   "sha256": "d82aaaf98a9283f9a8edd24e51173337d8eaf09e25cd3d98831f8ec8461748a1"},
+  {"family": "Anton", "file": "Anton-Regular.ttf", "licence": "OFL-1.1", "licence_url": "https://github.com/google/fonts/blob/main/ofl/anton/OFL.txt",
+   "url": "https://github.com/google/fonts/raw/main/ofl/anton/Anton-Regular.ttf",
+   "sha256": "a4ba3a92350ebb031da0cb47630ac49eb265082ca1bc0450442f4a83ab947cab"},
+  {"family": "Bangers", "file": "Bangers-Regular.ttf", "licence": "OFL-1.1", "licence_url": "https://github.com/google/fonts/blob/main/ofl/bangers/OFL.txt",
+   "url": "https://github.com/google/fonts/raw/main/ofl/bangers/Bangers-Regular.ttf",
+   "sha256": "4160a7311de9342674cce9160cde9fcbb30f48190397d86ff1b70b455af65824"},
+  {"family": "Inter", "file": "Inter-Variable.ttf", "licence": "OFL-1.1", "licence_url": "https://github.com/google/fonts/blob/main/ofl/inter/OFL.txt",
+   "url": "https://github.com/google/fonts/raw/main/ofl/inter/Inter%5Bopsz,wght%5D.ttf",
+   "sha256": "29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031"}
+ ]
+}

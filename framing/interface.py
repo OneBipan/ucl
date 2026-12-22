@@ -56,7 +56,7 @@ class FramingResult:
     confidence: float
     cam: Optional[Box] = None                       # fixed top panel source box (facecam_screen)
     cam_h: int = 0                                  # output height of the cam panel
-    window: Optional[dict] = None                   # {"w","h"} source window size (native scale)
+    window: Optional[dict] = None                   # {"w","h"} source window px; + panel_h, scale, zoom (fit_content: scale > 1)
     path: list = field(default_factory=list)        # Keyframe list, piecewise smooth (ease) between keys
     targets: list = field(default_factory=list)     # [{"t","box","why"}] what the window keeps whole
     fallback: bool = False                          # True = not a proper method for this type yet

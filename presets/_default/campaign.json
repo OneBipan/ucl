@@ -1,0 +1,151 @@
+{
+ "_doc": "UCL campaign spec, generic defaults (docs/CAMPAIGN_SPEC.md). Layers: this file <- presets/<campaign>/campaign.json <- its by_footage.<type> <- run overrides. Keys starting with _ are comments. Sections marked implemented=false are reserved: the renderer lists them in spec_unhonoured when enabled.",
+ "version": "ucl-campaign-1",
+ "campaign": "_default",
+ "kind": "generic",
+ "output": {
+  "aspect": "9:16",
+  "width": 1080,
+  "height": 1920
+ },
+ "platform": {
+  "targets": ["tiktok", "reels", "shorts"],
+  "safe_zones": {
+   "_doc": "px on a 1080x1920 frame covered by each app's UI (approximate, measured from public UI templates; verify per app version). Placement keeps text out of the union of the targets' zones.",
+   "tiktok": {"top": 130, "bottom": 420, "left": 40, "right": 140},
+   "reels": {"top": 110, "bottom": 400, "left": 40, "right": 130},
+   "shorts": {"top": 100, "bottom": 360, "left": 40, "right": 130}
+  },
+  "length_targets": {
+   "_doc": "reserved (implemented=false): per-platform length windows in s; cuts.min_len/max_len are what plan.py uses today",
+   "tiktok": [10, 70],
+   "reels": [10, 90],
+   "shorts": [10, 60]
+  }
+ },
+ "language": {
+  "_doc": "reserved (implemented=false): caption language / translation",
+  "captions": "source",
+  "translate_to": ""
+ },
+ "discovery": {
+  "_doc": "mirror of discovery.json (bulk/discover.py still reads discovery.json directly)",
+  "target_per_hour": 10,
+  "max_per_hour": 30,
+  "floor": 1.2,
+  "extra_cues": {}
+ },
+ "compliance": {
+  "exact_money": true,
+  "hashtags": [],
+  "negative_patterns": [],
+  "banned_patterns": [],
+  "render_checks": ["no_black_gap", "face_in_cam"],
+  "banned_screen": [],
+  "banned_words_spoken": [],
+  "required_text": [],
+  "logo_blur": false
+ },
+ "cuts": {
+  "min_len": 10,
+  "max_len": 70,
+  "edge_pad_s": 0.25,
+  "sentence_edges": true,
+  "finish_thought": {
+   "enabled": false,
+   "when": "unfinished",
+   "max_extend_s": 8.0,
+   "continue_gap_s": 1.5,
+   "stop_gap_s": 1.2
+  }
+ },
+ "captions": {
+  "enabled": true,
+  "style": "seam_highlight",
+  "words_per_page": 3,
+  "case": "style",
+  "position": "auto",
+  "emoji": {
+   "enabled": true,
+   "per_page_max": 1,
+   "source": "keywords"
+  },
+  "highlight": {
+   "word": "style",
+   "key": "red"
+  },
+  "font": "style",
+  "animation": "style",
+  "red_cap": 2
+ },
+ "title": {
+  "enabled": true,
+  "text_source": "hook",
+  "style": "white_box",
+  "case": "as_is",
+  "emoji": {
+   "enabled": false,
+   "max": 1,
+   "source": "keywords"
+  },
+  "placement": "auto_free_space",
+  "fixed_y": 0,
+  "max_lines": 2,
+  "duration": "whole_clip"
+ },
+ "name_tag": {"enabled": false},
+ "number_pop": {"enabled": false, "hold_s": 1.5},
+ "quote_line": {"enabled": false, "max_words": 6},
+ "end_card": {"enabled": false},
+ "progress_bar": {"enabled": true},
+ "watermark": {"enabled": false, "text": "", "position": "top_right", "opacity": 0.6},
+ "cta": {"enabled": false, "text": "", "at": "end"},
+ "hashtags": {"enabled": true, "tags": [], "from_compliance": true, "max": 5},
+ "intro_hook": {"enabled": false, "_doc": "reserved (implemented=false): spoken/visual intro hook card"},
+ "music": {"enabled": false, "volume_db": -24, "_doc": "reserved (implemented=false): licensed background music bed"},
+ "sfx": {"enabled": false, "_doc": "reserved (implemented=false): spec control of engine sound effects"},
+ "punch_in": {"enabled": false, "_doc": "reserved (implemented=false): one hard cut to a tight face crop at the peak"},
+ "framing": {
+  "method": "auto",
+  "zoom": {
+   "mode": "none",
+   "max": 2.0,
+   "min": 1.0,
+   "margin_px": 16
+  },
+  "content_priority": ["Video", "Image", "TextColumn", "Panel"],
+  "include_header": true,
+  "header_max_px": 220,
+  "header_pad_px": 90,
+  "follow": {
+   "mode": "targets",
+   "pan_px_s": 600,
+   "hold_px": 24
+  },
+  "cam": {
+   "max_frac": 0.42,
+   "position": "top"
+  },
+  "no_gap": true,
+  "multi_speaker": {"mode": "none", "_doc": "reserved (implemented=false): podcast speaker switching"},
+  "hud_avoid": {"enabled": false, "_doc": "reserved (implemented=false): gameplay HUD regions kept out of text placement"}
+ },
+ "qa": {
+  "_doc": "per output check: required | advisory. Advisory still shows REVIEW (a FAIL becomes REVIEW, never PASS) and is listed separately. face_in_cam, no_black_gap, caption_layer, screen_text are always required.",
+  "checks": {
+   "face_in_cam": "required",
+   "no_black_gap": "required",
+   "window_edges": "required",
+   "caption_layer": "required",
+   "cut_edges": "required",
+   "screen_text": "required",
+   "face_in_window": "required",
+   "ending": "required",
+   "framing_handoff": "required",
+   "framing_fallback": "required"
+  }
+ },
+ "by_footage": {
+  "facecam_screen": {"framing": {"method": "facecam_screen"}}
+ }
+}

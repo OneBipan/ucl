@@ -7,7 +7,10 @@ is reused unchanged. Candidates an agent rejected (agent_response.json for the d
 
 usage: python -m bulk.plan <engine_dir> <job_dir> <fid> <candidates.json> <work_dir> <plans_out.json>
        [--source ID] [--profile profiles/x.json] [--max-clips 20] [--response disc_response.json] [--preset-dir presets/<campaign>]
-       [--signals signals.json] [--min-len 15] [--max-len 60]
+       [--signals signals.json] [--min-len 15] [--max-len 60] [--spec spec.json]
+
+--spec (resolved campaign spec, python -m bulk.spec): cuts.min_len / max_len (unless --min-len / --max-len are given),
+cuts.finish_thought, hashtags (post caption).
 
 Length guard (bench 1: clips came out 8-14 s because the engine drops every transcript gap >= 1.2 s as dead air, even when
 the gap is the reaction itself): a clip whose edited length is under min_len gets back, in this order, (1) the non-quiet
@@ -15,7 +18,7 @@ seconds of its dropped gaps (audio >= stream median - 25 dB: laughing, shouting,
 first; (2) the next whole sentences after the clip, up to max_len; a clip still under 0.9 x min_len is dropped, never
 rendered short.
 """
-import json, os, sys
+import json, os, re, sys
 
 QUIET_BELOW_MEDIAN_DB = 25.0
 
@@ -109,6 +112,56 @@ def restore_length(clip, audio, words, min_len, max_len):
     return st, round(D(), 2), added
 
 
+FILLERS = {"and", "but", "so", "because", "like", "or", "the", "a", "an", "to", "of", "if", "then", "um", "uh", "with", "that"}
+CONTINUERS = {"because", "so", "and", "but", "cause", "which"}
+
+
+def _bare(w): return re.sub(r"[^a-z']", "", str(w).lower())
+
+
+def unfinished(last_word):
+    """The thought is open: ends on a conjunction / filler, or without sentence-final punctuation."""
+    w = str(last_word).strip()
+    return _bare(w) in FILLERS or not re.search(r"[.!?][\"')\]]*$", w)
+
+
+def finish_thought(clip, words, max_len, ft):
+    """Extend the clip end by whole following sentences so it does not stop mid-thought (spec cuts.finish_thought).
+    Starts when the clip ends unfinished (or when='always'), or when the next sentence opens with a continuation word
+    ('because', 'so', ...). Each sentence is taken whole while: its first word starts within continue_gap_s of the current
+    end, no gap inside it reaches stop_gap_s (a pause that long = a new topic), total length <= max_len and the extension
+    <= max_extend_s. Edits clip['beats'] in place. -> list of added [s, e, text]."""
+    if not ft or not ft.get("enabled") or not words: return []
+    beats = clip.get("beats") or []
+    if not beats: return []
+    sp = lambda b: _span(b["span"])
+    D = lambda: sum(sp(b)[1] - sp(b)[0] for b in beats)
+    end = max(sp(b)[1] for b in beats); start = min(sp(b)[0] for b in beats)
+    inside = [w for w in words if start - 0.05 <= w["s"] and w["e"] <= end + 0.05]
+    after = [w for w in words if w["s"] >= end - 0.02]
+    if not inside or not after: return []
+    cg, sg, mx = ft.get("continue_gap_s", 1.5), ft.get("stop_gap_s", 1.2), ft.get("max_extend_s", 8.0)
+    open_ = ft.get("when") == "always" or unfinished(inside[-1]["w"]) or _bare(after[0]["w"]) in CONTINUERS
+    if not open_: return []
+    sents, cur = [], []
+    for w in after:
+        if cur and w["s"] - cur[-1]["e"] >= sg: break                   # topic break inside the next sentence: stop there
+        cur.append(w)
+        if re.search(r"[.!?][\"')\]]*$", w["w"].strip()): sents.append(cur); cur = []
+    added, ext, cur_end = [], 0.0, end
+    for snt in sents:
+        s0, e0 = snt[0]["s"], snt[-1]["e"]
+        if s0 - cur_end > cg: break
+        if D() + (e0 - cur_end) > max_len or ext + (e0 - cur_end) > mx: break
+        last = max(beats, key=lambda b: sp(b)[1]); ls, le = sp(last)
+        last["span"] = f"{ls:.2f}-{e0:.2f}"; last["why"] = (last.get("why", "") + " +finish: " + " ".join(x["w"] for x in snt))[:120]
+        ext += e0 - cur_end; cur_end = e0; added.append([round(s0, 2), round(e0, 2), " ".join(x["w"] for x in snt)[:80]])
+        if not unfinished(snt[-1]["w"]) and ft.get("when") != "always":
+            nxt = next((w for w in words if w["s"] >= e0 - 0.02 and w is not snt[-1]), None)
+            if not nxt or _bare(nxt["w"]) not in CONTINUERS: break        # thought closed
+    return added
+
+
 def load_response(p):
     if not p or not os.path.exists(p): return set()
     r = json.load(open(p))
@@ -138,7 +191,11 @@ def main(a):
         sg = json.load(open(sigp)); audio = (sg.get("series", sg) or {}).get("audio_db") or []
     wp = os.path.join(jd, "cache", f"{fid}_words.json"); words = json.load(open(wp)) if os.path.exists(wp) else []
     words = sorted(words.get("words", []) if isinstance(words, dict) else words, key=lambda w: w["s"])
-    lo, hi = float(opt("--min-len", 15)), float(opt("--max-len", 60))
+    S = json.load(open(opt("--spec"))) if opt("--spec") and os.path.exists(opt("--spec")) else {}
+    cuts = S.get("cuts") or {}
+    lo, hi = float(opt("--min-len", cuts.get("min_len", 15))), float(opt("--max-len", cuts.get("max_len", 60)))
+    ft = cuts.get("finish_thought") or {}
+    ht = S.get("hashtags") or {}
     meta, keep = [], []
     pc = [c for c in P["clips"] if c["status"] != "rejected"]
     for pclip, aclip, r in zip(pc, ans["clips"], R["clips"]):
@@ -146,18 +203,24 @@ def main(a):
         if r["state"] != "ready_to_render":
             meta.append({"plan_id": pclip["id"], "candidate": src["id"], "dropped": r["problems"] + r["stops"]}); continue
         st, edited, added = restore_length(aclip, audio, words, lo, hi)
+        fin = finish_thought(aclip, words, hi, ft) if st != "short" else []
+        if fin: edited = round(sum(_span(b["span"])[1] - _span(b["span"])[0] for b in aclip["beats"]), 2)
         if st == "short":
             meta.append({"plan_id": pclip["id"], "candidate": src["id"], "dropped": [f"edited {edited} s < min {lo:g} s after restoring sound and next sentences"]}); continue
         comp = src["compliance"]
         clean_heading(aclip, comp)
         cap = (aclip.get("heading") or aclip.get("title") or "").strip()
         if comp.get("money_exact"): cap += " (" + ", ".join(comp["money_exact"][:3]) + ")"
+        tags = list(comp.get("hashtags", []))
+        if S:                                          # spec hashtags: own tags + campaign compliance tags, capped
+            tags = (list(ht.get("tags") or []) + (tags if ht.get("from_compliance", True) else [])) if ht.get("enabled", True) else []
+            tags = list(dict.fromkeys(tags))[:int(ht.get("max", 5))]
         aclip["layout"] = "split" if aclip.get("layout") in ("split", "activity", "auto", None) else aclip["layout"]
         keep.append(aclip)
         meta.append({"plan_id": pclip["id"], "candidate": src["id"], "rank": src["rank"], "span": [src["s"], src["e"]], "category": src["category"],
                      "reason": src["reason"], "signals": src["signals"], "compliance": comp,
-                     "edited_s": edited, "length_fix": {"status": st, "added": added},
-                     "post_caption": (cap + " " + " ".join(comp.get("hashtags", []))).strip()})
+                     "edited_s": edited, "length_fix": {"status": st, "added": added, "finish_thought": fin},
+                     "post_caption": (cap + " " + " ".join(tags)).strip()})
     plans = {"version": "ucl-bulk-plans-1", "discovery": C.get("version"), "items": [{"source": opt("--source", fid), "fid": fid,
              "profile": opt("--profile", ""), "answer": {"clips": keep, "rejected": ans.get("rejected", [])}, "meta": meta}],
              "rejected_by_agent": sorted(rej)}

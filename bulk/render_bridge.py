@@ -6,25 +6,48 @@ What the router replaces inside the engine (patched at import, engine code untou
   ucl.framing.detect      -> stills at the beat times -> ScreenParser regions (separate venv, optional) + YuNet faces ->
                              samples grouped into shots by cam position -> framing.registry.route() per shot
                              (non-facecam types: engine detection = fallback; low confidence: handoff file + REVIEW)
-  ucl.framing.window      -> the router's native-scale window (no zoom); the cam panel takes every row above it (no gap)
+  ucl.framing.window      -> the router's window: native scale, or zoom-to-content (spec framing.zoom fit_content: source
+                             window narrower than 1080, scaled up to the panel); the cam panel takes every row above it (no gap)
   ucl.framing.follow_keys -> the router's eased window path (source clock -> output clock through the beats)
-  layouts.split           -> cam crop (per-shot position, fixed size) on top, window below, no seam bar (no black gap)
-Preset (presets/<campaign>/<type>.json, key "framing") tunes the method: pan_px_s, hold_px, max_cam_frac.
+  layouts.split           -> cam crop (per-shot position, fixed size) on top, window crop scaled to 1080 x (1920 - seam)
+                             below (window_filter(), lanczos), no seam bar (no black gap)
+Campaign spec (--spec, resolved by python -m bulk.spec; docs/CAMPAIGN_SPEC.md) drives framing, captions, title, graphics
+through bulk/spec_apply.py; keys the engine cannot honour are listed in framing.json spec_unhonoured. Without --spec the
+old preset (--preset presets/x/facecam_screen.json: pan_px_s, hold_px, max_cam_frac, captions.style, graphics_off) works.
 
-usage: python -m bulk.render_bridge <engine_dir> <produce.py args...> [--preset presets/x/facecam_screen.json]
+usage: python -m bulk.render_bridge <engine_dir> <produce.py args...> [--spec spec.json | --preset presets/x/facecam_screen.json]
          [--words <job_dir>/cache/<fid>_words.json] [--framing-out <dir>]
-env:   UCL_SP_PY (ScreenParser venv python), UCL_SP_PT (weights), UCL_SP_SCRIPT (ci/oss/screenparse.py)
+env:   UCL_SP_PY (ScreenParser venv python), UCL_SP_PT (weights), UCL_SP_SCRIPT (ci/oss/screenparse.py),
+       UCL_FONTS_STATUS (bulk/fonts.py status json: which caption fonts are installed)
 """
 import json, os, subprocess, sys, tempfile
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-STATE = {"framing": [], "sections": None, "words": []}
+STATE = {"framing": [], "sections": None, "words": [], "applied": [], "unhonoured": []}
 
 
 def _pop(a, k, d=None):
     if k in a:
         i = a.index(k); v = a[i + 1]; del a[i:i + 2]; return v
     return d
+
+
+def expr(keys, i):
+    """Piecewise-linear ffmpeg expression of t through keyframes [(t, x, y)] (i=1 x, i=2 y); constant -> number."""
+    vals = [(float(k[0]), int(k[i])) for k in keys]
+    if len({v for _, v in vals}) <= 1: return str(vals[0][1]) if vals else "0"
+    e = str(vals[-1][1])
+    for (t0, v0), (t1, v1) in reversed(list(zip(vals, vals[1:]))):
+        seg = str(v0) if v0 == v1 else f"{v0}+({v1 - v0})*(t-{t0:.3f})/{max(1e-3, t1 - t0):.3f}"
+        e = f"if(lt(t\\,{t1:.3f})\\,{seg}\\,{e})"
+    return f"'if(lt(t\\,{vals[0][0]:.3f})\\,{vals[0][1]}\\,{e})'"
+
+
+def window_filter(inp, out, win, ph, keys=None, pw=1080):
+    """[inp] -> crop of the router window (w x h source px at the path position) -> scale to pw x ph (lanczos) -> [out].
+    Native: w = pw (scale 1). Zoom fit_content: w < pw, so the crop is enlarged by pw / w (constant, never animated)."""
+    xs = expr(keys, 1) if keys else str(win["x"]); ys = expr(keys, 2) if keys else str(win["y"])
+    return [f"[{inp}]crop={win['w']}:{win['h']}:{xs}:{ys},scale={pw}:{ph}:flags=lanczos,setsar=1[{out}]"]
 
 
 def regions_for(stills):
@@ -65,7 +88,7 @@ def shots_by_cam(samples, W, H):
     return groups
 
 
-def install(eng, preset):
+def install(eng, preset, spec=None):
     # engine modules import each other both as packages (ucl.x) and flat (evidence_sheet, verify: ucl/ is on the path when
     # ucl/produce.py runs as a script), so both roots go on the path (run 50505659678: ModuleNotFoundError evidence_sheet)
     sys.path.insert(0, eng); sys.path.insert(1, REPO); sys.path.append(os.path.join(eng, "ucl"))   # appended: ucl/framing.py must not shadow framing/
@@ -76,6 +99,7 @@ def install(eng, preset):
     from framing.methods import facecam_screen as FS
     from framing.run import window_at
     fp = (preset or {}).get("framing") or {}
+    cfg = (spec or {}).get("framing")                   # spec framing section -> facecam_screen (zoom, header, follow, cam)
     FS.PAN_PX_S = fp.get("pan_px_s", FS.PAN_PX_S); FS.HOLD_PX = fp.get("hold_px", FS.HOLD_PX); FS.MAX_CAM_FRAC = fp.get("max_cam_frac", FS.MAX_CAM_FRAC)
     orig_detect, orig_window, orig_follow, orig_split = FR.detect, FR.window, FR.follow_keys, layouts.split
 
@@ -91,15 +115,23 @@ def install(eng, preset):
                 p = os.path.join(td, f"s_{t:08.2f}.jpg"); cv2.imwrite(p, im, [cv2.IMWRITE_JPEG_QUALITY, 92]); stills.append((t, p, im))
         if not stills: return orig_detect(path, times, hint)
         regs = regions_for([p for _, p, _ in stills])
-        samples = []
+        samples, face_rec = [], []
         for t, p, im in stills:
             fs = [Box(x, y, x + w, y + h, "face", sc) for x, y, w, h, sc in FD.detect(im, min_size=20)]
             samples.append(Sample(t, regs.get(p, []), fs))
+            face_rec += [{"t": t, "box": [int(f.x1), int(f.y1), int(f.x2), int(f.y2)]} for f in fs]
         words = _words_local(path); shots = []
+        kw = {"cfg": cfg} if cfg else {}
         for k, g in enumerate(shots_by_cam(samples, sw, sh)):
             a, b = g[0].t, g[-1].t
             shot = Shot(f"{os.path.basename(path)}_s{k + 1}", a, b, sw, sh, g, [w for w in words if a - 3 <= w["s"] <= b + 3])
-            shots.append((shot, route(shot)))
+            shots.append((shot, route(shot, **kw)))
+        # one output geometry per clip (ffmpeg crop size is fixed): shots whose zoomed windows differ are re-framed with the
+        # widest window (smallest zoom) so every shot's content still fits
+        fc = [r for _, r in shots if r.method == "facecam_screen" and r.cam is not None and r.window]
+        if len({(r.window["w"], r.window["h"], r.cam_h) for r in fc}) > 1 and any(r.window.get("scale", 1) > 1.0001 for r in fc):
+            big = max(fc, key=lambda r: r.window["w"]); fw = (big.window["w"], big.window["h"], big.cam_h)
+            shots = [(sh_, route(sh_, force_window=fw, **kw) if (r.method == "facecam_screen" and r.cam is not None) else r) for sh_, r in shots]
         rec = {"path": os.path.basename(path), "screenparser": bool(regs), "shots": [dict(r.to_json(), shot=s.shot_id, start=s.start, end=s.end)
                                                                                       for s, r in shots]}
         # page boxes per sampled still (source pixels) for output QA: Image/Video = the page's picture / post area (ScreenParser
@@ -109,6 +141,7 @@ def install(eng, preset):
         rec["media"] = [{"t": t, "label": b.label, "box": [round(b.x1), round(b.y1), round(b.x2), round(b.y2)]}
                         for t, p, _ in stills for b in regs.get(p, [])
                         if (b.label in ("Image", "Video") and b.w < 0.6 * sw) or b.label == "Window"]
+        rec["faces"] = face_rec[:200]                   # live faces per still (source px): text placement keeps clear of them
         STATE["framing"].append(rec)
         good = [(s, r) for s, r in shots if r.method == "facecam_screen" and r.cam is not None and r.window]
         if not good:
@@ -116,7 +149,9 @@ def install(eng, preset):
             return d
         # one output geometry per clip: the shot with the largest cam panel need decides cam_h; window = router window
         s0, r0 = good[0]
-        ww, wh = r0.window["w"], r0.window["h"]; cam_h = (1920 - wh) // 2 * 2; wh = 1920 - cam_h
+        ww, wh = r0.window["w"], r0.window["h"]; panel_h = r0.window.get("panel_h", wh); scale = 1080.0 / ww
+        cam_h = (1920 - panel_h) // 2 * 2; panel_h = 1920 - cam_h
+        if scale <= 1.0001: wh = panel_h                  # native: window rows = panel rows
         cw = int(min(r.cam.w for _, r in good)) // 2 * 2; ch = int(round(cw * cam_h / 1080)) // 2 * 2
         cam_pos = []
         for s, r in good:   # per shot: crop of constant size centred on that shot's cam
@@ -126,7 +161,7 @@ def install(eng, preset):
         for s, r in good: path_src += [(k.t, k.x, k.y) for k in r.path]
         conf = min(r.confidence for _, r in good)
         layouts.SEAM = cam_h
-        rec.update(used="router", cam_h=cam_h, window=[ww, wh], cam_crop=[cw, ch], cam_pos=cam_pos, confidence=conf,
+        rec.update(used="router", cam_h=cam_h, window=[ww, wh], panel_h=panel_h, scale=round(scale, 4), cam_crop=[cw, ch], cam_pos=cam_pos, confidence=conf,
                    handoff=[r.handoff for _, r in shots if r.handoff], targets=[t for _, r in good for t in r.targets])
         cam = {"x": cam_pos[0][2], "y": cam_pos[0][3], "w": cw, "h": ch, "router": True, "seam": cam_h, "cam_pos": cam_pos,
                "path_src": sorted(path_src), "win": [ww, wh], "conf": conf}
@@ -137,6 +172,10 @@ def install(eng, preset):
         rec = STATE["framing"][-1] if STATE["framing"] else {}
         if rec.get("used") != "router": return orig_window(nc, sw, sh, pw, ph, bounds, avoid)
         ww, wh = rec["window"]; k = (rec["shots"][0].get("path") or [{"x": 0, "y": 0}])[0]
+        sc = float(rec.get("scale") or 1.0)
+        if sc > 1.0001:       # zoom fit_content: the source window is scaled up to fill the panel (no pad)
+            return {"x": int(k["x"]) // 2 * 2, "y": int(k["y"]) // 2 * 2, "w": ww // 2 * 2, "h": wh // 2 * 2, "s": round(sc, 4), "dw": pw, "dh": ph,
+                    "pad": False, "free": [0, 0, sw, sh], "router": True, "zoom": "fit_content"}
         dw, dh = min(pw, ww) // 2 * 2, min(ph, wh) // 2 * 2
         return {"x": int(k["x"]) // 2 * 2, "y": int(k["y"]) // 2 * 2, "w": ww // 2 * 2, "h": wh // 2 * 2, "s": 1.0, "dw": dw, "dh": dh,
                 "pad": dw < pw - 1 or dh < ph - 1, "free": [0, 0, sw, sh], "router": True}
@@ -169,26 +208,49 @@ def install(eng, preset):
         else: cx, cy = ck[0][1], ck[0][2]
         f = [f"[vc]fps={fps},split[c1][c2]",
              f"[c1]crop={cw}:{ch}:{cx}:{cy},scale=1080:{seam}:flags=lanczos,unsharp=5:5:0.7:5:5:0,eq=contrast=1.05:saturation=1.1[cam]",
-             *FR.chain("c2", "game", panel["win"], 1080, 1920 - seam, panel.get("keys")),
+             *(window_filter("c2", "game", panel["win"], 1920 - seam, panel.get("keys")) if not panel["win"].get("pad")
+               else FR.chain("c2", "game", panel["win"], 1080, 1920 - seam, panel.get("keys"))),
              "[cam][game]vstack[st]"]
         return f, {"caption_y": seam, "bar_y": seam - 6, "action": (0, seam, 1080, 1920 - seam)}
 
     FR.detect, FR.window, FR.follow_keys, layouts.split = detect, window, follow_keys, split
 
 
+def legacy_view(S):
+    """Resolved spec -> the old preset shape install() and the no-spec path read (framing params)."""
+    F = S.get("framing") or {}
+    return {"framing": {"pan_px_s": (F.get("follow") or {}).get("pan_px_s", 600), "hold_px": (F.get("follow") or {}).get("hold_px", 24),
+                        "max_cam_frac": (F.get("cam") or {}).get("max_frac", 0.42)},
+            "captions": {"style": (S.get("captions") or {}).get("style", "seam_highlight")}}
+
+
+def fonts_installed():
+    p = os.environ.get("UCL_FONTS_STATUS")
+    if not (p and os.path.exists(p)): return None
+    try: return {f["family"] for f in json.load(open(p)).get("fonts", []) if f.get("status") == "ok"}
+    except Exception: return None
+
+
+def _rec_for(plan):
+    src = os.path.basename(((plan.get("sources") or {}).get("main") or {}).get("path", ""))
+    return next((r for r in reversed(STATE["framing"]) if r.get("path") == src), None)
+
+
 def main(argv):
     a = list(argv); eng = a.pop(0)
-    preset = _pop(a, "--preset"); words = _pop(a, "--words"); fo = _pop(a, "--framing-out")
-    P = json.load(open(preset)) if preset and os.path.exists(preset) else {}
+    preset = _pop(a, "--preset"); words = _pop(a, "--words"); fo = _pop(a, "--framing-out"); specp = _pop(a, "--spec")
+    if specp and not os.path.exists(specp): raise SystemExit(f"--spec {specp}: file missing (resolve it with python -m bulk.spec)")
+    S = json.load(open(specp, encoding="utf-8")) if specp else None
+    P = legacy_view(S) if S else (json.load(open(preset)) if preset and os.path.exists(preset) else {})
     if "--sections" in a: STATE["sections"] = json.load(open(a[a.index("--sections") + 1]))
     if words and os.path.exists(words):
         W = json.load(open(words)); STATE["words"] = W.get("words", []) if isinstance(W, dict) else W
-    os.chdir(eng); install(eng, P)
+    os.chdir(eng); install(eng, P, S)
     from ucl import produce
-    off = set(P.get("graphics_off") or [])          # preset: overlays never drawn (e.g. name_tag badge)
-    cstyle = (P.get("captions") or {}).get("style") or "seam_highlight"
     import gfx_ass                                    # universal caption styles + graphics (bulk/caption_styles.py);
     from bulk import caption_styles as CS             # a no-op for seam_highlight plans without title_box/quote_line/number_pop
+    fonts_ok = fonts_installed()
+    if S: CS.configure(S.get("_registry"), fonts_ok if fonts_ok is not None else set())
     CS.install(gfx_ass)
     try:                                              # register our graphics so the engine's plan validator accepts them
         from ucl import editplan as EP
@@ -202,41 +264,59 @@ def main(argv):
                                "tested": "partial", "licence": "own code (bulk/caption_styles.py)"})
         return r
     EP.registry = registry
-    if cstyle != "seam_highlight":
-        if cstyle in CS.STYLES:
-            _r0 = produce.render_one
+    if S:                                             # campaign spec: one transform per plan (bulk/spec_apply.py)
+        from bulk import spec_apply as SA
+        _r0 = produce.render_one
+        def render_one(plan, out, *k, **kw):
+            new, rep = SA.apply(plan, S, _rec_for(plan), fonts_ok if fonts_ok is not None else set())
+            plan.clear(); plan.update(new)            # in place: produce keeps (and saves) the same plan object
+            rep["clip"] = os.path.basename(out); STATE["applied"].append(rep)
+            return _r0(plan, out, *k, **kw)
+        produce.render_one = render_one
+    else:
+        off = set(P.get("graphics_off") or [])      # preset: overlays never drawn (e.g. name_tag badge)
+        cstyle = (P.get("captions") or {}).get("style") or "seam_highlight"
+        if cstyle != "seam_highlight":
+            if cstyle in CS.STYLES:
+                _r0 = produce.render_one
+                def render_one(plan, out, *k, **kw):
+                    c = plan.get("captions")
+                    if c and c.get("style") == "seam_highlight": c["ucl_style"] = cstyle
+                    return _r0(plan, out, *k, **kw)
+                produce.render_one = render_one
+        # hook title (reference study: white box, whole clip, on the panel line) replaces the engine's 3.8 s headline
+        ttl = (P.get("hook") or {}).get("whole_clip", True)
+        if ttl:
+            _rt = produce.render_one
             def render_one(plan, out, *k, **kw):
-                c = plan.get("captions")
-                if c and c.get("style") == "seam_highlight": c["ucl_style"] = cstyle
-                return _r0(plan, out, *k, **kw)
+                seam = int(((((plan.get("video") or [{}])[0].get("layout") or {}).get("cam") or {}).get("seam")) or 0)
+                gs = []
+                for g in plan.get("graphics", []):
+                    if g.get("id") == "headline" and seam:
+                        txt = " ".join((g.get("params") or {}).get("lines") or []).strip()
+                        if txt: gs.append({"id": "title_box", "text": txt, "t0": 0, "t1": plan.get("duration") or g.get("t1"), "y": seam + 210,
+                                           "why": "hook title for the whole clip (reference style)"}); continue
+                    gs.append(g)
+                plan["graphics"] = gs
+                return _rt(plan, out, *k, **kw)
             produce.render_one = render_one
-    # hook title (reference study: white box, whole clip, on the panel line) replaces the engine's 3.8 s headline
-    ttl = (P.get("hook") or {}).get("whole_clip", True)
-    if ttl:
-        _rt = produce.render_one
-        def render_one(plan, out, *k, **kw):
-            seam = int(((((plan.get("video") or [{}])[0].get("layout") or {}).get("cam") or {}).get("seam")) or 0)
-            gs = []
-            for g in plan.get("graphics", []):
-                if g.get("id") == "headline" and seam:
-                    txt = " ".join((g.get("params") or {}).get("lines") or []).strip()
-                    if txt: gs.append({"id": "title_box", "text": txt, "t0": 0, "t1": plan.get("duration") or g.get("t1"), "y": seam + 210,
-                                       "why": "hook title for the whole clip (reference style)"}); continue
-                gs.append(g)
-            plan["graphics"] = gs
-            return _rt(plan, out, *k, **kw)
-        produce.render_one = render_one
-    if off:
-        _r1 = produce.render_one
-        def render_one(plan, out, *k, **kw):
-            plan["graphics"] = [g for g in plan.get("graphics", []) if g.get("id") not in off]
-            return _r1(plan, out, *k, **kw)
-        produce.render_one = render_one
+        if off:
+            _r1 = produce.render_one
+            def render_one(plan, out, *k, **kw):
+                plan["graphics"] = [g for g in plan.get("graphics", []) if g.get("id") not in off]
+                return _r1(plan, out, *k, **kw)
+            produce.render_one = render_one
     try: produce.main(a)
     finally:
         if fo:
             os.makedirs(fo, exist_ok=True)
-            json.dump({"preset": preset, "framing": STATE["framing"], "errors": STATE.get("errors", [])}, open(os.path.join(fo, "framing.json"), "w"), indent=1, default=str)
+            un = sorted({u for r in STATE["applied"] for u in r.get("unhonoured", [])} |
+                        {f"captions font {f!r} missing on the runner: engine font used" for f in CS.MISSING_FONTS})
+            out = {"preset": preset, "framing": STATE["framing"], "errors": STATE.get("errors", [])}
+            if S:
+                out.update(spec={"file": specp, "sha256": (S.get("_meta") or {}).get("sha256"), "layers": (S.get("_meta") or {}).get("layers")},
+                           spec_unhonoured=un, spec_applied=STATE["applied"], fonts_installed=sorted(fonts_ok) if fonts_ok is not None else None)
+            json.dump(out, open(os.path.join(fo, "framing.json"), "w"), indent=1, default=str)
     return 0
 
 

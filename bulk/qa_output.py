@@ -10,13 +10,21 @@ Checks (each PASS / REVIEW / FAIL with evidence):
                   money amount of the moment is in the captions                                                     FAIL
   face_in_window  a live face (moving between samples) in the lower window on >= 2 frames; still pictures ignored   REVIEW
   cut_edges       clip starts at a sentence start and ends at a sentence end (punctuation or >= 0.3 s pause)       REVIEW
+  ending          last word is a conjunction / filler, or has no sentence-final punctuation while speech goes on
+                  < 1.0 s after the cut: "unfinished ending"                                                        REVIEW
+  zoom            the window scale in the plan matches the spec (fit_content <= framing.zoom.max; none = 1.0)      FAIL
 Overall = worst of these and the engine verification (verify.py). Also writes <clip>.phone.jpg (one still, 540 px wide).
+QA policy (spec qa.checks): "required" (default) or "advisory". Advisory turns a FAIL into REVIEW (never PASS) and the
+check is listed under "advisory"; face_in_cam, no_black_gap, caption_layer, screen_text are always required.
 
 usage: python -m bulk.qa_output <engine_dir> <clip.mp4> <clip.plan.json> <framing.json> <words_local.json> <meta.json> <out.json>
+         [--spec spec.json]
 """
 import json, os, re, subprocess, sys
 
-RANK = {"PASS": 0, "REVIEW": 1, "FAIL": 2, "UNAVAILABLE": 1}
+RANK = {"PASS": 0, "SKIPPED": 0, "REVIEW": 1, "FAIL": 2, "UNAVAILABLE": 1}
+LOCKED_REQUIRED = ("face_in_cam", "no_black_gap", "caption_layer", "screen_text")    # same list as bulk/spec.py
+FILLERS = {"and", "but", "so", "because", "like", "or", "the", "a", "to"}
 
 
 def frames(mp4, n=8):
@@ -179,7 +187,11 @@ def window_edges(F, seam, rec):
 def _n(w): return re.sub(r"[^a-z0-9$%]", "", w.lower())
 
 
-def caption_layer(P, words, meta):
+def caption_layer(P, words, meta, spec=None):
+    if not P.get("captions") and spec and not ((spec.get("captions") or {}).get("enabled", True)):
+        need = "captions_exact" in ((meta.get("compliance") or {}).get("render_checks") or [])
+        return c("caption_layer", "REVIEW" if need else "SKIPPED", why="speech captions disabled by the campaign spec" +
+                 ("; campaign compliance asks for exact captions" if need else ""))
     cap = [w["w"] for w in ((P.get("captions") or {}).get("words") or []) if isinstance(w, dict)]
     beats = (P.get("director") or {}).get("beats") or []
     said = [w["w"] for b in beats for w in words if b["s"] - 0.05 <= w["s"] and w["e"] <= b["e"] + 0.05]
@@ -207,6 +219,49 @@ def cut_edges(P, words):
              first=inside[0]["w"], last=inside[-1]["w"])
 
 
+def ending(P, words):
+    """Unfinished ending -> REVIEW (never FAIL): the last word is a conjunction / filler, or it has no sentence-final
+    punctuation and the next speech starts < 1.0 s after the cut."""
+    beats = (P.get("director") or {}).get("beats") or []
+    if not beats or not words: return c("ending", "SKIPPED", why="no beats/words (cut_edges reports this)")
+    s0, e1 = beats[0]["s"], beats[-1]["e"]
+    inside = [w for w in words if s0 - 0.05 <= w["s"] and w["e"] <= e1 + 0.05]
+    if not inside: return c("ending", "SKIPPED", why="no words inside the clip")
+    last = inside[-1]; nxt = next((w for w in words if w["s"] >= last["e"] - 1e-3 and w is not last), None)
+    gap = round(nxt["s"] - e1, 2) if nxt else None
+    bare = re.sub(r"[^a-z']", "", last["w"].lower())
+    conj = bare in FILLERS; nopunct = not re.search(r"[.!?][\"')\]]*$", last["w"].strip())
+    bad = conj or (nopunct and gap is not None and gap < 1.0)
+    why = ("last word is a conjunction/filler" if conj else "no sentence-final punctuation and speech goes on") if bad else ""
+    return c("ending", "REVIEW" if bad else "PASS", last=last["w"], next_speech_after_cut_s=gap, why=("unfinished ending: " + why) if bad else "")
+
+
+def zoom_check(P, spec):
+    """The window scale the plan draws vs the spec: fit_content may enlarge up to framing.zoom.max, 'none' must be 1.0."""
+    win = (((P.get("video") or [{}])[0].get("layout") or {}).get("panel") or {}).get("win") or {}
+    if not win.get("w"): return c("zoom", "SKIPPED", why="no window panel in this layout")
+    sc = round(1080.0 / win["w"], 4) if not win.get("pad") else 1.0
+    z = ((spec or {}).get("framing") or {}).get("zoom") or {}
+    if not spec: return c("zoom", "PASS" if sc <= 1.001 else "REVIEW", scale=sc, why="no spec: any enlargement needs a look")
+    mode, mx = z.get("mode", "none"), float(z.get("max", 2.0))
+    if mode == "none" and sc > 1.001: return c("zoom", "FAIL", scale=sc, why="window enlarged but spec framing.zoom.mode is none")
+    if sc > mx + 0.01: return c("zoom", "FAIL", scale=sc, max=mx, why="window enlarged beyond spec framing.zoom.max")
+    return c("zoom", "PASS", scale=sc, mode=mode, max=mx)
+
+
+def apply_policy(checks, spec):
+    """Spec qa.checks policy. Advisory: FAIL -> REVIEW (never PASS), listed separately. Locked checks stay required."""
+    pol = ((spec or {}).get("qa") or {}).get("checks") or {}; adv = []
+    for x in checks:
+        p = pol.get(x["id"], "required")
+        if x["id"] in LOCKED_REQUIRED: p = "required"
+        x["policy"] = p
+        if p == "advisory" and x["status"] not in ("PASS", "SKIPPED"):
+            if x["status"] == "FAIL": x["status"] = "REVIEW"; x["downgraded_from"] = "FAIL"
+            adv.append(x["id"])
+    return adv
+
+
 def screen_text(F, meta, seam):
     """Campaign 'banned_screen' patterns (casino / broker logos ...) read by OCR on 4 frames of the screen panel -> FAIL."""
     pats = (meta.get("compliance") or {}).get("banned_screen") or []
@@ -230,7 +285,7 @@ def _module():
     return {"file": f, "sha256_12": hashlib.sha256(open(f, "rb").read()).hexdigest()[:12], "version": QA_VERSION}
 
 
-QA_VERSION = "qa_output 2026-12-22c page-area face rule, window boxes, freeze source diag"
+QA_VERSION = "qa_output 2026-12-22d + ending, zoom, spec qa policy"
 MODULE = _module()
 
 
@@ -308,6 +363,10 @@ def engine_context(mp4, P, words, seam):
 
 
 def main(a):
+    spec = None
+    if "--spec" in a:
+        i = a.index("--spec"); sp_ = a[i + 1]; del a[i:i + 2]
+        spec = json.load(open(sp_, encoding="utf-8")) if os.path.exists(sp_) else None
     eng, mp4, pp, fp, wp, mp, out = a[:7]
     sys.path.insert(0, eng); os.chdir(eng)
     import cv2
@@ -321,7 +380,8 @@ def main(a):
     F, dur = frames(mp4)
     checks = []
     for fn in (lambda: face_in_cam(F, seam), lambda: black_gap(F), lambda: window_edges(F, seam, rec),
-               lambda: caption_layer(P, W, meta), lambda: cut_edges(P, W), lambda: screen_text(F, meta, seam),
+               lambda: caption_layer(P, W, meta, spec), lambda: cut_edges(P, W), lambda: ending(P, W), lambda: zoom_check(P, spec),
+               lambda: screen_text(F, meta, seam),
                lambda: face_in_window(F, seam, in_media=media_locator(P, rec, seam, F[0][1].shape[0] if F else 1920))):
         try: checks.append(fn())
         except Exception as ex: checks.append(c("error", "REVIEW", error=f"{type(ex).__name__}: {ex}"))
@@ -330,6 +390,7 @@ def main(a):
         checks.append(c("framing_handoff", "REVIEW", shots=len(rec["handoff"]), confidence=rec.get("confidence"),
                         reasons=[str(r)[:200] for r in why], handoff=json.loads(json.dumps(rec["handoff"], default=str))[:2]))
     if rec and rec.get("used") == "engine_fallback": checks.append(c("framing_fallback", "REVIEW", why="router found no facecam_screen shot; engine framing used"))
+    advisory = apply_policy(checks, spec)
     overall = max((x["status"] for x in checks), key=lambda s: RANK.get(s, 1)) if checks else "REVIEW"
     if F:
         t, im = F[len(F) // 2]; h = int(im.shape[0] * 540 / im.shape[1])
@@ -337,7 +398,9 @@ def main(a):
     try: diag = engine_context(mp4, P, W, seam)
     except Exception as ex: diag = {"error": f"{type(ex).__name__}: {ex}"}
     res = {"clip": os.path.basename(mp4), "dur": round(dur, 2), "overall": overall, "checks": checks, "diag": diag, "module": MODULE,
-           "reasons": [f"{x['id']}: {x['status']}" for x in checks if x["status"] != "PASS"]}
+           "reasons": [f"{x['id']}: {x['status']}" for x in checks if x["status"] not in ("PASS", "SKIPPED") and x["id"] not in advisory],
+           "advisory": [f"{x['id']}: {x['status']}" for x in checks if x["id"] in advisory],
+           "spec_sha256": ((spec or {}).get("_meta") or {}).get("sha256")}
     json.dump(res, open(out, "w"), indent=1, default=str)
     print("qa_output module:", json.dumps(MODULE))
     print(json.dumps({"clip": res["clip"], "overall": overall, "reasons": res["reasons"]}))

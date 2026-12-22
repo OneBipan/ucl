@@ -6,9 +6,11 @@ Inputs/outputs are encrypted with the repo secret `UCL_KEY` (AES-256-CBC, PBKDF2
 
 ## 1. Job
 `jobs/<job>.json.enc` = `{"job_id", "sources": [{"id", "kind": "ytdlp", "url", "requirements", "brand"}]}` and an evidence
-pack `packs/pack-<source>.enc` (analyze workflow output: transcript words, timeline, media map). Campaign style and
-discovery rules live in `presets/<campaign>/` (`discovery.json`, `<footage_type>.json`); missing files fall back to
-`presets/_default/`. A new campaign = copy `_default`, set `compliance` (hashtags, negative/banned patterns).
+pack `packs/pack-<source>.enc` (analyze workflow output: transcript words, timeline, media map). Campaign style, features
+and rules = the campaign spec (docs/CAMPAIGN_SPEC.md): `presets/_default/campaign.json` <- `presets/<campaign>/`
+(`campaign.json`, legacy `discovery.json` / `<footage_type>.json`) <- `by_footage.<type>` <- the run input `overrides`.
+A new campaign = `presets/<campaign>/campaign.json` with only what differs + `discovery.json` compliance (hashtags,
+negative/banned patterns); check with `python -m bulk.spec validate <campaign>`.
 
 ## 2. Discover (one run per source)
 Dispatch `bulk.yml` with `stage=discover job=<job> source=<id> campaign=<campaign> [profile=profiles/<x>.json] max_clips=20`.
@@ -23,7 +25,8 @@ score floor, a single signal family, or a campaign flag (e.g. possible negative 
 
 ## 3. Render (one run, one job per clip)
 Encrypt the (edited) `bulkplans.json` to `jobs/<job>_bulkplans.json.enc`, commit, dispatch `stage=render` with the same
-job/source/campaign. Artifacts `clip-<n>` -> `verdict.json` (`final` PASS/REVIEW/FAIL = worst of engine QA and output
+job/source/campaign (optional `overrides`, e.g. `captions.enabled=false`; every render job resolves the spec once and logs
+its sha256; verdict.json carries `spec_sha256` and `spec_unhonoured`). Artifacts `clip-<n>` -> `verdict.json` (`final` PASS/REVIEW/FAIL = worst of engine QA and output
 QA, with reasons), `clips/<fid>_c<n>.mp4` (+ `.phone.jpg`, `.plan.json`, `.qa_output.json`), `framing/framing.json`
 (router decision per shot), `logs/times.txt` (seconds per step). Deliver only PASS without review; REVIEW needs a look.
 
@@ -36,3 +39,30 @@ Free-text reasons are kept in `history[]`. Approved styles are listed in `approv
 ## 5. Rules
 No automatic retries; a failed stage is diagnosed before one more run. Campaign compliance wins over ranking. A clip
 whose framing confidence is < 0.6 is rendered but marked REVIEW (`framing_handoff`). Do not edit code to fix one clip.
+
+## 6. Architecture (2026-12-22, universal campaign spec)
+Data flow: job -> **discover** (bulk/signals.py, bulk/discover.py: ranked candidates) -> **plan** (bulk/plan.py: engine
+planner, length restore, finish_thought, hashtags; spec `resolve <campaign> any`) -> **spec resolve** per render job
+(bulk/spec.py -> spec.json, sha logged) -> **render_bridge** (bulk/render_bridge.py: router framing + zoom, spec_apply,
+caption styles, fonts) -> **engine** (encrypted ucl/produce.py: render + engine verify) -> **qa_output** (bulk/qa_output.py,
+spec QA policy) -> **verdict** (bulk.yml: worst of engine + output QA, explicit settle rules, public results).
+
+Module map: `bulk/spec.py` schema/layers/overrides/validation/CLI; `bulk/spec_apply.py` spec -> plan (captions, title,
+graphics on/off, unhonoured list); `bulk/placement.py` free-space text placement + platform safe zones;
+`bulk/caption_styles.py` data-driven caption styles (presets/_default/caption_styles.json), title box + emoji overlays,
+graphics; `bulk/fonts.py` OFL font install (presets/_default/fonts.json); `framing/` router (classify, registry,
+methods/facecam_screen.py incl. zoom-to-content); `bulk/qa_output.py` output checks (incl. `ending`, `zoom`);
+`bulk/presets.py` legacy presets + owner feedback.
+
+Extension points: new footage method -> `framing/methods/<type>.py` + `framing/registry.py METHODS`; new caption style ->
+`caption_styles.json` (campaign file for campaign-only styles); new graphic -> `bulk/caption_styles.py GRAPHICS` (+
+`GRAPHIC_OVERLAYS`) + spec section + `spec_apply`; new QA check -> `bulk/qa_output.py` + `qa.checks`; new spec key ->
+`_default/campaign.json` + `CHOICES/RANGES` + docs/CAMPAIGN_SPEC.md + a reader or `NOT_IMPLEMENTED`.
+
+NOT built yet (reserved keys, listed in spec_unhonoured when switched on): proper framing methods for talking_head,
+podcast_multi (speaker switching), gameplay (HUD avoidance), irl, vertical, slides (all use the marked engine fallback);
+per-shot spec by footage type inside one clip (render resolves facecam_screen); output aspects 1:1 / 16:9; watermark,
+CTA, intro hook card, music bed, spec control of sfx, peak punch-in; caption translation / language choice; spoken
+banned-word bleeping from the spec, required on-screen text, logo blur; LLM emoji tags beyond what the planner already
+writes; number_pop / quote_line generation (drawn only when a plan carries them); per-platform length targets;
+`feedback` (bulk.presets) still writes the legacy `<footage_type>.json`, which the spec maps.

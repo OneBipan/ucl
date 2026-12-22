@@ -1,0 +1,55 @@
+{
+ "_doc": "Caption style registry (bulk/caption_styles.py). A campaign adds or replaces styles in presets/<campaign>/caption_styles.json. Colours are palette names. font 'engine' = the engine caption font; any other font must be in presets/_default/fonts.json (installed on the runner) or the engine font is used and the run lists it in spec_unhonoured. highlight: word (spoken word coloured) | fill (spoken and earlier words coloured, karaoke) | box (spoken word in a thick coloured outline box) | none. animation: none | pop | bounce | fade | karaoke. case: upper | lower | sentence | asis.",
+ "version": "ucl-caption-styles-1",
+ "palette": {
+  "yellow": "&H00E6FF&", "green": "&H3CF55A&", "red": "&H3B2EFF&", "white": "&HFFFFFF&", "black": "&H000000&",
+  "cyan": "&HFFE600&", "pink": "&HD84FFF&", "orange": "&H0080FF&", "purple": "&HF0207A&"
+ },
+ "styles": {
+  "seam_highlight": {
+   "engine": true,
+   "_doc": "engine default, drawn by gfx_ass itself (pages of 3, spoken word yellow, red key words, one inline emoji, dark plate). Honoured from the spec: position (y), red words, emoji map. Not honoured: font, case, words_per_page, animation, highlight colour.",
+   "font": "engine", "size": 130, "case": "upper", "max_words": 3, "max_chars": 14, "highlight": "word",
+   "colours": {"text": "white", "highlight": "yellow", "key": "red", "outline": "black"},
+   "outline_px": 18, "shadow_y": 8, "box": null, "animation": "none", "emoji": "inline_png"
+  },
+  "karaoke_pop": {
+   "font": "engine", "size": 118, "case": "upper", "max_words": 3, "max_chars": 14, "highlight": "word",
+   "colours": {"text": "white", "highlight": "yellow", "key": "red", "outline": "black"},
+   "outline_px": 16, "shadow_y": 6, "box": null, "animation": "pop", "pop": [80, 112, 120], "emoji": "inline_png"
+  },
+  "boxed": {
+   "font": "engine", "size": 72, "case": "asis", "max_words": 5, "max_chars": 24, "highlight": "none",
+   "colours": {"text": "black", "highlight": "black", "key": "red", "outline": "white"},
+   "outline_px": 0, "shadow_y": 0, "box": {"colour": "white", "pad": 16}, "animation": "fade", "emoji": "inline_png"
+  },
+  "clean_white": {
+   "_doc": "sentence case, white text, black outline, soft shadow; no highlight",
+   "font": "Montserrat ExtraBold", "size": 84, "case": "sentence", "max_words": 4, "max_chars": 22, "highlight": "none",
+   "colours": {"text": "white", "highlight": "white", "key": "yellow", "outline": "black"},
+   "outline_px": 8, "shadow_y": 5, "shadow_blur": 4, "box": null, "animation": "fade", "emoji": "inline_png"
+  },
+  "bold_box_pop": {
+   "_doc": "upper case, the spoken word sits in a thick coloured outline box and pops",
+   "font": "Poppins Black", "size": 96, "case": "upper", "max_words": 3, "max_chars": 16, "highlight": "box",
+   "colours": {"text": "white", "highlight": "green", "key": "red", "outline": "black"},
+   "outline_px": 10, "shadow_y": 4, "box": null, "animation": "pop", "pop": [85, 110, 120], "emoji": "inline_png"
+  },
+  "minimal_lower": {
+   "_doc": "small sentence-case lower third on a translucent dark plate",
+   "font": "Inter", "size": 52, "case": "sentence", "max_words": 6, "max_chars": 34, "highlight": "none",
+   "colours": {"text": "white", "highlight": "white", "key": "yellow", "outline": "black"},
+   "outline_px": 3, "shadow_y": 0, "box": {"colour": "black", "alpha": "&H60&", "pad": 12}, "animation": "none", "emoji": "none",
+   "position": "bottom"
+  },
+  "comic_bangers": {
+   "_doc": "playful gameplay / IRL look: Bangers, yellow spoken word, bounce",
+   "font": "Bangers", "size": 110, "case": "upper", "max_words": 3, "max_chars": 14, "highlight": "word",
+   "colours": {"text": "white", "highlight": "yellow", "key": "red", "outline": "black"},
+   "outline_px": 14, "shadow_y": 6, "box": null, "animation": "bounce", "emoji": "inline_png"
+  }
+ },
+ "title_styles": {
+  "white_box": {"_doc": "reference look: white box, black sentence-case text (observed 7/7)", "font": "engine", "size": 58, "size_3_lines": 50, "max_chars_line": 26, "box": "white", "text": "black"}
+ }
+}

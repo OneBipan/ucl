@@ -1,0 +1,400 @@
+#!/usr/bin/env python3
+"""Campaign spec: one schema, layered (stdlib only). Docs: docs/CAMPAIGN_SPEC.md.
+
+Layers, later wins (dicts merge key by key, lists are replaced):
+  1. presets/_default/campaign.json            every key with its generic default (this file IS the schema's type source)
+  2. legacy presets of the campaign            presets/<campaign>/discovery.json and presets/<campaign>/<footage_type>.json,
+                                               mapped to spec keys (old files keep working; the new file wins where it sets a key)
+  3. presets/<campaign>/campaign.json          only what differs for the campaign
+  4. <layer 1 and 3>.by_footage.<footage_type> per footage type sections (default first, then campaign)
+  5. run overrides                             "captions.enabled=false,framing.zoom.max=1.6" or JSON
+The resolved spec also carries _registry (caption styles, emoji map, fonts) and _meta (layers, overrides, sha256).
+
+usage: python -m bulk.spec resolve <campaign> <footage_type> [--overrides S | --overrides-env VAR] [--out spec.json]
+       python -m bulk.spec validate <campaign>          (every layer and every by_footage type)
+       python -m bulk.spec keys                        (flat key list with type and default)
+"""
+import copy, difflib, hashlib, json, os, re, sys
+
+ROOT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "presets")
+FOOTAGE_TYPES = ("facecam_screen", "talking_head", "podcast_multi", "gameplay", "irl", "vertical", "slides", "unknown")
+LOCKED_REQUIRED = ("face_in_cam", "no_black_gap", "caption_layer", "screen_text")   # never advisory (compliance / hard faults)
+
+CHOICES = {
+    "output.aspect": ("9:16", "1:1", "16:9"),
+    "captions.case": ("style", "upper", "lower", "sentence", "asis"),
+    "captions.position": ("auto", "seam", "bottom", "top"),
+    "captions.emoji.source": ("keywords", "llm_tag", "none"),
+    "captions.animation": ("style", "none", "pop", "bounce", "fade", "karaoke"),
+    "title.text_source": ("hook", "none"),
+    "title.case": ("as_is", "upper", "sentence"),
+    "title.emoji.source": ("keywords", "none"),
+    "title.placement": ("auto_free_space", "seam", "fixed"),
+    "title.duration": ("whole_clip", "intro"),
+    "cuts.finish_thought.when": ("unfinished", "always"),
+    "framing.method": ("auto", "facecam_screen", "fallback"),
+    "framing.zoom.mode": ("none", "fit_content"),
+    "framing.content_priority[]": ("Video", "Image", "TextColumn", "Panel"),
+    "framing.follow.mode": ("targets", "activity", "none"),
+    "framing.cam.position": ("top",),
+    "framing.multi_speaker.mode": ("none", "active_speaker", "split"),
+    "watermark.position": ("top_left", "top_right", "bottom_left", "bottom_right"),
+    "cta.at": ("start", "end"),
+    "qa.checks.*": ("required", "advisory"),
+    "language.captions": ("source",),
+}
+RANGES = {
+    "output.width": (240, 4096), "output.height": (240, 4096),
+    "cuts.min_len": (1, 600), "cuts.max_len": (3, 900), "cuts.edge_pad_s": (0, 2),
+    "cuts.finish_thought.max_extend_s": (0, 60), "cuts.finish_thought.continue_gap_s": (0, 5), "cuts.finish_thought.stop_gap_s": (0.1, 10),
+    "captions.words_per_page": (1, 12), "captions.red_cap": (0, 10), "captions.emoji.per_page_max": (0, 3),
+    "title.max_lines": (1, 4), "title.emoji.max": (0, 3), "title.fixed_y": (0, 1920),
+    "number_pop.hold_s": (0.3, 10), "quote_line.max_words": (1, 20), "watermark.opacity": (0, 1), "hashtags.max": (0, 30),
+    "music.volume_db": (-60, 0),
+    "framing.zoom.max": (1.0, 3.0), "framing.zoom.min": (1.0, 3.0), "framing.zoom.margin_px": (0, 200),
+    "framing.header_max_px": (0, 600), "framing.header_pad_px": (0, 400),
+    "framing.follow.pan_px_s": (50, 3000), "framing.follow.hold_px": (0, 300), "framing.cam.max_frac": (0.15, 0.7),
+    "discovery.floor": (0, 10), "discovery.target_per_hour": (0, 200), "discovery.max_per_hour": (0, 500),
+}
+OPEN = ("compliance", "discovery.extra_cues", "platform.safe_zones", "platform.length_targets", "qa.checks")
+# keys the renderer cannot do yet: enabled -> listed in spec_unhonoured (never silently pretended)
+NOT_IMPLEMENTED = {
+    "watermark.enabled": "watermark not built", "cta.enabled": "CTA overlay not built", "intro_hook.enabled": "intro hook card not built",
+    "music.enabled": "music bed not built", "sfx.enabled": "spec control of engine sfx not built", "punch_in.enabled": "punch-in not built",
+    "framing.hud_avoid.enabled": "HUD avoidance not built", "compliance.logo_blur": "logo blur not built",
+}
+
+
+class SpecError(ValueError):
+    pass
+
+
+def _strip(d):
+    """Drop comment keys (leading _) recursively."""
+    if isinstance(d, dict): return {k: _strip(v) for k, v in d.items() if not str(k).startswith("_")}
+    if isinstance(d, list): return [_strip(x) for x in d]
+    return d
+
+
+def merge(a, b):
+    """Deep merge: b wins; dicts merge key by key, everything else (lists too) is replaced."""
+    out = copy.deepcopy(a)
+    for k, v in (b or {}).items():
+        out[k] = merge(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else copy.deepcopy(v)
+    return out
+
+
+def _load(p):
+    try:
+        with open(p, encoding="utf-8") as f: return json.load(f)
+    except FileNotFoundError: return None
+    except json.JSONDecodeError as ex: raise SpecError(f"{p}: not valid JSON ({ex})")
+
+
+def default_spec(root=ROOT):
+    d = _load(os.path.join(root, "_default", "campaign.json"))
+    if d is None: raise SpecError(f"{root}/_default/campaign.json missing")
+    return d
+
+
+# ------------------------------------------------------------------ validation
+def _kind(v):
+    if isinstance(v, bool): return "bool"
+    if isinstance(v, (int, float)): return "number"
+    if isinstance(v, str): return "string"
+    if isinstance(v, list): return "list"
+    if isinstance(v, dict): return "object"
+    return "null"
+
+
+def _open(path): return any(path == o or path.startswith(o + ".") for o in OPEN)
+
+
+def check_layer(layer, schema, where, path="", errors=None):
+    """Unknown keys, wrong types, out-of-range numbers, bad choices of one (partial) layer -> list of error strings."""
+    errors = [] if errors is None else errors
+    for k, v in (layer or {}).items():
+        if str(k).startswith("_"): continue
+        p = f"{path}.{k}" if path else str(k)
+        if k == "by_footage" and not path:
+            if not isinstance(v, dict): errors.append(f"{where}: by_footage must be an object"); continue
+            for ft, sec in v.items():
+                if ft not in FOOTAGE_TYPES: errors.append(f"{where}: by_footage.{ft}: unknown footage type (known: {', '.join(FOOTAGE_TYPES)})"); continue
+                if isinstance(sec, dict) and "by_footage" in sec: errors.append(f"{where}: by_footage.{ft} may not nest by_footage")
+                check_layer({x: y for x, y in (sec or {}).items() if x != "by_footage"}, schema, f"{where} [by_footage.{ft}]", "", errors)
+            continue
+        if not isinstance(schema, dict) or k not in schema:
+            if _open(path) and path:
+                if path == "qa.checks" and v not in CHOICES["qa.checks.*"]:
+                    errors.append(f"{where}: {p} = {v!r}: must be one of {CHOICES['qa.checks.*']}")
+                continue
+            near = difflib.get_close_matches(str(k), [x for x in (schema or {}) if not str(x).startswith("_")], 1) if isinstance(schema, dict) else []
+            errors.append(f"{where}: unknown key '{p}'" + (f" (did you mean '{(path + '.') if path else ''}{near[0]}'?)" if near else ""))
+            continue
+        d = schema[k]; kd, kv = _kind(d), _kind(v)
+        if kd != "null" and kv != kd and not (kd == "object" and kv == "null" and k == "box"):
+            errors.append(f"{where}: {p} must be {kd} (default {json.dumps(d, ensure_ascii=False)[:40]}), got {kv} {json.dumps(v, ensure_ascii=False)[:40]}")
+            continue
+        if kv == "object": check_layer(v, d, where, p, errors); continue
+        if kv == "number" and p in RANGES:
+            lo, hi = RANGES[p]
+            if not lo <= v <= hi: errors.append(f"{where}: {p} = {v} out of range [{lo}, {hi}]")
+        if p in CHOICES and v not in CHOICES[p]: errors.append(f"{where}: {p} = {v!r}: must be one of {CHOICES[p]}")
+        if kv == "list":
+            ch = CHOICES.get(p + "[]")
+            for x in v:
+                if ch and x not in ch: errors.append(f"{where}: {p} item {x!r}: must be one of {ch}")
+                elif d and _kind(x) != _kind(d[0]): errors.append(f"{where}: {p} items must be {_kind(d[0])}, got {_kind(x)}")
+    return errors
+
+
+def check_resolved(S):
+    """Cross-key rules on the merged spec -> list of error strings."""
+    e = []
+    c = S.get("cuts", {})
+    if c.get("min_len", 0) >= c.get("max_len", 1e9): e.append(f"cuts.min_len {c.get('min_len')} must be < cuts.max_len {c.get('max_len')}")
+    z = S.get("framing", {}).get("zoom", {})
+    if z.get("min", 1) > z.get("max", 2): e.append(f"framing.zoom.min {z.get('min')} must be <= framing.zoom.max {z.get('max')}")
+    R = S.get("_registry", {})
+    st = (R.get("caption_styles") or {})
+    if st and S.get("captions", {}).get("style") not in st:
+        e.append(f"captions.style '{S['captions'].get('style')}' is not a registered style (known: {', '.join(sorted(st))})")
+    ts = (R.get("title_styles") or {})
+    if ts and S.get("title", {}).get("style") not in ts:
+        e.append(f"title.style '{S['title'].get('style')}' is not a registered title style (known: {', '.join(sorted(ts))})")
+    pal = R.get("palette") or {}
+    for p in ("captions.highlight.word", "captions.highlight.key"):
+        v = get(S, p)
+        if pal and v not in pal and v != "style": e.append(f"{p} = {v!r}: must be 'style' or a palette colour ({', '.join(sorted(pal))})")
+    zones = S.get("platform", {}).get("safe_zones", {})
+    for t in S.get("platform", {}).get("targets", []):
+        if t not in zones: e.append(f"platform.targets '{t}' has no platform.safe_zones entry")
+    for t, z_ in zones.items():
+        if not (isinstance(z_, dict) and all(isinstance(z_.get(k), (int, float)) for k in ("top", "bottom", "left", "right"))):
+            e.append(f"platform.safe_zones.{t} needs numeric top, bottom, left, right")
+    for k, v in (S.get("qa", {}).get("checks") or {}).items():
+        if k in LOCKED_REQUIRED and v != "required": e.append(f"qa.checks.{k} must stay 'required' (compliance / hard fault; cannot be advisory)")
+    return e
+
+
+# ------------------------------------------------------------------ legacy presets -> spec
+def from_legacy(style=None, discovery=None):
+    """Old preset files -> partial spec. style = presets/<c>/<type>.json, discovery = presets/<c>/discovery.json."""
+    out = {}
+    if discovery:
+        for k in ("min_len", "max_len"):
+            if k in discovery: out.setdefault("cuts", {})[k] = discovery[k]
+        dd = {k: discovery[k] for k in ("target_per_hour", "max_per_hour", "floor", "extra_cues") if k in discovery}
+        if dd: out["discovery"] = dd
+        if isinstance(discovery.get("compliance"), dict): out["compliance"] = copy.deepcopy(discovery["compliance"])
+    if style:
+        fr = style.get("framing") or {}; f = {}
+        if "method" in fr: f["method"] = fr["method"]
+        if "pan_px_s" in fr: f.setdefault("follow", {})["pan_px_s"] = fr["pan_px_s"]
+        if "hold_px" in fr: f.setdefault("follow", {})["hold_px"] = fr["hold_px"]
+        if "max_cam_frac" in fr: f.setdefault("cam", {})["max_frac"] = fr["max_cam_frac"]
+        if f: out["framing"] = f
+        cp = style.get("captions") or {}
+        c = {k: cp[k] for k in ("style", "red_cap", "words_per_page") if k in cp}
+        if c: out["captions"] = c
+        cu = {k: v for k, v in (style.get("cuts") or {}).items() if k in ("min_len", "max_len", "edge_pad_s", "sentence_edges")}
+        if cu: out["cuts"] = merge(out.get("cuts", {}), cu)
+        for g in style.get("graphics_off") or []:
+            if g in ("name_tag", "number_pop", "quote_line", "end_card", "progress_bar"): out[g] = {"enabled": False}
+            elif g in ("title_box", "headline"): out["title"] = {"enabled": False}
+        if (style.get("hook") or {}).get("whole_clip") is False: out.setdefault("title", {})["duration"] = "intro"
+    return out
+
+
+# ------------------------------------------------------------------ overrides
+def _split_top(s):
+    out, cur, depth, q = [], "", 0, False
+    for ch in s:
+        if ch == '"': q = not q
+        if not q and ch in "[{": depth += 1
+        if not q and ch in "]}": depth -= 1
+        if ch == "," and depth == 0 and not q: out.append(cur); cur = ""
+        else: cur += ch
+    if cur.strip(): out.append(cur)
+    return [x.strip() for x in out if x.strip()]
+
+
+def get(d, path, default=None):
+    for p in path.split("."):
+        if not isinstance(d, dict) or p not in d: return default
+        d = d[p]
+    return d
+
+
+def _set(d, path, v):
+    ps = path.split(".")
+    for p in ps[:-1]: d = d.setdefault(p, {})
+    d[ps[-1]] = v
+
+
+def coerce(raw, like, path):
+    """Text value -> the type of the default at that path."""
+    k = _kind(like); s = raw.strip()
+    try:
+        if k == "bool":
+            if s.lower() in ("true", "1", "yes", "on"): return True
+            if s.lower() in ("false", "0", "no", "off"): return False
+            raise ValueError
+        if k == "number":
+            v = float(s); return int(v) if isinstance(like, int) and v.is_integer() else v
+        if k == "list":
+            if s.startswith("["): return json.loads(s)
+            return [coerce(x, like[0], path) if like else x for x in s.split("|") if x != ""]
+        if k == "object": return json.loads(s)
+        return s
+    except (ValueError, json.JSONDecodeError):
+        raise SpecError(f"override {path}={raw!r}: cannot read as {k}")
+
+
+def parse_overrides(text, schema):
+    """'a.b=1,c=x' or JSON (nested or {"a.b": v}) -> nested partial spec."""
+    text = (text or "").strip()
+    if not text: return {}
+    out = {}
+    if text.startswith("{"):
+        try: j = json.loads(text)
+        except json.JSONDecodeError as ex: raise SpecError(f"overrides: not valid JSON ({ex})")
+        for k, v in j.items():
+            if "." in k: _set(out, k, v)
+            else: out[k] = merge(out.get(k, {}), v) if isinstance(v, dict) else v
+        return out
+    for item in _split_top(text):
+        if "=" not in item: raise SpecError(f"override '{item}': expected key=value")
+        k, v = item.split("=", 1); k = k.strip()
+        if k.startswith("by_footage"): raise SpecError(f"override '{k}': by_footage sections are set in campaign.json, not per run")
+        like = get(schema, k, KeyError)
+        if like is KeyError:
+            parent = k.rsplit(".", 1)[0] if "." in k else ""
+            if parent and _open(parent): like = ""      # open map: new key, read as text unless JSON
+            else:
+                flat = [p for p, _ in flat_keys(schema)]
+                near = difflib.get_close_matches(k, flat, 1)
+                raise SpecError(f"override '{k}': unknown key" + (f" (did you mean '{near[0]}'?)" if near else ""))
+        _set(out, k, coerce(v, like, k) if not (like == "" and v.strip()[:1] in "[{") else json.loads(v))
+    return out
+
+
+def flat_keys(d, path=""):
+    out = []
+    for k, v in d.items():
+        if str(k).startswith("_") or k == "by_footage": continue
+        p = f"{path}.{k}" if path else k
+        if isinstance(v, dict) and v and not _open(p): out += flat_keys(v, p)
+        else: out.append((p, v))
+    return out
+
+
+# ------------------------------------------------------------------ registry
+def registry(campaign, root=ROOT):
+    R = {}
+    cs = merge(_load(os.path.join(root, "_default", "caption_styles.json")) or {}, _load(os.path.join(root, campaign, "caption_styles.json")) or {}) if campaign != "_default" \
+        else (_load(os.path.join(root, "_default", "caption_styles.json")) or {})
+    R["caption_styles"] = _strip(cs.get("styles") or {}); R["title_styles"] = _strip(cs.get("title_styles") or {}); R["palette"] = cs.get("palette") or {}
+    em = (_load(os.path.join(root, "_default", "emoji_map.json")) or {}).get("keywords", {})
+    if campaign != "_default": em = dict(em, **((_load(os.path.join(root, campaign, "emoji_map.json")) or {}).get("keywords", {})))
+    R["emoji_map"] = em
+    R["fonts"] = [{k: f[k] for k in ("family", "file", "licence")} for f in (_load(os.path.join(root, "_default", "fonts.json")) or {}).get("fonts", [])]
+    for n, s in R["caption_styles"].items():
+        for k in ("font", "size", "case", "max_words", "highlight", "colours", "animation"):
+            if k not in s: raise SpecError(f"caption style '{n}': missing '{k}'")
+        if s["case"] not in ("upper", "lower", "sentence", "asis"): raise SpecError(f"caption style '{n}': case {s['case']!r}")
+        if s["highlight"] not in ("word", "fill", "box", "none"): raise SpecError(f"caption style '{n}': highlight {s['highlight']!r}")
+        if s["animation"] not in ("none", "pop", "bounce", "fade", "karaoke"): raise SpecError(f"caption style '{n}': animation {s['animation']!r}")
+        for ck, cv in s["colours"].items():
+            if cv not in R["palette"]: raise SpecError(f"caption style '{n}': colour {ck}={cv!r} not in the palette")
+    return R
+
+
+# ------------------------------------------------------------------ resolve
+def _name_ok(x): return bool(re.fullmatch(r"[A-Za-z0-9_-]+", x or ""))
+
+
+def resolve(campaign, footage_type=None, overrides="", root=ROOT):
+    if not _name_ok(campaign): raise SpecError(f"bad campaign name {campaign!r}")
+    if footage_type not in (None, "", "_", "any") and footage_type not in FOOTAGE_TYPES:
+        raise SpecError(f"unknown footage type {footage_type!r} (known: {', '.join(FOOTAGE_TYPES)})")
+    ft = footage_type if footage_type in FOOTAGE_TYPES else None
+    base = default_spec(root); schema = _strip(base); errs, layers = [], [{"layer": "default", "file": "presets/_default/campaign.json"}]
+    errs += check_layer(base, schema, "presets/_default/campaign.json")
+    S = _strip({k: v for k, v in base.items() if k != "by_footage"})
+    if campaign != "_default":
+        disc = _load(os.path.join(root, campaign, "discovery.json"))
+        sty = _load(os.path.join(root, campaign, f"{ft}.json")) if ft else None
+        leg = from_legacy(sty, disc)
+        if leg:
+            errs += check_layer(leg, schema, f"legacy presets/{campaign} (discovery.json{', ' + ft + '.json' if sty else ''})")
+            S = merge(S, leg); layers.append({"layer": "legacy", "file": f"presets/{campaign}/discovery.json" + (f" + {ft}.json" if sty else "")})
+    camp = _load(os.path.join(root, campaign, "campaign.json")) if campaign != "_default" else None
+    if camp is not None:
+        errs += check_layer(camp, schema, f"presets/{campaign}/campaign.json")
+        S = merge(S, _strip({k: v for k, v in camp.items() if k not in ("by_footage", "version", "campaign")}))
+        layers.append({"layer": "campaign", "file": f"presets/{campaign}/campaign.json"})
+    if ft:
+        for src, lay in (("_default", base), (campaign, camp)):
+            sec = ((lay or {}).get("by_footage") or {}).get(ft)
+            if sec and not (src == "_default" and campaign == "_default" and lay is camp):
+                S = merge(S, _strip(sec)); layers.append({"layer": f"by_footage.{ft}", "file": f"presets/{src}/campaign.json"})
+    ov = parse_overrides(overrides, schema) if overrides else {}
+    if ov:
+        errs += check_layer(ov, schema, "overrides")
+        S = merge(S, ov); layers.append({"layer": "overrides", "text": overrides})
+    S["campaign"] = campaign
+    try: S["_registry"] = registry(campaign, root)
+    except SpecError as ex: errs.append(str(ex))
+    errs += check_resolved(S)
+    if errs: raise SpecError("campaign spec invalid:\n  - " + "\n  - ".join(errs))
+    body = json.dumps(S, sort_keys=True, ensure_ascii=False).encode()
+    S["_meta"] = {"campaign": campaign, "footage_type": ft or "any", "layers": layers, "overrides": overrides or "",
+                  "sha256": hashlib.sha256(body).hexdigest()}
+    return S
+
+
+def sha(S): return (S.get("_meta") or {}).get("sha256") or hashlib.sha256(json.dumps({k: v for k, v in S.items() if k != "_meta"}, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+def not_implemented_enabled(S):
+    """Reserved keys switched on in this spec -> ['watermark.enabled: watermark not built', ...]."""
+    out = [f"{k}: {why}" for k, why in NOT_IMPLEMENTED.items() if get(S, k) is True]
+    if get(S, "output.aspect") not in (None, "9:16"): out.append(f"output.aspect {get(S, 'output.aspect')}: only 9:16 is rendered")
+    if (get(S, "language.translate_to") or ""): out.append("language.translate_to: translation not built")
+    if (get(S, "compliance.banned_words_spoken") or []): out.append("compliance.banned_words_spoken: not enforced at render (discovery banned_patterns are)")
+    if (get(S, "compliance.required_text") or []): out.append("compliance.required_text: not drawn yet")
+    if get(S, "framing.multi_speaker.mode") not in (None, "none"): out.append("framing.multi_speaker: not built")
+    if (get(S, "output.width"), get(S, "output.height")) not in ((1080, 1920), (None, None)): out.append("output.width/height: the engine renders 1080x1920")
+    if get(S, "cuts.edge_pad_s") not in (None, 0.25) or get(S, "cuts.sentence_edges") is False:
+        out.append("cuts.edge_pad_s / sentence_edges: the engine planner snaps edges itself (value not read)")
+    return out
+
+
+def main(a):
+    if a[:1] == ["resolve"] and len(a) >= 3:
+        ov = a[a.index("--overrides") + 1] if "--overrides" in a else ""
+        if "--overrides-env" in a: ov = os.environ.get(a[a.index("--overrides-env") + 1], "")
+        try: S = resolve(a[1], a[2], ov)
+        except SpecError as ex: print(str(ex), file=sys.stderr); return 2
+        txt = json.dumps(S, indent=1, ensure_ascii=False)
+        if "--out" in a:
+            p = a[a.index("--out") + 1]; os.makedirs(os.path.dirname(os.path.abspath(p)), exist_ok=True); open(p, "w", encoding="utf-8").write(txt)
+            print(f"spec sha256 {S['_meta']['sha256']} campaign={a[1]} footage={S['_meta']['footage_type']} layers=" +
+                  ",".join(l["layer"] for l in S["_meta"]["layers"]) + (f" unhonoured_reserved={not_implemented_enabled(S)}" if not_implemented_enabled(S) else ""))
+        else: print(txt)
+        return 0
+    if a[:1] == ["validate"] and len(a) >= 2:
+        bad = 0
+        for ft in (None,) + FOOTAGE_TYPES:
+            try: resolve(a[1], ft)
+            except SpecError as ex: print(f"[{ft or 'any'}] {ex}"); bad += 1
+        print("OK" if not bad else f"{bad} invalid"); return 1 if bad else 0
+    if a[:1] == ["keys"]:
+        for p, v in flat_keys(_strip(default_spec())): print(f"{p}\t{_kind(v)}\t{json.dumps(v, ensure_ascii=False)}")
+        return 0
+    print(__doc__); return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

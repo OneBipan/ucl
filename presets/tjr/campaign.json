@@ -1,0 +1,29 @@
+{
+ "_doc": "TJR (facecam + X/Twitter page streams). Only what differs from presets/_default/campaign.json. Compliance comes from presets/tjr/discovery.json (mapped by bulk/spec.py); owner verdicts stay in facecam_screen.json history.",
+ "version": "ucl-campaign-1",
+ "campaign": "tjr",
+ "kind": "facecam_screen_stream",
+ "captions": {
+  "style": "seam_highlight",
+  "red_cap": 2,
+  "words_per_page": 3,
+  "emoji": {"source": "llm_tag"},
+  "_doc": "approved style (c11_D024, preserve captions): emoji only where the planner tagged them, as before"
+ },
+ "name_tag": {"enabled": false},
+ "hashtags": {"enabled": true, "tags": ["#TJR"]},
+ "cuts": {
+  "min_len": 10,
+  "max_len": 70,
+  "finish_thought": {"enabled": true}
+ },
+ "by_footage": {
+  "facecam_screen": {
+   "framing": {
+    "method": "facecam_screen",
+    "zoom": {"mode": "fit_content", "max": 2.0},
+    "include_header": true
+   }
+  }
+ }
+}

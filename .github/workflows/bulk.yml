@@ -6,6 +6,9 @@ name: bulk
 #  stage=render:   tests -> one matrix job PER CLIP (max-parallel 20, fail-fast false): selective retrieval of the clip's span
 #                  only, framing/ router inside the real renderer (bulk/render_bridge.py), engine QA + bulk/qa_output.py,
 #                  per-step timing; tools / models / ScreenParser venv / footage segments cached (actions/cache).
+#  Campaign spec (docs/CAMPAIGN_SPEC.md): resolved once per job by `python -m bulk.spec resolve <campaign> <type>` from
+#  presets/_default/campaign.json <- presets/<campaign>/ <- by_footage <- the optional `overrides` input; its sha256 is logged
+#  and written to verdict.json with the keys the engine could not honour (spec_unhonoured).
 # Render jobs start only when the regression tests (framing corpus + unit tests) are green. Nothing is published.
 on:
   workflow_dispatch:
@@ -32,6 +35,10 @@ on:
         description: clips to plan / render (1-20)
         required: true
         default: "20"
+      overrides:
+        description: optional campaign spec overrides for this run, e.g. "captions.enabled=false,framing.zoom.max=1.6" or JSON
+        required: false
+        default: ""
 permissions:
   contents: read
   actions: read
@@ -149,11 +156,15 @@ jobs:
           PROFILE: ${{ inputs.profile }}
           MAXC: ${{ inputs.max_clips }}
           CAMPAIGN: ${{ inputs.campaign }}
+          OVR: ${{ inputs.overrides }}
         run: |
           t0=$(date +%s); case "$PROFILE$MAXC" in *[!A-Za-z0-9_./-]*) echo "bad input"; exit 1;; esac
           PA="--source $SRC --max-clips $MAXC --signals $OUT/signals.json"; [ -n "$PROFILE" ] && PA="$PA --profile $PROFILE"
-          PR=$(cd "$GITHUB_WORKSPACE" && python3 -m bulk.presets resolve "$CAMPAIGN" discovery)
-          PA="$PA $(cd "$GITHUB_WORKSPACE" && python3 -c "import json,sys; p=json.load(open(sys.argv[1])); print('--min-len', p.get('min_len', 15), '--max-len', p.get('max_len', 60))" "$PR")"
+          # campaign spec (cuts.min_len/max_len, finish_thought, hashtags); overrides read from env, never from the shell line
+          (cd "$GITHUB_WORKSPACE" && python3 -m bulk.spec resolve "$CAMPAIGN" any --overrides-env OVR --out "$OUT/spec_plan.json") > "$OUT/logs/spec.log"
+          cat "$OUT/logs/spec.log"
+          PA="$PA --spec $OUT/spec_plan.json"
+          PA="$PA $(python3 -c "import json,sys; c=json.load(open(sys.argv[1]))['cuts']; print('--min-len', c['min_len'], '--max-len', c['max_len'])" "$OUT/spec_plan.json")"
           cd "$RUNNER_TEMP/engine"
           PYTHONPATH="$GITHUB_WORKSPACE" .venv/bin/python -m bulk.plan "$RUNNER_TEMP/engine" "$RUNNER_TEMP/job" "$SRC" "$OUT/discovery/candidates.json" \
             "$OUT/plan_work" "$OUT/discovery/bulkplans.json" $PA 2>&1 | tail -5 | tee "$OUT/logs/plan.log"
@@ -308,6 +319,19 @@ jobs:
           mkdir -p ~/sp-weights; [ -s ~/sp-weights/screenparser.pt ] || curl -fsSL --retry 3 -o ~/sp-weights/screenparser.pt "https://huggingface.co/docling-project/ScreenParser/resolve/$SP_REV/best.pt"
           echo "$SP_SHA256  $HOME/sp-weights/screenparser.pt" | sha256sum -c -
           echo "screenparser_install $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"
+      - name: Install caption fonts (open licence, sha256-pinned; a failure falls back to the engine font with a warning)
+        run: |
+          t0=$(date +%s)
+          python3 -m bulk.fonts "$RUNNER_TEMP/engine/fonts" "$OUT/logs/fonts.json" --cache ~/ucl-fonts || echo "::warning::caption font install step failed; engine font only"
+          echo "fonts $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"
+      - name: Resolve campaign spec (once per job; sha256 logged)
+        env:
+          CAMPAIGN: ${{ inputs.campaign }}
+          OVR: ${{ inputs.overrides }}
+        run: |
+          case "$CAMPAIGN" in *[!A-Za-z0-9_-]*|"") echo "bad campaign"; exit 1;; esac
+          python3 -m bulk.spec resolve "$CAMPAIGN" facecam_screen --overrides-env OVR --out "$OUT/spec.json" > "$OUT/logs/spec.log"
+          cat "$OUT/logs/spec.log"
       - name: Fetch this clip's span only (selective retrieval; skipped on segment cache hit)
         env:
           SRC: ${{ matrix.item.source }}
@@ -328,10 +352,12 @@ jobs:
           t0=$(date +%s); case "$CAMPAIGN" in *[!A-Za-z0-9_-]*|"") echo "bad campaign"; exit 1;; esac
           cd "$RUNNER_TEMP/engine"; export BULKCLIP_RAPIDOCR_PY="$RUNNER_TEMP/engine/.venv/bin/python"
           export UCL_SP_PY=~/sp-venv/bin/python UCL_SP_PT=~/sp-weights/screenparser.pt UCL_SP_SCRIPT="$GITHUB_WORKSPACE/ci/oss/screenparse.py"
-          PS=$(cd "$GITHUB_WORKSPACE" && python3 -m bulk.presets resolve "$CAMPAIGN" facecam_screen); echo "style preset: $PS"
+          export UCL_FONTS_STATUS="$OUT/logs/fonts.json"
+          PS=$(cd "$GITHUB_WORKSPACE" && python3 -m bulk.presets resolve "$CAMPAIGN" facecam_screen); echo "legacy style preset (mapped into the spec): $PS"
+          echo "campaign spec: $(head -1 "$OUT/logs/spec.log")"
           P=$(cat "$RUNNER_TEMP/profile.txt"); PA="--index-offset $((N-1)) --sections $HOME/seg/sections.json"; [ -n "$P" ] && PA="$PA --profile $P"
           PYTHONPATH="$GITHUB_WORKSPACE" /usr/bin/time -v -o "$OUT/logs/produce.time" .venv/bin/python -m bulk.render_bridge "$RUNNER_TEMP/engine" \
-            "$RUNNER_TEMP/job" "$FID" "$RUNNER_TEMP/answer.json" "$OUT/clips" $PA --preset "$PS" \
+            "$RUNNER_TEMP/job" "$FID" "$RUNNER_TEMP/answer.json" "$OUT/clips" $PA --spec "$OUT/spec.json" \
             --words "$RUNNER_TEMP/job/cache/${FID}_words.json" --framing-out "$OUT/framing" > "$OUT/logs/produce.log" 2>&1; rc=$?
           echo "produce rc $rc; engine verification: $(grep -o '"verification": "[A-Z ]*"' "$OUT/logs/produce.log" | sort | uniq -c | tr '\n' ' ')"
           [ $rc -ne 0 ] && tail -30 "$OUT/logs/produce.log" | cut -c1-300
@@ -348,11 +374,12 @@ jobs:
           cd "$GITHUB_WORKSPACE"
           if [ -s "$mp4" ]; then
             PYTHONPATH="$GITHUB_WORKSPACE" "$RUNNER_TEMP/engine/.venv/bin/python" -m bulk.qa_output "$RUNNER_TEMP/engine" "$mp4" "$C/${FID}_c$N.plan.json" "$OUT/framing/framing.json" \
-              "$C/sub_c$N/cache/${FID}_words.json" "$RUNNER_TEMP/meta.json" "$C/${FID}_c$N.qa_output.json" || true
+              "$C/sub_c$N/cache/${FID}_words.json" "$RUNNER_TEMP/meta.json" "$C/${FID}_c$N.qa_output.json" --spec "$OUT/spec.json" || true
           fi
-          python3 - "$C" "$FID" "$N" "$RUNNER_TEMP/meta.json" "$OUT/verdict.json" <<'PY'
-          import json, os, sys
-          C, fid, n, mp, out = sys.argv[1:6]; R = {"PASS": 0, "REVIEW": 1, "FAIL": 2}
+          python3 - "$C" "$FID" "$N" "$RUNNER_TEMP/meta.json" "$OUT/verdict.json" "$OUT/spec.json" "$OUT/framing/framing.json" <<'PY'
+          import json, os, re, sys
+          C, fid, n, mp, out, spp, frp = sys.argv[1:8]; R = {"PASS": 0, "REVIEW": 1, "FAIL": 2}
+          spec = json.load(open(spp)) if os.path.exists(spp) else {}; fr = json.load(open(frp)) if os.path.exists(frp) else {}
           pr = os.path.join(C, f"produce_{fid}.json"); qo = os.path.join(C, f"{fid}_c{n}.qa_output.json")
           eng = (json.load(open(pr))["clips"][0] if os.path.exists(pr) else {}); qa = json.load(open(qo)) if os.path.exists(qo) else {}
           ev = (eng.get("verification") or {}).get("overall") or ("FAIL" if not eng.get("executed") else "REVIEW")
@@ -375,6 +402,18 @@ jobs:
                       f.get("edge") == "start" and f.get("why") and all(str(w).startswith("audio already at speech level") for w in f["why"]) for f in fl) \
                       and not e0.get("mid_word") and (e0.get("gap_prev_word") is None or e0["gap_prev_word"] >= 0.3) and (e0.get("gap_next_word") or 0) >= 0.1:
                   c["status"] = "PASS"; c["settled_by"] = "word_gaps: start cut in a pause (prev word ends %s s before, next starts %s s after)" % (e0.get("gap_prev_word"), e0.get("gap_next_word"))
+          # engine frame_check flags any enlarged window ("window enlarged xS (zoom)"): written when zoom was never allowed. The
+          # owner approved zoom-to-content on 2026-12-22 (spec framing.zoom fit_content, capped by framing.zoom.max). Settled ONLY
+          # when every flagged beat's only reasons are that enlargement, S <= the spec max, and the independent output check
+          # 'zoom' PASSED on the rendered plan. Any other frame_check reason (blank, empty, bars) stays REVIEW.
+          z = (spec.get("framing") or {}).get("zoom") or {}
+          zq = next((c for c in qa.get("checks", []) if c.get("id") == "zoom"), {})
+          for c in checks:
+              if c.get("id") != "frame_check" or c.get("status") != "REVIEW" or z.get("mode") != "fit_content" or zq.get("status") != "PASS": continue
+              rows = [r for r in ((c.get("evidence") or {}).get("beats") or []) if r.get("why")]
+              ms = [re.fullmatch(r"window enlarged x([0-9.]+) \(zoom\)", w) for r in rows for w in r["why"]]
+              if rows and all(ms) and all(float(m.group(1)) <= float(z.get("max", 2.0)) + 0.01 for m in ms):
+                  c["status"] = "PASS"; c["settled_by"] = f"spec framing.zoom fit_content max {z.get('max')} (owner-approved 2026-12-22); output zoom check PASS"
           if eng.get("executed") and checks:
               ev = max((c.get("status") for c in checks if c.get("status") in R), key=lambda s: R[s], default=ev)
           final = max([ev, ov], key=lambda s: R.get(s, 1))
@@ -384,6 +423,8 @@ jobs:
           cut = lambda x, k=3000: x if len(json.dumps(x, default=str)) <= k else {"truncated": json.dumps(x, default=str)[:k]}
           v = {"clip": n, "file": f"{fid}_c{n}.mp4", "final": final, "engine": ev, "output_qa": ov, "reasons": why, "meta": json.load(open(mp)),
                "qa_module": qa.get("module"),
+               "spec_sha256": (spec.get("_meta") or {}).get("sha256"), "spec_overrides": (spec.get("_meta") or {}).get("overrides"),
+               "spec_unhonoured": fr.get("spec_unhonoured"), "output_advisory": qa.get("advisory"),
                "output_checks": [dict(id=c.get("id"), status=c.get("status"), evidence=cut(c.get("evidence"))) for c in qa.get("checks", [])],
                "engine_checks": [dict(id=c.get("id"), status=c.get("status"), settled_by=c.get("settled_by"), evidence=cut(c.get("evidence")))
                                  for c in checks if c.get("status") not in ("SKIPPED", None)],

@@ -14,7 +14,11 @@ shot ──► classify.py ──► registry.METHODS[type] ──► FramingRes
   `route(shot)` classifies, runs the method, caps confidence by the classifier's, attaches a handoff when < 0.6.
 - `methods/facecam_screen.py`: the only proper method this round (owner rules 2026-12-19: cam detected per shot, cam panel
   fixed on top, lower window pans only, native scale, window starts at the target's left edge, an embedded video in view is
-  kept whole, transcript cue words pick video vs post/text, nav List Items are not content).
+  kept whole, transcript cue words pick video vs post/text, nav List Items are not content). Spec `framing` arrives as
+  `ctx["cfg"]`: `zoom.mode fit_content` (owner approved 2026-12-22) makes the window the content target + author header +
+  margin in the panel's aspect, scaled up to 1080 wide (scale <= zoom.max, constant per shot; `window` gains `panel_h`,
+  `scale`, `zoom`; `cam_h + panel_h = 1920`); `content_priority`, `include_header`, `follow.mode none`, pan/hold/cam frac.
+  `ctx["force_window"] = (w, h, cam_h)` gives every shot of a clip one geometry. Mode `none` = the native rule above.
 - `methods/fallback.py`: every other type, **marked** `fallback=True`, layout `reelsaw:<layout>` when reelsaw decided the
   shot, else `existing:engine_auto` (engine `ucl/framing.py`); confidence 0.5, so it always goes to an agent.
 - `handoff.py`: `framing_review` request (files in/out, agent-agnostic; answer `accept | fix_cam | fix_window | reject_shot`).

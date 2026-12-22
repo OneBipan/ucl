@@ -1,0 +1,20 @@
+{
+ "_doc": "Generic keyword -> emoji (bulk/caption_styles.py pick_emoji). A word matches after lower-casing and stripping punctuation; a key ending in * matches as a prefix. A campaign adds or replaces keys in presets/<campaign>/emoji_map.json. Drawn as PNG overlays (libass has no colour emoji).",
+ "version": "ucl-emoji-map-1",
+ "keywords": {
+  "money": "💰", "cash": "💰", "dollar*": "💰", "paid": "💰", "rich": "💰", "profit*": "💰",
+  "fire": "🔥", "insane": "🔥", "crazy": "🤯", "unbelievable": "🤯", "mind": "🤯",
+  "laugh*": "😂", "funny": "😂", "lol": "😂", "haha*": "😂", "hilarious": "😂",
+  "dead": "💀", "died": "💀", "rip": "💀",
+  "win": "🏆", "won": "🏆", "winner": "🏆", "champion*": "🏆",
+  "lost": "📉", "loss*": "📉", "crash*": "📉", "down": "📉",
+  "up": "📈", "pump*": "📈", "green": "📈", "moon": "🚀", "rocket": "🚀",
+  "love": "❤️", "heart": "❤️",
+  "scared": "😱", "scary": "😱", "shock*": "😱", "wow": "😮",
+  "think*": "🤔", "why": "🤔", "question": "🤔",
+  "time": "⏰", "clock": "⏰", "watch": "👀", "look*": "👀", "see": "👀",
+  "goal": "⚽", "game": "🎮", "gaming": "🎮", "music": "🎵", "song": "🎵",
+  "food": "🍔", "eat*": "🍔", "car": "🚗", "house": "🏠", "home": "🏠",
+  "warning": "⚠️", "danger*": "⚠️", "secret": "🤫", "idea": "💡", "smart": "🧠", "brain": "🧠"
+ }
+}
