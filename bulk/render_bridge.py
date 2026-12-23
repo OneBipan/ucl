@@ -12,7 +12,8 @@ What the router replaces inside the engine (patched at import, engine code untou
   layouts.split           -> cam crop (per-shot position, fixed size) on top, window crop scaled to 1080 x (1920 - seam)
                              below (window_filter(), lanczos), no seam bar (no black gap)
 Campaign spec (--spec, resolved by python -m bulk.spec; docs/CAMPAIGN_SPEC.md) drives framing, captions, title, graphics
-through bulk/spec_apply.py; keys the engine cannot honour are listed in framing.json spec_unhonoured. Without --spec the
+through bulk/spec_apply.py, and the clip ending (cuts.ending: next-speech guard, loop end frame, audio / video fade added to
+the engine's ffmpeg graph by wrapping editplan.build_ffmpeg; report in framing.json spec_applied[].ending); keys the engine cannot honour are listed in framing.json spec_unhonoured. Without --spec the
 old preset (--preset presets/x/facecam_screen.json: pan_px_s, hold_px, max_cam_frac, captions.style, graphics_off) works.
 
 usage: python -m bulk.render_bridge <engine_dir> <produce.py args...> [--spec spec.json | --preset presets/x/facecam_screen.json]
@@ -380,6 +381,84 @@ def fonts_installed():
     except Exception: return None
 
 
+def _local_words(out, plan=None):
+    """the clip's own words on the plan's clock: the section window's words (job words shifted, as framing uses them), else
+    <out dir>/sub_c<N>/cache/<fid>_words.json (the file output QA reads)"""
+    import re
+    src = (((plan or {}).get("sources") or {}).get("main") or {}).get("path", "")
+    w = _words_local(src) if src else []
+    if w: return sorted(w, key=lambda x: x["s"])
+    m = re.match(r"(.+)_c(\d+)\.mp4$", os.path.basename(out))
+    if not m: return []
+    p = os.path.join(os.path.dirname(out), f"sub_c{m.group(2)}", "cache", f"{m.group(1)}_words.json")
+    if not os.path.exists(p): return []
+    W = json.load(open(p, encoding="utf-8")); W = W.get("words", []) if isinstance(W, dict) else W
+    return sorted(W, key=lambda x: x["s"])
+
+
+def _frame_at(plan, size=(32, 18)):
+    """t_out -> grey bytes of the source frame shown at t_out (first video layer's clips), None when unmapped"""
+    src = ((plan.get("sources") or {}).get("main") or {}).get("path", "")
+    clips = ((plan.get("video") or [{}])[0].get("clips") or [])
+    def at(t):
+        for c in clips:
+            n = float(c["out"]) - float(c["in"])
+            if c["at"] - 1e-3 <= t <= c["at"] + n + 1e-3:
+                st = float(c["in"]) + t - c["at"]
+                r = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{max(0, st):.3f}", "-i", src, "-frames:v", "1", "-vf",
+                                    f"scale={size[0]}:{size[1]},format=gray", "-f", "rawvideo", "-"], capture_output=True)
+                return r.stdout if len(r.stdout) == size[0] * size[1] else None
+        return None
+    return at
+
+
+def ending_prepare(plan, out, S):
+    """Render side of spec cuts.ending (bulk/endings.py) for one plan, before it is compiled: next-speech guard (shrink
+    the end to >= guard_s before the next word, in case the engine's edge padding moved it), style loop (shrink to the
+    end frame closest to the first frame, else clean), fade lengths (audio fade never longer than the tail). -> report
+    (times only) that the build_ffmpeg wrapper completes with the filters it added; framing.json spec_applied[].ending."""
+    from bulk import endings as EN
+    cfg = dict(STATE["ending_cfg"]); P = EN.params(S)
+    words = _local_words(out, plan); D = float(plan.get("duration") or 0)
+    lw, nx = EN.last_word_out(plan, words)
+    rep = dict(cfg, applied=False, words=len(words), D_planned=round(D, 3), last_word_out=lw, next_word_out=nx, notes=[])
+    if nx is not None and D > nx - P["guard_s"] and (lw is None or nx - P["guard_s"] > lw + 0.02):
+        rep["bleed_trim_s"] = EN.shrink_plan_end(plan, round(nx - P["guard_s"], 3)); D = float(plan["duration"])
+        rep["notes"].append("end moved before the next word (guard_s)")
+    if cfg.get("style") == "loop":
+        lp = EN.loop_pick(D, lw, nx, P, _frame_at(plan)); rep["loop"] = {k: lp.get(k) for k in ("ok", "end", "sim")}
+        rep["notes"].append(lp["why"])
+        if lp.get("ok") and lp["end"] < D - 1e-3: rep["loop_trim_s"] = EN.shrink_plan_end(plan, lp["end"]); D = float(plan["duration"])
+        if not lp.get("ok"): rep["style_used"] = "clean"; rep["audio_fade_s"] = round(float(P["audio_fade_s"]), 3)
+    if lw is not None and rep["audio_fade_s"] > 0:
+        cap = round(max(0.06, D - lw), 3)
+        if rep["audio_fade_s"] > cap: rep["notes"].append(f"audio fade shortened to the tail ({cap} s)"); rep["audio_fade_s"] = cap
+    rep["D"] = round(D, 3); rep["tail_out"] = round(D - lw, 3) if lw is not None else None
+    return rep
+
+
+def install_endings(S):
+    """spec cuts.ending: wrap the engine's editplan.build_ffmpeg so the final audio chain gets afade (and the video
+    chain fade, style fade / video_fade_s > 0) for the plan being rendered (STATE['ending_cur'])."""
+    from bulk import endings as EN
+    STATE["ending_cfg"] = EN.render_cfg(S)
+    if not STATE["ending_cfg"].get("enabled"): return
+    import editplan as EPm
+    if getattr(EPm.build_ffmpeg, "_ucl_endings", False): return
+    _b0 = EPm.build_ffmpeg
+    def build_ffmpeg(plan, out, *k, **kw):
+        cmd = _b0(plan, out, *k, **kw); er = STATE.get("ending_cur")
+        if er is not None and er.get("enabled"):
+            D = EPm.plan_duration(plan)
+            try:
+                cmd, r = EN.add_fades(cmd, D, float(er.get("audio_fade_s") or 0), float(er.get("video_fade_s") or 0))
+                er.update(applied=bool(r.get("afade")) or not er.get("audio_fade_s"), filters=r, D_rendered=round(D, 3))
+            except Exception as ex: er.update(applied=False, error=f"{type(ex).__name__}: {ex}"[:300])
+        return cmd
+    build_ffmpeg._ucl_endings = True
+    EPm.build_ffmpeg = build_ffmpeg
+
+
 def _rec_for(plan):
     src = os.path.basename(((plan.get("sources") or {}).get("main") or {}).get("path", ""))
     return next((r for r in reversed(STATE["framing"]) if r.get("path") == src), None)
@@ -415,12 +494,18 @@ def main(argv):
     EP.registry = registry
     if S:                                             # campaign spec: one transform per plan (bulk/spec_apply.py)
         from bulk import spec_apply as SA
+        install_endings(S)
         _r0 = produce.render_one
         def render_one(plan, out, *k, **kw):
             new, rep = SA.apply(plan, S, _rec_for(plan), fonts_ok if fonts_ok is not None else set())
             plan.clear(); plan.update(new)            # in place: produce keeps (and saves) the same plan object
-            rep["clip"] = os.path.basename(out); STATE["applied"].append(rep)
-            return _r0(plan, out, *k, **kw)
+            rep["clip"] = os.path.basename(out)
+            if STATE.get("ending_cfg", {}).get("enabled"):
+                try: rep["ending"] = ending_prepare(plan, out, S)
+                except Exception as ex: rep["ending"] = {"enabled": True, "applied": False, "error": f"{type(ex).__name__}: {ex}"[:300]}
+            STATE["applied"].append(rep); STATE["ending_cur"] = rep.get("ending")
+            try: return _r0(plan, out, *k, **kw)
+            finally: STATE["ending_cur"] = None
         produce.render_one = render_one
     else:
         off = set(P.get("graphics_off") or [])      # preset: overlays never drawn (e.g. name_tag badge)

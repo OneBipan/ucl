@@ -41,6 +41,7 @@ CHOICES = {
     "title.placement": ("auto_free_space", "seam", "fixed"),
     "title.duration": ("whole_clip", "intro"),
     "cuts.finish_thought.when": ("unfinished", "always"),
+    "cuts.ending.style": ("clean", "fade", "loop"),
     "framing.method": ("auto", "facecam_screen", "fallback"),
     "framing.zoom.mode": ("none", "fit_content"),
     "framing.content_priority[]": ("Video", "Image", "TextColumn", "Panel"),
@@ -56,6 +57,9 @@ RANGES = {
     "output.width": (240, 4096), "output.height": (240, 4096),
     "cuts.min_len": (1, 600), "cuts.max_len": (3, 900), "cuts.edge_pad_s": (0, 2),
     "cuts.finish_thought.max_extend_s": (0, 60), "cuts.finish_thought.continue_gap_s": (0, 5), "cuts.finish_thought.stop_gap_s": (0.1, 10),
+    "cuts.ending.max_extend_s": (0, 30), "cuts.ending.max_trim_s": (0, 15), "cuts.ending.tail_s": (0, 3), "cuts.ending.min_tail_s": (0, 1),
+    "cuts.ending.guard_s": (0.02, 0.5), "cuts.ending.audio_fade_s": (0, 2), "cuts.ending.video_fade_s": (0, 3), "cuts.ending.reaction_max_s": (0, 6),
+    "cuts.ending.sentence_gap_s": (0.1, 2), "cuts.ending.long_pause_s": (0.2, 5), "cuts.ending.topic_gap_s": (0.3, 10), "cuts.ending.loop_min_sim": (0.5, 1),
     "captions.words_per_page": (1, 12), "captions.red_cap": (0, 10), "captions.emoji.per_page_max": (0, 3),
     "title.max_lines": (1, 4), "title.emoji.max": (0, 3), "title.fixed_y": (0, 1920),
     "title.size": (0, 200), "captions.size": (0, 250), "title.stroke_px": (-1, 20), "captions.stroke_px": (-1, 30),
@@ -189,6 +193,11 @@ def check_resolved(S):
     e = []
     c = S.get("cuts", {})
     if c.get("min_len", 0) >= c.get("max_len", 1e9): e.append(f"cuts.min_len {c.get('min_len')} must be < cuts.max_len {c.get('max_len')}")
+    en = c.get("ending") or {}
+    if en.get("enabled") and en.get("min_tail_s", 0) > en.get("tail_s", 0.5):
+        e.append(f"cuts.ending.min_tail_s {en.get('min_tail_s')} must be <= cuts.ending.tail_s {en.get('tail_s')}")
+    if en.get("enabled") and en.get("audio_fade_s", 0) > en.get("tail_s", 0.5) + 0.5:
+        e.append(f"cuts.ending.audio_fade_s {en.get('audio_fade_s')} must be <= tail_s + 0.5 (a longer fade eats the last word)")
     z = S.get("framing", {}).get("zoom", {})
     if z.get("min", 1) > z.get("max", 2): e.append(f"framing.zoom.min {z.get('min')} must be <= framing.zoom.max {z.get('max')}")
     R = S.get("_registry", {})

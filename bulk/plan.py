@@ -10,7 +10,8 @@ usage: python -m bulk.plan <engine_dir> <job_dir> <fid> <candidates.json> <work_
        [--signals signals.json] [--min-len 15] [--max-len 60] [--spec spec.json]
 
 --spec (resolved campaign spec, python -m bulk.spec): cuts.min_len / max_len (unless --min-len / --max-len are given),
-cuts.finish_thought, hashtags (post caption).
+cuts.finish_thought, cuts.ending (bulk/endings.py: payoff-aware end search + tail, after finish_thought; per-second audio
+and laughter from --signals feed its reaction detection), hashtags (post caption).
 
 Length guard (bench 1: clips came out 8-14 s because the engine drops every transcript gap >= 1.2 s as dead air, even when
 the gap is the reaction itself): a clip whose edited length is under min_len gets back, in this order, (1) the non-quiet
@@ -199,6 +200,10 @@ def main(a):
     words = sorted(words.get("words", []) if isinstance(words, dict) else words, key=lambda w: w["s"])
     S = json.load(open(opt("--spec"))) if opt("--spec") and os.path.exists(opt("--spec")) else {}
     cuts = S.get("cuts") or {}
+    from . import endings as EN
+    elex = EN.lexicon(S.get("campaign") or "_default"); eaud = None
+    if sigp and os.path.exists(sigp):
+        _sr = (sg.get("series", sg) or {}); eaud = {"db": _sr.get("audio_db") or [], "laugh": _sr.get("laugh") or []}
     lo, hi = float(opt("--min-len", cuts.get("min_len", 15))), float(opt("--max-len", cuts.get("max_len", 60)))
     ft = cuts.get("finish_thought") or {}
     ht = S.get("hashtags") or {}
@@ -211,6 +216,8 @@ def main(a):
         st, edited, added = restore_length(aclip, audio, words, lo, hi)
         fin = finish_thought(aclip, words, hi, ft) if st != "short" else []
         if fin: edited = round(sum(_span(b["span"])[1] - _span(b["span"])[0] for b in aclip["beats"]), 2)
+        endrow = EN.apply_to_clip(aclip, words, S, elex, hi, lo, eaud) if st != "short" else {"status": "skipped (short)"}
+        if endrow.get("status") == "moved": edited = round(sum(_span(b["span"])[1] - _span(b["span"])[0] for b in aclip["beats"]), 2)
         if st == "short":
             meta.append({"plan_id": pclip["id"], "candidate": src["id"], "dropped": [f"edited {edited} s < min {lo:g} s after restoring sound and next sentences"]}); continue
         comp = src["compliance"]
@@ -225,7 +232,7 @@ def main(a):
         keep.append(aclip)
         meta.append({"plan_id": pclip["id"], "candidate": src["id"], "rank": src["rank"], "span": [src["s"], src["e"]], "category": src["category"],
                      "reason": src["reason"], "signals": src["signals"], "compliance": comp,
-                     "edited_s": edited, "length_fix": {"status": st, "added": added, "finish_thought": fin},
+                     "edited_s": edited, "length_fix": {"status": st, "added": added, "finish_thought": fin, "ending": endrow},
                      "post_caption": (cap + " " + " ".join(tags)).strip(), "title_gate": aclip.pop("title_gate", {}),
                      "title_evidence": aclip.pop("title_evidence", "")})
     plans = {"version": "ucl-bulk-plans-1", "discovery": C.get("version"), "items": [{"source": opt("--source", fid), "fid": fid,

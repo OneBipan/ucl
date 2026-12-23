@@ -57,6 +57,24 @@
    "max_extend_s": 8.0,
    "continue_gap_s": 1.5,
    "stop_gap_s": 1.2
+  },
+  "ending": {
+   "_doc": "payoff-aware ending (bulk/endings.py; docs/CAMPAIGN_SPEC.md section Endings): end-point search around the planned end, tail after the last word, audio fade, optional video fade / loop. Lexicon: presets/_default/endings.json (+ presets/<campaign>/endings.json extra_*). Applied at plan time and, for older plans, by bulk.refinish on render-only runs.",
+   "enabled": true,
+   "style": "clean",
+   "max_extend_s": 8.0,
+   "max_trim_s": 3.0,
+   "tail_s": 0.5,
+   "min_tail_s": 0.12,
+   "guard_s": 0.08,
+   "audio_fade_s": 0.25,
+   "video_fade_s": 0.0,
+   "reaction_max_s": 2.5,
+   "sentence_gap_s": 0.35,
+   "long_pause_s": 0.6,
+   "topic_gap_s": 1.2,
+   "trim_start": true,
+   "loop_min_sim": 0.9
   }
  },
  "captions": {

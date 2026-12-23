@@ -1,0 +1,28 @@
+{
+ "_doc": "Ending lexicon (bulk/endings.py, spec cuts.ending; docs/CAMPAIGN_SPEC.md 'Endings'). Generic English. A campaign adds words in presets/<campaign>/endings.json with the same keys prefixed extra_ (e.g. extra_reaction_words); lists are lower case, phrases are space separated. Matching ignores punctuation and case.",
+ "dangling_last": [
+  "and", "but", "or", "so", "because", "cause", "cuz", "if", "then", "which", "when", "while", "although", "though", "unless",
+  "until", "since", "whereas", "whether", "than", "as",
+  "into", "onto", "to", "of", "in", "on", "at", "for", "with", "from", "by", "about", "like", "over", "under", "through",
+  "without", "between", "towards", "toward", "upon", "around", "across", "behind",
+  "a", "an", "the", "my", "your", "his", "her", "their", "our", "its", "some", "every", "each",
+  "um", "uh", "er", "ah", "erm", "hmm", "basically", "literally", "actually", "kinda", "gonna", "wanna", "gotta",
+  "is", "are", "was", "were", "be", "been", "being", "am", "will", "would", "could", "should", "can", "shall", "might", "must",
+  "have", "has", "had", "i", "we", "you", "they", "he", "she", "i'm", "it's", "we're", "you're", "they're", "there's", "that's", "very", "really", "just"
+ ],
+ "dangling_phrases": ["you know", "kind of", "sort of", "and then", "going to", "i mean", "or something", "and like", "and stuff like"],
+ "reaction_words": [
+  "bro", "bruh", "what", "wow", "oh", "omg", "lol", "lmao", "haha", "hahaha", "ha", "damn", "dude", "yo", "yes", "yeah", "no",
+  "insane", "crazy", "wtf", "jesus", "unreal", "sheesh", "holy", "god", "my", "way", "lets", "go", "nah", "wait", "bro's", "ayo", "woah", "whoa"
+ ],
+ "reaction_phrases": ["no way", "oh my god", "let's go", "lets go", "holy shit", "holy crap", "what the", "are you kidding", "no shot", "oh no"],
+ "conclusion_phrases": [
+  "that's it", "that's why", "and that's", "game over", "it's over", "we did it", "let's go", "that's crazy", "that's insane",
+  "unbelievable", "never again", "lesson learned", "end of story", "that's the play", "that's how", "simple as that", "there you go", "boom"
+ ],
+ "new_topic_starts": [
+  "so anyway", "anyway", "anyways", "next", "okay so", "ok so", "alright so", "all right so", "let's", "lets", "moving on", "now let's",
+  "speaking of", "by the way", "real quick", "okay next", "alright", "all right", "okay let's", "on to", "next up", "chat", "guys"
+ ],
+ "continuers": ["because", "cause", "cuz", "so", "and", "but", "which", "plus", "then"]
+}

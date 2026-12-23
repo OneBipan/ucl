@@ -3,7 +3,7 @@
 One schema for every campaign kind (facecam + screen streams, multi-cam podcasts, talking heads, gameplay, IRL, vertical
 sources, slides). Code: `bulk/spec.py` (resolve + validate), `bulk/spec_apply.py` (spec -> render plan),
 `bulk/placement.py` (text placement), `framing/methods/facecam_screen.py` (zoom), `bulk/caption_styles.py` (styles),
-`bulk/qa_output.py` (QA policy, `ending`, `zoom`, `text_placement`), `framing/focus.py` (focus target, segments), `bulk/plan.py` (lengths, finish_thought, hashtags).
+`bulk/qa_output.py` (QA policy, `ending`, `zoom`, `text_placement`), `framing/focus.py` (focus target, segments), `bulk/plan.py` (lengths, finish_thought, hashtags), `bulk/endings.py` (payoff-aware endings).
 
 ## Layers (later wins; dicts merge key by key, lists are replaced)
 
@@ -35,7 +35,9 @@ Keys starting with `_` are comments. Open maps (any key allowed): `compliance`, 
 
 ## Where it runs
 
-- bulk.yml discover/Plan: `resolve <campaign> any` -> `bulk/plan.py --spec` (min/max length, finish_thought, hashtags).
+- bulk.yml discover/Plan: `resolve <campaign> any` -> `bulk/plan.py --spec` (min/max length, finish_thought, cuts.ending, hashtags).
+- bulk.yml render (matrix job and every render job): `bulk.refinish` applies finish_thought + cuts.ending to plans made
+  before them (words only, identical in both jobs, so the footage segment key covers the new span).
 - bulk.yml render: `resolve <campaign> facecam_screen` once per job -> `$OUT/spec.json` (inside the encrypted clip
   artifact), sha logged -> `bulk/render_bridge.py --spec` and `bulk/qa_output.py --spec`. verdict.json carries
   `spec_sha256`, `spec_overrides`, `spec_unhonoured`, `output_advisory`. Nothing new is published.
@@ -71,6 +73,46 @@ gap, else at the sample; segments < 2 s merge. Render: `render_bridge.segments_o
 Placement: title first in the cam panel (above / below the face), else just below the face over the seam; captions
 strict (clear of page text) else on the seam band; never a face or the focus target.
 
+## Endings (2026-12-23, `cuts.ending`)
+
+Clips end the way good clippers end them: on a finished sentence, with the payoff / reaction kept, a short breath of
+room, and a soft audio fade; never on "and", "like", "into" or the first sound of the next sentence.
+
+1. End search (`bulk/endings.py`, run in `bulk/plan.py` after finish_thought, and by `bulk.refinish` on render-only runs
+   for plans made before it). Every word end from `max_trim_s` before to `max_extend_s` after the planned end is scored:
+   `+` sentence end (punctuation and / or a pause >= `sentence_gap_s`), `+` reaction right after it (a short utterance of
+   reaction words / phrases, e.g. "bro", "no way", "what"; at plan time also a loud or laughter burst without words in the
+   per-second audio of signals.json) kept up to `reaction_max_s`, `+` conclusion phrase, `+` long pause after
+   (>= `long_pause_s`); `-` dangling last word / phrase (conjunction, preposition, article, filler, auxiliary, "you know";
+   an ASR full stop after it does not make it an ending), `-` extending into a new topic / setup ("so anyway", "okay so",
+   "let's", "next" ...) or past a pause >= `topic_gap_s`, `-` next word continues the thought ("because", "so"), `-` tail
+   shorter than `min_tail_s`, `-` distance from the planned end. Cuts only at word ends (never inside a word). The best
+   must fit `cuts.max_len` (tail included): otherwise the start moves to a later clean sentence start in the first beat
+   (`trim_start`), else the best ending that fits is used and the clip is flagged (`limited_by_max_len`). A trim never
+   takes a clip under `cuts.min_len`. Lexicon: `presets/_default/endings.json`; a campaign adds `extra_<list>` entries in
+   `presets/<campaign>/endings.json` (and `remove_dangling_last`).
+2. Tail: cut = last word (or reaction) end + `tail_s`, shortened so it stops >= `guard_s` before the next word.
+3. Render (`bulk/render_bridge.py`): before compiling, the end is pulled back to >= `guard_s` before the next word if the
+   engine's edge padding moved it; style `loop` picks the end frame closest to the first frame (else clean, noted); then
+   the engine's ffmpeg graph gets `afade=t=out` before the final audio label (after loudnorm / limiter; the engine's
+   second loudness pass only applies a constant gain) and, for `fade` / `video_fade_s > 0`, `fade=t=out` on the video.
+   The report (times, filters; no text) is `framing.json spec_applied[].ending`.
+4. QA `ending` (spec on): PASS only when the last word ends a sentence (not dangling), a tail >= `min_tail_s` follows,
+   the cut is >= `guard_s` before the next word and inside no word, the audio fade was applied, and (measured on the clip)
+   the last 30 ms are >= 12 dB below the level before the fade and the tail is not at speech level unless a reaction was
+   kept. Otherwise REVIEW with every reason. Evidence carries times, levels and the word class only. Spec off: the earlier
+   check (conjunction / filler last word, or no punctuation with speech < 1 s after the cut).
+
+Logs: `bulk.refinish` prints per clip only status, times, tail, score, word class, review count (no transcript text).
+
+| what | per run (`overrides`) | campaign.json |
+|---|---|---|
+| switch off | `cuts.ending.enabled=false` | `"cuts": {"ending": {"enabled": false}}` |
+| style | `cuts.ending.style=fade` (or `clean`, `loop`) | `"cuts": {"ending": {"style": "fade"}}` |
+| tail / fades | `cuts.ending.tail_s=0.4,cuts.ending.audio_fade_s=0.3,cuts.ending.video_fade_s=0.3` | same keys nested |
+| search window | `cuts.ending.max_extend_s=5,cuts.ending.max_trim_s=2` | |
+| reaction | `cuts.ending.reaction_max_s=3` | |
+
 ## Keys
 
 Reader = module that reads the key. RESERVED = documented, not built: when switched on it shows in `spec_unhonoured`.
@@ -102,6 +144,21 @@ Reader = module that reads the key. RESERVED = documented, not built: when switc
 | `cuts.finish_thought.max_extend_s` | number range 0..60 | `8.0` | most seconds added | plan.finish_thought |
 | `cuts.finish_thought.continue_gap_s` | number range 0..5 | `1.5` | next sentence must start within this many s of the current end | plan.finish_thought |
 | `cuts.finish_thought.stop_gap_s` | number range 0.1..10 | `1.2` | a pause this long inside the next sentence = topic break, stop | plan.finish_thought |
+| `cuts.ending.enabled` | bool | `true` | payoff-aware ending: end search + tail + fade (section Endings); false = old cut, legacy QA ending check | endings.apply_to_clip (plan.py, refinish), render_bridge, qa_output.ending |
+| `cuts.ending.style` | string one of clean, fade, loop | `"clean"` | clean (tail + audio fade) / fade (+ video fade, video_fade_s or 0.35 s) / loop (end frame closest to the first frame, 40 ms declick; none close -> clean, noted) | endings.render_cfg, render_bridge.ending_prepare |
+| `cuts.ending.max_extend_s` | number range 0..30 | `8.0` | search window after the planned end | endings.candidates |
+| `cuts.ending.max_trim_s` | number range 0..15 | `3.0` | search window before the planned end | endings.candidates |
+| `cuts.ending.tail_s` | number range 0..3 | `0.5` | room kept after the last word (shortened when the next speech is closer) | endings.candidates |
+| `cuts.ending.min_tail_s` | number range 0..1 | `0.12` | shortest acceptable tail (shorter -> score penalty, QA REVIEW) | endings, qa_output.ending |
+| `cuts.ending.guard_s` | number range 0.02..0.5 | `0.08` | the cut stops at least this long before the next word (no first phoneme of the next speech) | endings, render_bridge, qa_output.ending |
+| `cuts.ending.audio_fade_s` | number range 0..2 | `0.25` | audio fade-out at the end (never longer than the tail) | render_bridge.install_endings |
+| `cuts.ending.video_fade_s` | number range 0..3 | `0.0` | video fade-out (0 = off; style fade uses 0.35 when 0) | render_bridge.install_endings |
+| `cuts.ending.reaction_max_s` | number range 0..6 | `2.5` | longest reaction (laugh / "bro no way") kept after the punchline | endings._reaction_after |
+| `cuts.ending.sentence_gap_s` | number range 0.1..2 | `0.35` | a pause this long after a word = sentence end (prosody) | endings, qa_output.ending |
+| `cuts.ending.long_pause_s` | number range 0.2..5 | `0.6` | a pause this long after the end = bonus | endings.candidates |
+| `cuts.ending.topic_gap_s` | number range 0.3..10 | `1.2` | extending past a pause this long = new topic (penalty) | endings.candidates |
+| `cuts.ending.trim_start` | bool | `true` | when the best ending exceeds cuts.max_len, trim the start to a later clean sentence start in the first beat (else keep and REVIEW) | endings.apply_to_clip |
+| `cuts.ending.loop_min_sim` | number range 0.5..1 | `0.9` | style loop: smallest end-frame / first-frame similarity (normalised correlation, 32x18 grey source frames) | endings.loop_pick |
 | `captions.enabled` | bool | `true` | speech captions on/off (title independent) | spec_apply; qa caption_layer SKIPPED when off |
 | `captions.style` | string | `"seam_highlight"` | caption style name from the registry (caption_styles.json) | spec_apply -> caption_styles |
 | `captions.words_per_page` | number range 1..12 | `3` | words per page (registry styles; engine seam_highlight fixed at 3) | caption_styles._style |

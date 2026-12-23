@@ -10,8 +10,11 @@ Checks (each PASS / REVIEW / FAIL with evidence):
                   money amount of the moment is in the captions                                                     FAIL
   face_in_window  a live face (moving between samples) in the lower window on >= 2 frames; still pictures ignored   REVIEW
   cut_edges       clip starts at a sentence start and ends at a sentence end (punctuation or >= 0.3 s pause)       REVIEW
-  ending          last word is a conjunction / filler, or has no sentence-final punctuation while speech goes on
-                  < 1.0 s after the cut: "unfinished ending"                                                        REVIEW
+  ending          spec cuts.ending on: PASS only when the last word ends a sentence (not dangling), a tail >= min_tail_s
+                  follows it, the cut is >= guard_s before the next word (no bleed), the audio fade was applied (and,
+                  measured, the clip really fades; the tail is not at speech level unless a reaction was kept)      REVIEW
+                  cuts.ending off: last word a conjunction / filler, or no sentence-final punctuation while speech
+                  goes on < 1.0 s after the cut: "unfinished ending"                                                REVIEW
   zoom            the window scale in the plan matches the spec (fit_content <= framing.zoom.max; none = 1.0)      FAIL
                   per window segment (zoom-to-focus): evidence scale / target kind / box per segment; a playing-video
                   target cut at an edge, or the sidebar inside the window while the target ends before it -> REVIEW
@@ -250,21 +253,84 @@ def cut_edges(P, words):
              first=inside[0]["w"], last=inside[-1]["w"])
 
 
-def ending(P, words):
-    """Unfinished ending -> REVIEW (never FAIL): the last word is a conjunction / filler, or it has no sentence-final
-    punctuation and the next speech starts < 1.0 s after the cut."""
+def ending(P, words, spec=None, fr_end=None, audio=None, meta=None):
+    """Spec cuts.ending on (bulk/endings.py): PASS only when ALL hold, else REVIEW with every reason (never FAIL):
+      sentence  the last word ends a sentence: sentence-final punctuation or a pause >= sentence_gap_s (or no more speech),
+                and it is not a dangling word / phrase of the lexicon (a conjunction / preposition / filler with an ASR
+                full stop, e.g. 'into.', is still dangling)
+      tail      the cut is >= min_tail_s after the last word
+      bleed     the cut is >= guard_s before the next word and inside no word
+      fade      the renderer added the audio fade (framing.json spec_applied[].ending, filters.afade) and, when the audio
+                was measured, the last 30 ms are >= 12 dB below the level before the fade (or below -45 dBFS)
+      tail sound  measured: the tail is not at speech level (median of the clip's speech - 6 dB) unless the plan kept a
+                reaction there (meta length_fix.ending.reaction)
+    Evidence: times, levels, word class only (no transcript text: verdict.json is public).
+    Spec cuts.ending off: the earlier check (unfinished last word / speech goes on < 1.0 s after the cut)."""
     beats = (P.get("director") or {}).get("beats") or []
     if not beats or not words: return c("ending", "SKIPPED", why="no beats/words (cut_edges reports this)")
     s0, e1 = beats[0]["s"], beats[-1]["e"]
-    inside = [w for w in words if s0 - 0.05 <= w["s"] and w["e"] <= e1 + 0.05]
+    ws = sorted(words, key=lambda w: w["s"])
+    inside = [w for w in ws if s0 - 0.05 <= w["s"] and w["e"] <= e1 + 0.05]
     if not inside: return c("ending", "SKIPPED", why="no words inside the clip")
-    last = inside[-1]; nxt = next((w for w in words if w["s"] >= last["e"] - 1e-3 and w is not last), None)
+    last = inside[-1]; nxt = next((w for w in ws if w["s"] >= last["e"] - 1e-3 and w is not last), None)
     gap = round(nxt["s"] - e1, 2) if nxt else None
-    bare = re.sub(r"[^a-z']", "", last["w"].lower())
-    conj = bare in FILLERS; nopunct = not re.search(r"[.!?][\"')\]]*$", last["w"].strip())
-    bad = conj or (nopunct and gap is not None and gap < 1.0)
-    why = ("last word is a conjunction/filler" if conj else "no sentence-final punctuation and speech goes on") if bad else ""
-    return c("ending", "REVIEW" if bad else "PASS", last=last["w"], next_speech_after_cut_s=gap, why=("unfinished ending: " + why) if bad else "")
+    from . import endings as EN
+    EP = EN.params(spec)
+    if not (spec and EP.get("enabled")):
+        bare = re.sub(r"[^a-z']", "", last["w"].lower())
+        conj = bare in FILLERS; nopunct = not re.search(r"[.!?][\"')\]]*$", last["w"].strip())
+        bad = conj or (nopunct and gap is not None and gap < 1.0)
+        why = ("last word is a conjunction/filler" if conj else "no sentence-final punctuation and speech goes on") if bad else ""
+        return c("ending", "REVIEW" if bad else "PASS", last=last["w"], next_speech_after_cut_s=gap, mode="legacy (cuts.ending off)",
+                 why=("unfinished ending: " + why) if bad else "")
+    lex = EN.lexicon((spec or {}).get("campaign") or "_default")
+    i = ws.index(last); why = []
+    wgap = round(nxt["s"] - last["e"], 3) if nxt else None
+    punct = bool(EN.END_PUNCT.search(last["w"].strip()))
+    dg = EN.dangling(ws, i, lex)
+    complete = (punct or wgap is None or wgap >= EP["sentence_gap_s"]) and not dg
+    if not complete:
+        why.append("last word does not end a sentence" + (f" (dangling {dg})" if dg else f" (no punctuation, next word {wgap} s later)"))
+    tail = round(e1 - last["e"], 3)
+    if tail < EP["min_tail_s"] - 0.005: why.append(f"no tail: cut {tail} s after the last word (< min_tail_s {EP['min_tail_s']})")
+    strad = any(w["s"] + 0.02 < e1 < w["e"] - 0.02 for w in ws)
+    if strad: why.append("cut inside a word")
+    if nxt is not None and nxt["s"] - e1 < EP["guard_s"] - 0.005: why.append(f"next speech bleed: next word {round(nxt['s'] - e1, 3)} s after the cut (< guard_s {EP['guard_s']})")
+    fe = fr_end or {}
+    fade_ok = bool(fe.get("applied") and (fe.get("filters") or {}).get("afade") and float(fe.get("audio_fade_s") or 0) > 0)
+    if not fe: why.append("audio fade not recorded (no spec_applied ending report for this clip)")
+    elif not fade_ok: why.append("audio fade not applied" + (f" ({fe.get('error')})" if fe.get("error") else ""))
+    rx = (((meta or {}).get("length_fix") or {}).get("ending") or {}).get("reaction")
+    if audio:
+        if fade_ok and audio.get("final_db") is not None and audio.get("prefade_db") is not None \
+                and audio["final_db"] > max(-45.0, audio["prefade_db"] - 12.0):
+            why.append(f"fade not measurable: last 30 ms {audio['final_db']} dB vs {audio['prefade_db']} dB before the fade")
+        if audio.get("tail_db") is not None and audio.get("speech_db") is not None and not rx and audio["tail_db"] >= audio["speech_db"] - 6.0:
+            why.append(f"sound at speech level after the last word ({audio['tail_db']} dB vs speech {audio['speech_db']} dB): unrecognised speech or a cut mid-sound")
+    ev = dict(last_class=EN.word_class(last["w"], lex), punct=punct, word_gap_next_s=wgap, next_speech_after_cut_s=gap, tail_s=tail,
+              guard_s=EP["guard_s"], min_tail_s=EP["min_tail_s"], style=fe.get("style_used") or fe.get("style"), audio_fade_s=fe.get("audio_fade_s"),
+              video_fade_s=fe.get("video_fade_s"), filters=fe.get("filters"), reaction=rx, audio=audio, mode="cuts.ending")
+    return c("ending", "REVIEW" if why else "PASS", why="; ".join(why), **ev)
+
+
+def ending_audio(mp4, P, words, fade_s):
+    """Levels (dBFS, 50 ms RMS) on the rendered clip for the ending check: speech median, tail (last word + 0.05 s .. fade
+    start), the 100 ms before the fade, the last 30 ms. None when the last word cannot be placed on the output clock."""
+    import numpy as np
+    from . import endings as EN
+    lw, _ = EN.last_word_out(P, words)
+    if lw is None: return None
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", mp4, "-vn", "-ac", "1", "-ar", "16000", "-f", "s16le", "-"], capture_output=True).stdout
+    a = np.frombuffer(raw[: len(raw) // 2 * 2], np.int16).astype(np.float32) / 32768
+    if len(a) < 1600: return None
+    D = len(a) / 16000.0; db = lambda x: round(float(20 * np.log10(np.sqrt((x ** 2).mean()) + 1e-9)), 1) if len(x) else None
+    seg = lambda t0, t1: a[max(0, int(t0 * 16000)):max(0, int(t1 * 16000))]
+    fr = a[: len(a) // 800 * 800].reshape(-1, 800); lv = 20 * np.log10(np.sqrt((fr ** 2).mean(1)) + 1e-9)
+    speech = lv[lv > np.percentile(lv, 40)]
+    fs = D - (fade_s or 0)
+    return {"dur": round(D, 3), "last_word_out": lw, "speech_db": round(float(np.median(speech)), 1) if len(speech) else None,
+            "tail_db": db(seg(lw + 0.05, fs)) if fs - (lw + 0.05) >= 0.05 else None,
+            "prefade_db": db(seg(fs - 0.1, fs)), "final_db": db(seg(D - 0.03, D))}
 
 
 def zoom_check(P, spec):
@@ -385,6 +451,16 @@ def screen_text(F, meta, seam):
     return c("screen_text", "FAIL" if hits else "PASS", hits=hits[:8], why=(meta.get("compliance") or {}).get("banned_screen_why", ""))
 
 
+def _end_rep(fr, mp4):
+    rep = next((r for r in (fr.get("spec_applied") or []) if r.get("clip") == os.path.basename(mp4)), None) or {}
+    return rep.get("ending")
+
+
+def _end_audio(mp4, P, W, fr):
+    try: return ending_audio(mp4, P, W, float((_end_rep(fr, mp4) or {}).get("audio_fade_s") or 0))
+    except Exception: return None
+
+
 def _ocr_for_title(F, seam, fr, clip_name):
     rep = next((r for r in (fr.get("spec_applied") or []) if r.get("clip") == clip_name), None) or {}
     band = ((rep.get("placement") or {}).get("title") or {}).get("band")
@@ -398,7 +474,7 @@ def _module():
     return {"file": f, "sha256_12": hashlib.sha256(open(f, "rb").read()).hexdigest()[:12], "version": QA_VERSION}
 
 
-QA_VERSION = "qa_output 2026-12-23a + zoom per segment (focus), text_placement"
+QA_VERSION = "qa_output 2026-12-23b + ending (cuts.ending: sentence, tail, bleed, fade)"
 MODULE = _module()
 
 
@@ -493,7 +569,8 @@ def main(a):
     F, dur = frames(mp4)
     checks = []
     for fn in (lambda: face_in_cam(F, seam), lambda: black_gap(F), lambda: window_edges(F, seam, rec),
-               lambda: caption_layer(P, W, meta, spec), lambda: cut_edges(P, W), lambda: ending(P, W), lambda: zoom_check(P, spec),
+               lambda: caption_layer(P, W, meta, spec), lambda: cut_edges(P, W), lambda: ending(P, W, spec, _end_rep(fr, mp4), _end_audio(mp4, P, W, fr), meta),
+               lambda: zoom_check(P, spec),
                lambda: screen_text(F, meta, seam), lambda: text_placement(fr, os.path.basename(mp4)),
                lambda: title_text(P, W, meta, spec, _ocr_for_title(F, seam, fr, os.path.basename(mp4))),
                lambda: face_in_window(F, seam, in_media=media_locator(P, rec, seam, F[0][1].shape[0] if F else 1920))):
