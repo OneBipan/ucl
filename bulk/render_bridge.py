@@ -56,6 +56,23 @@ def fit_tail(src, out, w, h, pw, ph, fit):
             f"[{out}bg][{out}fg]overlay=({pw}-{fw})/2:({ph}-{fh})/2,setsar=1[{out}]"]
 
 
+def _fill_hex(c):
+    """side_fill colour [b, g, r] (cv2 frame order, focus.content_extent) -> ffmpeg 0xRRGGBB."""
+    b, g, r = [max(0, min(255, int(v))) for v in (list(c) + [255, 255, 255])[:3]]
+    return f"0x{r:02X}{g:02X}{b:02X}"
+
+
+def _src_crop(w, h, xs, ys, fill):
+    """crop filter text for a window w x h at (xs, ys). fill (framing/focus.py side_fill, centred content column): only
+    w - l - r source px from x + l are cropped and padded back to w with the page colour (equal margins, no neighbours)."""
+    if not fill: return f"crop={w}:{h}:{xs}:{ys}"
+    l, r = int(fill.get("l", 0)) // 2 * 2, int(fill.get("r", 0)) // 2 * 2; sw = int(w) - l - r
+    if sw < 2: return f"crop={w}:{h}:{xs}:{ys}"
+    xs = str(xs)
+    xs2 = (xs[:-1] + f"+{l}'") if (xs.startswith("'") and xs.endswith("'")) else str(int(float(xs)) + l)
+    return f"crop={sw}:{h}:{xs2}:{ys},pad={w}:{h}:{l}:0:color={_fill_hex(fill.get('color') or [255, 255, 255])}"
+
+
 def window_filter(inp, out, win, ph, keys=None, pw=1080):
     """[inp] -> crop of the router window (w x h source px at the path position) -> scale to pw x ph (lanczos) -> [out].
     Native: w = pw (scale 1). Zoom fit_content: w < pw, so the crop is enlarged by pw / w (constant, never animated).
@@ -63,7 +80,7 @@ def window_filter(inp, out, win, ph, keys=None, pw=1080):
     xs = expr(keys, 1) if keys else str(win["x"]); ys = expr(keys, 2) if keys else str(win["y"])
     if win.get("fit"):
         return [f"[{inp}]crop={win['w']}:{win['h']}:{xs}:{ys}[{out}cr]", *fit_tail(f"{out}cr", out, win["w"], win["h"], pw, ph, win["fit"])]
-    return [f"[{inp}]crop={win['w']}:{win['h']}:{xs}:{ys},scale={pw}:{ph}:flags=lanczos,setsar=1[{out}]"]
+    return [f"[{inp}]{_src_crop(win['w'], win['h'], xs, ys, win.get('side_fill'))},scale={pw}:{ph}:flags=lanczos,setsar=1[{out}]"]
 
 
 def segments_filter(inp, out, segs, pw, ph):
@@ -74,7 +91,8 @@ def segments_filter(inp, out, segs, pw, ph):
     the output clock, contiguous, first t0 = 0. Tested with ffmpeg 6/7 on a synthetic 1920x1080 source (bulk/tests)."""
     if len(segs) == 1:
         sg = segs[0]; k = sg.get("keys") or []
-        return window_filter(inp, out, {"w": sg["w"], "h": sg["h"], "x": k[0][1] if k else 0, "y": k[0][2] if k else 0, "fit": sg.get("fit")},
+        return window_filter(inp, out, {"w": sg["w"], "h": sg["h"], "x": k[0][1] if k else 0, "y": k[0][2] if k else 0, "fit": sg.get("fit"),
+                                        "side_fill": sg.get("side_fill")},
                              ph, k if len(k) > 1 else None, pw)
     n = len(segs); lines = [f"[{inp}]split={n}" + "".join(f"[{out}i{k}]" for k in range(n))]
     for k, sg in enumerate(segs):
@@ -87,7 +105,7 @@ def segments_filter(inp, out, segs, pw, ph):
             lines.append(f"[{out}i{k}]{trim},crop={int(sg['w']) // 2 * 2}:{int(sg['h']) // 2 * 2}:{xs}:{ys},setpts=PTS-STARTPTS[{out}c{k}]")
             lines += fit_tail(f"{out}c{k}", f"{out}s{k}", int(sg["w"]) // 2 * 2, int(sg["h"]) // 2 * 2, pw, ph, sg["fit"])
             continue
-        lines.append(f"[{out}i{k}]{trim},crop={int(sg['w']) // 2 * 2}:{int(sg['h']) // 2 * 2}:{xs}:{ys},"
+        lines.append(f"[{out}i{k}]{trim},{_src_crop(int(sg['w']) // 2 * 2, int(sg['h']) // 2 * 2, xs, ys, sg.get('side_fill'))},"
                      f"scale={pw}:{ph}:flags=lanczos,setsar=1,setpts=PTS-STARTPTS[{out}s{k}]")
     lines.append("".join(f"[{out}s{k}]" for k in range(n)) + f"concat=n={n}:v=1:a=0[{out}]")
     return lines
@@ -157,7 +175,8 @@ def segments_out(segs, beats, sw, sh, min_s=2.0, rate=4):
             for q in range(n + 1):
                 to = o0 + (o1 - o0) * q / n; ts = b["s"] + (to - b["at"])
                 x, y = window_at(P_, ts)
-                x = int(max(0, min(sw - w, x))) // 2 * 2; y = int(max(0, min(sh - h, y))) // 2 * 2
+                fl = sg.get("side_fill") or {}
+                x = int(max(-int(fl.get("l", 0)), min(sw - w + int(fl.get("r", 0)), x))) // 2 * 2; y = int(max(0, min(sh - h, y))) // 2 * 2
                 if not keys or to > keys[-1][0] + 1e-3: keys.append((round(to, 3), x, y))
         if keys: keys[0] = (round(pc["t0"], 3), keys[0][1], keys[0][2])
         try: keys = FR_simplify(keys)
@@ -166,7 +185,8 @@ def segments_out(segs, beats, sw, sh, min_s=2.0, rate=4):
         res.append({"t0": round(pc["t0"], 3), "t1": round(pieces[i + 1]["t0"], 3) if i + 1 < len(pieces) else round(pc["t1"], 3),
                     "w": w, "h": h, "s": float(fit["s"]) if fit else round(1080.0 / w, 4), "fit": fit, "keys": keys, "seg": pc["seg"], "kind": sg.get("kind"),
                     "focus": sg.get("focus"), "content": sg.get("content"), "sidebar_x": sg.get("sidebar_x"),
-                    "sidebar_in_window": sg.get("sidebar_in_window"), "target_whole": sg.get("target_whole"), "video_cut": sg.get("video_cut")})
+                    "sidebar_in_window": sg.get("sidebar_in_window"), "target_whole": sg.get("target_whole"), "video_cut": sg.get("video_cut"),
+                    "side_fill": None if fit else sg.get("side_fill"), "centre": sg.get("centre")})
     return res
 
 
@@ -256,6 +276,7 @@ def install(eng, preset, spec=None):
             fs = [Box(x, y, x + w, y + h, "face", sc) for x, y, w, h, sc in FD.detect(im, min_size=20)]
             sm = Sample(t, regs.get(p, []), fs)
             sm.pix = cv2.cvtColor(im, cv2.COLOR_BGR2GRAY)          # cam edges from pixels (framing/focus.py refine_cam)
+            if focus_px: sm.pix_rgb = im                            # page colour for the centred column's side fill (BGR)
             if focus_px: sm.pix_next = nxt.get(t)
             samples.append(sm)
             face_rec += [{"t": t, "box": [int(f.x1), int(f.y1), int(f.x2), int(f.y2)]} for f in fs]
@@ -323,7 +344,7 @@ def install(eng, preset, spec=None):
         if rec.get("segments"):   # zoom-to-focus: per-segment crops; follow_keys maps them to the output clock (segs_out)
             s0 = rec["segments"][0]; p0 = s0["path"][0]
             return {"x": int(p0[1]) // 2 * 2, "y": int(p0[2]) // 2 * 2, "w": int(s0["w"]) // 2 * 2, "h": int(s0["h"]) // 2 * 2,
-                    "s": float(s0["scale"]), "fit": s0.get("fit"), "dw": pw, "dh": ph, "pad": False, "free": [0, 0, sw, sh], "router": True, "zoom": "focus",
+                    "s": float(s0["scale"]), "fit": s0.get("fit"), "side_fill": s0.get("side_fill"), "dw": pw, "dh": ph, "pad": False, "free": [0, 0, sw, sh], "router": True, "zoom": "focus",
                     "segs": rec["segments"]}
         if sc > 1.0001:       # zoom fit_content: the source window is scaled up to fill the panel (no pad)
             return {"x": int(k["x"]) // 2 * 2, "y": int(k["y"]) // 2 * 2, "w": ww // 2 * 2, "h": wh // 2 * 2, "s": round(sc, 4), "dw": pw, "dh": ph,
@@ -337,7 +358,7 @@ def install(eng, preset, spec=None):
         if win.get("segs"):
             so = segments_out(win["segs"], beats, sw, sh, min_s=float(((cfg or {}).get("focus") or {}).get("min_seg_s", 2.0)))
             win["segs_out"] = so; s0 = so[0]
-            win.update(x=s0["keys"][0][1], y=s0["keys"][0][2], w=s0["w"], h=s0["h"], s=s0["s"], fit=s0.get("fit"))
+            win.update(x=s0["keys"][0][1], y=s0["keys"][0][2], w=s0["w"], h=s0["h"], s=s0["s"], fit=s0.get("fit"), side_fill=s0.get("side_fill"))
             ck = []
             for b in beats:
                 pos = next(((x, y) for a, e, x, y in cam["cam_pos"] if a - 0.5 <= (b["s"] + b["e"]) / 2 <= e + 0.5), cam["cam_pos"][0][2:])

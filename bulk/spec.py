@@ -73,6 +73,7 @@ RANGES = {
     "framing.focus.header_px": (0, 400), "framing.focus.header_min_px": (0, 400), "framing.focus.header_max_px": (0, 400),
     "framing.focus.header_search_px": (0, 600), "framing.focus.iou_same": (0.05, 0.95), "framing.focus.min_seg_s": (0, 30),
     "framing.focus.motion_min_frac": (0, 1), "framing.focus.scroll_frac": (0, 1),
+    "framing.margin_pct": (0, 0.2), "framing.min_margin_px": (0, 100),
     "framing.follow.pan_px_s": (50, 3000), "framing.follow.hold_px": (0, 300), "framing.cam.max_frac": (0.15, 0.7),
     "discovery.floor": (0, 10), "discovery.target_per_hour": (0, 200), "discovery.max_per_hour": (0, 500),
 }

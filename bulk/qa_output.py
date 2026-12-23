@@ -19,6 +19,9 @@ Checks (each PASS / REVIEW / FAIL with evidence):
                   measured, the clip really fades; the tail is not at speech level unless a reaction was kept)      REVIEW
                   cuts.ending off: last word a conjunction / filler, or no sentence-final punctuation while speech
                   goes on < 1.0 s after the cut: "unfinished ending"                                                REVIEW
+  content_centered lower-panel page content centred: |left - right margin| <= max(12 px, 2 % width), nothing touching a
+                  side edge, no divider line / sidebar sliver between the content and a side (frames without a page
+                  in the lower panel skipped)                                                                         REVIEW
   zoom            the window scale in the plan matches the spec (fit_content <= framing.zoom.max; none = 1.0)      FAIL
                   per window segment (zoom-to-focus): evidence scale / target kind / box per segment; a playing-video
                   target cut at an edge, or the sidebar inside the window while the target ends before it -> REVIEW
@@ -318,6 +321,113 @@ def edge_band(F, seam, P=None):
     return c("edge_band", "REVIEW" if found else "PASS", bands=found[:24], min_px=EDGE_BAND_PX, progress_bar_rows_skipped=bool(seam and bar))
 
 
+CENTER_TOL_PX, CENTER_TOL_FRAC = 12, 0.02      # |left margin - right margin| above max(12 px, 2 % of the width) -> REVIEW
+CENTER_TOUCH_PX = 3                            # content within this of a side edge = touching it
+CENTER_EDGE_ZONE = 0.12                        # a page line / foreign content this close to a side (share of width) is reported
+
+
+def _runs(mask):
+    out, i, n = [], 0, len(mask)
+    while i < n:
+        if mask[i]:
+            j = i
+            while j < n and mask[j]: j += 1
+            out.append((i, j)); i = j
+        else: i += 1
+    return out
+
+
+def centre_frame(p, thr=22, line_thr=4, bridge_px=24, min_share=0.01, flat_min=0.35):
+    """One lower panel (grey float array, rows x cols, title / caption rows already removed) -> measurement dict or None
+    when the panel is no page (page background < flat_min of the pixels: a full-screen video, a chart, a fit-inside
+    blurred fill: nothing to centre). Content = the main run of columns whose share of rows differing from the page
+    background by > thr is >= min_share (empty gaps < bridge_px bridged; the run with the most content wins);
+    page lines = runs <= 6 px wide where >= 50 % of the rows differ by > line_thr with page background on both sides
+    (a column divider, a sidebar card border); other content runs outside the main run = foreign (a sidebar sliver, a
+    neighbour column)."""
+    import numpy as np
+    Hh, Ww = p.shape
+    hist = np.bincount((p[::2, ::2].astype(np.int32) // 4).ravel(), minlength=64); bg = float(hist.argmax() * 4 + 2)
+    d = np.abs(p - bg)
+    flat = float((d <= 6).mean())
+    if flat < flat_min: return None
+    dense = (d > thr).mean(axis=0); light = (d > line_thr).mean(axis=0)
+    lines = []
+    for a, b in _runs(list(light >= 0.5)):
+        if b - a > 6: continue
+        L = dense[max(0, a - 12):max(0, a - 3)]; R = dense[min(Ww, b + 3):min(Ww, b + 12)]
+        if (L.mean() if L.size else 0) <= 0.12 and (R.mean() if R.size else 0) <= 0.12: lines.append((a, b))
+    isl = np.zeros(Ww, bool)
+    for a, b in lines: isl[a:b] = True
+    has = (dense >= min_share) & ~isl
+    runs = []
+    for a, b in _runs(list(has)):
+        if runs and a - runs[-1][1] < bridge_px and not isl[runs[-1][1]:a].any(): runs[-1] = (runs[-1][0], b)
+        else: runs.append((a, b))
+    if not runs: return None
+    mass = [float(dense[a:b].sum()) for a, b in runs]
+    k = int(np.argmax(mass)); a, b = runs[k]
+    left, right = int(a), int(Ww - b)
+    outside_lines = [[int(x), int(y)] for x, y in lines if y <= a or x >= b]
+    foreign = [[int(x), int(y)] for i, (x, y) in enumerate(runs) if i != k]
+    return {"bg": round(bg, 1), "flat": round(flat, 3), "content": [int(a), int(b)], "left": left, "right": right,
+            "lines": outside_lines, "foreign": foreign}
+
+
+def content_centered(F, seam, P=None, rec=None, mask_rows=()):
+    """Owner 2026-12-23 (run 51380791886 c6): the lower panel's content must be centred with equal margins, nothing beyond
+    the margin (no sidebar, no divider, no empty page), nothing touching an edge. Per sampled frame (centre_frame), on
+    the lower panel's rows minus title / caption bands (mask_rows, output px):
+      - |left margin - right margin| > max(CENTER_TOL_PX, CENTER_TOL_FRAC x width) -> 'off-centre'
+      - content within CENTER_TOUCH_PX of the left / right edge -> 'touches left / right edge'
+      - a page line (divider / card border) between the content and a side, within CENTER_EDGE_ZONE of it -> 'divider'
+      - other content between the main content and a side within CENTER_EDGE_ZONE of it (a sidebar sliver, a
+        neighbour column) -> 'sliver'
+    Frames whose lower panel is no page (full-screen video, fit-inside blurred fill, chart) are skipped. REVIEW when
+    >= 2 checked frames (or every checked frame, when fewer than 2) show an issue; SKIPPED with why when no frame is a page.
+    Vertical margins are not measured (a page column runs on above / below the crop by design)."""
+    import numpy as np
+    if not F: return c("content_centered", "SKIPPED", why="no frames")
+    per, bad, checked = [], 0, 0
+    for t, im in F:
+        g = im.astype(np.float32).mean(2)
+        a0 = (seam or 0) + 8; p = g[a0:g.shape[0] - 8]
+        keep = np.ones(p.shape[0], bool)
+        for y1, y2 in mask_rows or ():
+            keep[max(0, int(y1) - a0):max(0, int(y2) - a0)] = False
+        p = p[keep]
+        if p.shape[0] < 100: continue
+        m = centre_frame(p)
+        if m is None: per.append({"t": t, "page": False}); continue
+        checked += 1; Ww = p.shape[1]; zone = CENTER_EDGE_ZONE * Ww; tol = max(CENTER_TOL_PX, CENTER_TOL_FRAC * Ww)
+        issues = []
+        if abs(m["left"] - m["right"]) > tol: issues.append(f"off-centre: margins {m['left']} / {m['right']} px (tol {tol:.0f})")
+        if m["left"] <= CENTER_TOUCH_PX: issues.append("content touches the left edge")
+        if m["right"] <= CENTER_TOUCH_PX: issues.append("content touches the right edge")
+        for x, y in m["lines"]:
+            side = "left" if y <= m["content"][0] else "right"
+            if (side == "left" and x < zone) or (side == "right" and Ww - y < zone): issues.append(f"divider / border line at the {side} side x{x}-{y}")
+        for x, y in m["foreign"]:
+            side = "left" if y <= m["content"][0] else "right"
+            if (side == "left" and x < zone) or (side == "right" and Ww - y < zone): issues.append(f"foreign content (sidebar / neighbour sliver) at the {side} side x{x}-{y}")
+        if issues: bad += 1
+        per.append(dict(m, t=t, page=True, issues=issues))
+    if not checked: return c("content_centered", "SKIPPED", why="no sampled frame shows a page in the lower panel (video / fill / chart)", frames=per[:8])
+    review = bad >= 2 or (checked < 2 and bad == checked)
+    return c("content_centered", "REVIEW" if review else "PASS", frames_checked=checked, frames_with_issues=bad,
+             tol_px=round(max(CENTER_TOL_PX, CENTER_TOL_FRAC * (F[0][1].shape[1])), 1), frames=per[:8])
+
+
+def _title_rows(fr, clip_name):
+    """Output rows of the title / caption bands (placement report) so content_centered does not measure the overlay."""
+    rep = next((r for r in ((fr or {}).get("spec_applied") or []) if r.get("clip") == clip_name), None)
+    out = []
+    for k in ("captions", "title"):
+        b = (((rep or {}).get("placement") or {}).get(k) or {}).get("band")
+        if b and len(b) == 2: out.append((int(b[0]), int(b[1])))
+    return out
+
+
 def _n(w): return re.sub(r"[^a-z0-9$%]", "", w.lower())
 
 
@@ -585,7 +695,7 @@ def _module():
     return {"file": f, "sha256_12": hashlib.sha256(open(f, "rb").read()).hexdigest()[:12], "version": QA_VERSION}
 
 
-QA_VERSION = "qa_output 2026-12-23c + ending (cuts.ending: sentence, tail, bleed, fade) + edge_band + window_edges output clock"
+QA_VERSION = "qa_output 2026-12-23d + ending (cuts.ending: sentence, tail, bleed, fade) + edge_band + window_edges output clock + content_centered"
 MODULE = _module()
 
 
@@ -681,7 +791,7 @@ def main(a):
     checks = []
     for fn in (lambda: face_in_cam(F, seam), lambda: black_gap(F), lambda: window_edges(F, seam, rec, P), lambda: edge_band(F, seam, P),
                lambda: caption_layer(P, W, meta, spec), lambda: cut_edges(P, W), lambda: ending(P, W, spec, _end_rep(fr, mp4), _end_audio(mp4, P, W, fr), meta),
-               lambda: zoom_check(P, spec),
+               lambda: zoom_check(P, spec), lambda: content_centered(F, seam, P, rec, _title_rows(fr, os.path.basename(mp4))),
                lambda: screen_text(F, meta, seam), lambda: text_placement(fr, os.path.basename(mp4)),
                lambda: title_text(P, W, meta, spec, _ocr_for_title(F, seam, fr, os.path.basename(mp4))),
                lambda: face_in_window(F, seam, in_media=media_locator(P, rec, seam, F[0][1].shape[0] if F else 1920))):

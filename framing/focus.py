@@ -301,7 +301,7 @@ def free_regions(cam, W, H):
 
 
 def crop_for(focus_box, content, cam, W, H, aspect, zmax=2.0, zmin=1.0, margin_frac=0.04, size=None, out_w=1080, keep_video=True, wall_x=None,
-             fit=None):
+             fit=None, centre=None, margin_pct=0.03, min_margin_px=6):
     """Crop rect (source px) for one target. aspect = panel w / h (1080 / (1920 - cam_h)).
     content = target + header (+ the post column's width for a post media). Width = content + margins, widened to hold
     the content height at the panel aspect, never narrower than out_w / zmax (zoom cap), never wider than out_w / zmin,
@@ -312,7 +312,14 @@ def crop_for(focus_box, content, cam, W, H, aspect, zmax=2.0, zmin=1.0, margin_f
     content box itself (any aspect) shown whole: fit = {"s", "ox", "oy"}, scale s = min(out_w / w, panel_h / h, zmax),
     the rest of the panel a blurred fill of the same crop (render_bridge.segments_filter). size=(w, h) = fixed crop size
     (inside a segment); fit=True keeps a segment's fit mode; only the position follows. -> dict x, y, w, h, scale, fits,
-    region, fit (None or dict)."""
+    region, fit (None or dict).
+    centre = content_extent() of the post column (owner 2026-12-23, run 51380791886 c6): the crop is centred on the
+    content's exact x-extent with a symmetric margin m = centre_margin(colw, margin_pct, min_margin_px) on each side (crop
+    w = colw + 2 m, wider only for the zoom cap / the content height at the panel aspect). Source pixels are taken only
+    between the walls (never a divider line, the sidebar, the cam) and at most m beyond the content; any crop width beyond
+    that is filled with the page background colour (side_fill {"l", "r", "color"}, render_bridge pad), so the margins
+    stay equal instead of the crop shifting off-centre or showing neighbours. The crop may start left of the cam's
+    region edge when its rows are clear of the cam (the page above the cam is screen, not cam)."""
     regs = free_regions(cam, W, H)
     # the region holding most of the target; ties (several hold it whole): the taller one, where the panel aspect fits
     reg = max(regs, key=lambda r: (round(inter(r, focus_box)), r.h, r.area()))
@@ -321,6 +328,11 @@ def crop_for(focus_box, content, cam, W, H, aspect, zmax=2.0, zmin=1.0, margin_f
     rx1, ry1, rx2, ry2 = ceil_even(reg.x1), ceil_even(reg.y1), floor_even(reg.x2), floor_even(reg.y2)
     rw, rh = rx2 - rx1, ry2 - ry1
     m = margin_frac * content.w
+    m0 = None
+    if centre and not fit:                                          # centre on the content column's exact extent
+        colw = max(1.0, centre["x2"] - centre["x1"])
+        m0 = centre_margin(colw, margin_pct, min_margin_px); m = m0
+        content = Box(min(centre["x1"], focus_box.x1), content.y1, max(centre["x2"], focus_box.x2), content.y2, content.label)
     panel_h = out_w / aspect
     tall_ok = focus_box.label in ("Column", "TextColumn", "Panel")     # a column / panel: width decides, its top is shown
     want = None
@@ -346,6 +358,8 @@ def crop_for(focus_box, content, cam, W, H, aspect, zmax=2.0, zmin=1.0, margin_f
             if fy2 - fy1 > rh: fy1, fy2 = ry1, ry2
             cw = min(rw, ceil_even(fx2 - fx1)); ch = min(rh, ceil_even(fy2 - fy1))
     cx = content.cx
+    if m0 is not None and not fit_mode and cw >= content.w + 2:
+        return _centred(focus_box, content, cam, W, H, cw, ch, m0, centre, reg, (rx1, ry1, rx2, ry2), out_w, want)
     x = max(rx1, min(rx2 - cw, cx - cw / 2))
     if fit_mode or content.h + 2 * m <= ch: y = content.cy - ch / 2
     else: y = content.y1 - m                                        # taller than the window: header + top shown
@@ -365,6 +379,39 @@ def crop_for(focus_box, content, cam, W, H, aspect, zmax=2.0, zmin=1.0, margin_f
     return {"x": int(x), "y": int(y), "w": int(cw), "h": int(ch), "scale": scale, "fits": bool(fits),
             "region": reg.label, "region_h": int(reg.h), "want_w": round(want, 1) if want else None, "fit": fit_d,
             "cam_overlap": bool(cam is not None and inter(crop, cam) > 0)}
+
+
+def _centred(focus_box, content, cam, W, H, cw, ch, m0, ext, reg, rb, out_w, want):
+    """crop_for() tail for a centred content column: x = content centre - cw / 2 (even), y as crop_for (content centred
+    when it fits the height, else its top), source window = [x, x + cw] clipped to the walls, to content +- m0 and to
+    the screen the crop may use (the cam's columns only when the crop's rows meet the cam); the rest of the width is
+    side_fill (page colour). Every value even; left / right margins equal within 2 px."""
+    rx1, ry1, rx2, ry2 = rb
+    cw = ceil_even(cw); ch = ceil_even(ch) if ceil_even(ch) <= ry2 - ry1 else floor_even(ry2 - ry1)
+    x = _even(content.cx - cw / 2.0)
+    if content.h + 2 * m0 <= ch: y = content.cy - ch / 2
+    else: y = content.y1 - m0
+    y = _even(max(ry1, min(ry2 - ch, y))); y = max(ry1, min(floor_even(ry2 - ch), y))
+    lo, hi = 0, W                                                   # the screen the source window may use at these rows
+    g = CAM_GUARD
+    if cam is not None and cam.y1 - g < y + ch and cam.y2 + g > y:  # the crop's rows meet the cam: never its columns
+        if cam.cx <= content.cx: lo = max(lo, cam.x2 + g)
+        else: hi = min(hi, cam.x1 - g)
+    sx1 = ceil_even(max(x, ext["wall_l"], content.x1 - m0, lo, 0))
+    sx2 = floor_even(min(x + cw, ext["wall_r"], content.x2 + m0, hi, W))
+    if sx2 - sx1 < focus_box.w or sx1 > focus_box.x1 + 1 or sx2 < focus_box.x2 - 1:
+        sx1, sx2 = ceil_even(max(x, lo, 0)), floor_even(min(x + cw, hi, W))     # never cut the target: walls off
+    pl, pr = sx1 - x, x + cw - sx2
+    crop = Box(x, y, x + cw, y + ch, "crop")
+    fits = focus_box.x1 >= x - 1 and focus_box.x2 <= x + cw + 1 and focus_box.y1 >= y - 1 and focus_box.y2 <= y + ch + 1
+    fill = {"l": int(pl), "r": int(pr), "color": ext.get("bg_rgb") or [ext.get("bg", 255)] * 3} if (pl > 0 or pr > 0) else None
+    src = Box(sx1, y, sx2, y + ch, "src")
+    return {"x": int(x), "y": int(y), "w": int(cw), "h": int(ch), "scale": round(out_w / cw, 4), "fits": bool(fits),
+            "region": reg.label + "+centred", "region_h": int(reg.h), "want_w": round(want, 1) if want else None, "fit": None,
+            "cam_overlap": bool(cam is not None and inter(src, cam) > 0), "side_fill": fill,
+            "centre": {"content": [int(content.x1), int(content.x2)], "margin": round(m0, 1), "margin_l": int(content.x1 - x),
+                       "margin_r": int(x + cw - content.x2), "src": [int(sx1), int(sx2)], "walls": [int(ext["wall_l"]), int(ext["wall_r"])],
+                       "lines": ext.get("lines") or []}}
 
 
 # ------------------------------------------------------------------ segments
@@ -614,3 +661,127 @@ def refine_cam(grays, box, **kw):
         out[side] = v if abs(v - cur) <= 40 else cur
     if out["right"] - out["left"] < 0.5 * box.w or out["bottom"] - out["top"] < 0.5 * box.h: return box
     return Box(out["left"], out["top"], out["right"], out["bottom"], box.label, getattr(box, "conf", 1.0))
+
+
+# ------------------------------------------------------------------ content column extent + centring (numpy; optional)
+CENTER_DEFAULTS = {"margin_pct": 0.03, "min_margin_px": 6, "center_content": True}
+
+
+def _runs(mask):
+    """Boolean list -> [(start, end_exclusive)] of True runs."""
+    out, i, n = [], 0, len(mask)
+    while i < n:
+        if mask[i]:
+            j = i
+            while j < n and mask[j]: j += 1
+            out.append((i, j)); i = j
+        else: i += 1
+    return out
+
+
+def vertical_lines(prof_line, prof_dense, min_cov=0.5, max_w=6, side_px=(3, 12), side_max=0.12):
+    """Thin vertical page lines (column dividers, a sidebar card border, a scrollbar edge) in a column profile:
+    runs <= max_w px wide where >= min_cov of the rows differ (a little) from the page background, with page background
+    on both sides (side_px away: share <= side_max). A video's or picture's own edge has content beside it and is no line.
+    prof_line: share per column at a low threshold (light grey lines on white differ by ~8); prof_dense: share at the
+    content threshold. -> [(x1, x2)] in profile px."""
+    n = len(prof_line); out = []
+    for a, b in _runs([v >= min_cov for v in prof_line]):
+        if b - a > max_w: continue
+        L = [prof_dense[i] for i in range(max(0, a - side_px[1]), max(0, a - side_px[0]))]
+        R = [prof_dense[i] for i in range(min(n, b + side_px[0]), min(n, b + side_px[1]))]
+        lm = sum(L) / len(L) if L else 0.0; rm = sum(R) / len(R) if R else 0.0
+        if lm <= side_max and rm <= side_max: out.append((a, b))
+    return out
+
+
+def content_extent(gray, col, target, cam=None, W=None, H=None, sidebar_x=None, thr=22, line_thr=4, bridge_px=28,
+                   search_px=48, min_share=0.01, rgb=None):
+    """Exact x-extent of the post content around a focus target (owner 2026-12-23, run 51380791886 c6: crop began at the
+    region edge x620 while the post text starts ~x620 and the player x626, and reached past the column divider x~1191
+    into the sidebar x~1221: text flush left, divider + sidebar sliver on the right).
+    Scans the page rows of the column (rows the cam covers are left out when the scan reaches past the cam's edge) from
+    the target outwards: columns holding content (share of rows differing from the page background by > thr >= min_share)
+    join while the empty gap stays < bridge_px; a thin vertical page line (vertical_lines: divider, sidebar border,
+    scrollbar) or a wider empty gap ends the content on that side (a cursor or the sidebar beyond it never counts).
+    -> {"x1", "x2" (content, source px), "wall_l", "wall_r" (first px that is NOT column: a line, the cam edge, the
+        sidebar start or the scan end), "bg" (grey level), "bg_rgb", "flat" (share of page background), "lines",
+        "rows" (y1, y2 used), "cam_rows" (y1, y2) when the scan beyond the cam edge used only rows clear of the cam}
+    or None (no page background: a chart, a game, a full-screen video: nothing to centre on)."""
+    import numpy as np
+    g = np.asarray(gray); Hh, Ww = g.shape[:2]
+    W = W or Ww; H = H or Hh
+    y1, y2 = max(0, int(col.y1)), min(Hh, int(col.y2))
+    xa = max(0, int(min(col.x1, target.x1)) - search_px); xb = min(Ww, int(max(col.x2, target.x2)) + search_px)
+    if sidebar_x is not None and sidebar_x > target.x2 + 20: xb = min(xb, int(sidebar_x))
+    cam_rows = None
+    if cam is not None and min(cam.y2, y2) - max(cam.y1, y1) > 0:            # the cam shares rows with the column
+        if cam.x2 <= target.x1 + 1 and xa < cam.x2:                          # cam left of the target
+            free = [(y1, max(y1, int(cam.y1) - 1)), (min(y2, int(cam.y2) + 1), y2)]
+            fy = max(free, key=lambda r: r[1] - r[0])
+            if fy[1] - fy[0] >= 0.35 * (y2 - y1): y1, y2 = fy; cam_rows = (int(cam.y1), int(cam.y2))
+            else: xa = max(xa, int(np.ceil(cam.x2)) + CAM_GUARD)
+        elif cam.x1 >= target.x2 - 1 and xb > cam.x1:                       # cam right of the target
+            free = [(y1, max(y1, int(cam.y1) - 1)), (min(y2, int(cam.y2) + 1), y2)]
+            fy = max(free, key=lambda r: r[1] - r[0])
+            if fy[1] - fy[0] >= 0.35 * (y2 - y1): y1, y2 = fy; cam_rows = (int(cam.y1), int(cam.y2))
+            else: xb = min(xb, int(cam.x1) - CAM_GUARD)
+    a = g[y1:y2, xa:xb].astype(np.int16)
+    if a.shape[0] < 60 or a.shape[1] < 60: return None
+    bg = bg_level(a); d = np.abs(a - bg)
+    flat = float((d <= 6).mean())
+    if flat < 0.35: return None                                               # no page: nothing to centre on
+    dense = (d > thr).mean(axis=0).tolist(); light = (d > line_thr).mean(axis=0).tolist()
+    lines = vertical_lines(light, dense)
+    isline = [False] * len(dense)
+    for la, lb in lines:
+        for i in range(la, lb): isline[i] = True
+    tx1, tx2 = int(max(target.x1, xa)) - xa, int(min(target.x2, xb)) - xa
+    has = [dense[i] >= min_share and not isline[i] for i in range(len(dense))]
+
+    def walk(start, step, stop):
+        last, i, wall = start, start, None
+        while 0 <= i < len(has) and i != stop:
+            if isline[i]: wall = i if step > 0 else i + 1; break
+            if has[i]: last = i
+            elif abs(i - last) >= bridge_px:
+                j = i                                                        # the next thing beyond the gap (sidebar / neighbour)
+                while 0 <= j < len(has) and not has[j] and not isline[j]: j += step
+                wall = (j if step > 0 else j + 1) if 0 <= j < len(has) else None
+                break
+            i += step
+        return last, wall
+
+    r_last, r_wall = walk(max(tx1, tx2 - 1), 1, len(has))
+    l_last, l_wall = walk(min(tx2 - 1, tx1), -1, -1)
+    x1 = xa + min(l_last, tx1); x2 = xa + max(r_last + 1, tx2)
+    wall_l = xa + l_wall if l_wall is not None else xa
+    wall_r = xa + r_wall if r_wall is not None else xb
+    if sidebar_x is not None and sidebar_x > x2: wall_r = min(wall_r, int(sidebar_x))
+    rgb_bg = None
+    if rgb is not None:
+        c = np.asarray(rgb)[y1:y2, xa:xb].reshape(-1, 3)
+        m = (d.reshape(-1) <= 3)
+        if m.any(): rgb_bg = [int(v) for v in np.median(c[m], axis=0)]          # frame order (BGR from cv2)
+    return {"x1": int(x1), "x2": int(x2), "wall_l": int(wall_l), "wall_r": int(wall_r), "bg": int(bg), "bg_rgb": rgb_bg,
+            "flat": round(flat, 3), "lines": [[xa + p, xa + q] for p, q in lines], "rows": [int(y1), int(y2)], "cam_rows": cam_rows}
+
+
+def median_extent(exts):
+    """Per-segment centring basis: the median of the samples' extents (x1 / x2 / walls) -> one dict or None."""
+    es = [e for e in exts if e]
+    if not es: return None
+    m = lambda k: sorted(e[k] for e in es)[len(es) // 2]
+    out = dict(es[len(es) // 2]); out.update({k: m(k) for k in ("x1", "x2", "wall_l", "wall_r", "bg")})
+    out["x1"] = min(out["x1"], min(e["x1"] for e in es)) if max(e["x1"] for e in es) - min(e["x1"] for e in es) <= 24 else out["x1"]
+    out["x2"] = max(out["x2"], max(e["x2"] for e in es)) if max(e["x2"] for e in es) - min(e["x2"] for e in es) <= 24 else out["x2"]
+    out["wall_l"] = min(out["wall_l"], out["x1"]); out["wall_r"] = max(out["wall_r"], out["x2"])
+    out["samples"] = len(es)
+    return out
+
+
+def centre_margin(colw, margin_pct=0.03, min_px=6):
+    """Symmetric side margin (source px) for a content column colw wide: margin_pct of the CROP width (crop = colw + 2 m,
+    so m = pct * colw / (1 - 2 pct)), at least min_px."""
+    p = max(0.0, min(0.3, float(margin_pct)))
+    return max(float(min_px), p * colw / max(1e-6, 1 - 2 * p))

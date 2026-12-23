@@ -27,6 +27,7 @@ VIDEO_CUES = {"video", "watch", "watching", "clip", "footage", "play", "playing"
 PAN_PX_S = 600          # max pan speed of the lower window
 MIN_MOVE = 0.6          # s, shortest eased move
 MAX_CAM_FRAC = 0.42
+CENTRE_KINDS = ("Video", "Media", "Image", "Column", "TextColumn")   # page content centred on its column (framing.center_content)
 FIT_TOL = 0.05          # a target up to 5 % wider than the window keeps its centre; only page margin (<= 54 px) is trimmed
 HOLD_PX = 24            # dead zone: a target within this of the held window does not move it     # cam panel at most this share of the output height
 
@@ -144,6 +145,7 @@ def _focus_frame(shot, cam, cam_full, cfg, ctx, why, conf, max_cam_frac, prio):
     cam_h0 = _even(min(OUT_W * cam_full.h / max(cam_full.w, 1), max_cam_frac * OUT_H))
     cam_hmax = max(_even(max_cam_frac * OUT_H), OUT_H - _even(H))        # native 1:1 needs 1080 window rows -> cam 840
     items, skipped, prevf = [], [], None
+    centre_on = bool(cfg.get("center_content", FO.CENTER_DEFAULTS["center_content"]))
     for s in shot.samples:
         lay, mot = {}, {}
         if getattr(s, "pix", None) is not None:
@@ -161,13 +163,34 @@ def _focus_frame(shot, cam, cam_full, cfg, ctx, why, conf, max_cam_frac, prio):
         col = f.get("column")
         if f["kind"] in ("Video", "Media", "Image") and col is not None and col.w <= 1.6 * f["box"].w:
             content = Box(min(content.x1, col.x1), content.y1, max(content.x2, col.x2), content.y2, content.label)  # post text width
-        items.append({"t": s.t, "focus": f["box"], "content": content, "header": hdr, "header_how": hhow, "sel": f})
+        ext = None
+        if centre_on and getattr(s, "pix", None) is not None and f["kind"] in CENTRE_KINDS:
+            try:
+                fb = f["box"]
+                if f["kind"] in ("Column", "TextColumn"):            # a column target: seed the scan at its middle
+                    seed = Box(fb.cx - 0.15 * fb.w, fb.y1, fb.cx + 0.15 * fb.w, fb.y2, fb.label)
+                    area = fb
+                else:
+                    seed = fb
+                    area = col if col is not None else Box(fb.x1, max(0, fb.y1 - 300), fb.x2, min(H, fb.y2 + 300), "area")
+                ext = FO.content_extent(s.pix, area, seed, cam_full, W, H, f.get("sidebar_x"), rgb=getattr(s, "pix_rgb", None))
+                if ext is not None and f["kind"] in ("Column", "TextColumn"):     # the column target = its content
+                    nx1, nx2 = max(fb.x1, ext["x1"]), min(fb.x2, ext["x2"])
+                    if nx2 - nx1 >= 0.3 * fb.w:
+                        f = dict(f, box=Box(nx1, fb.y1, nx2, fb.y2, fb.label)); content = Box(nx1, content.y1, nx2, content.y2, content.label)
+            except Exception as ex:
+                why.append(f"t={s.t:.1f}: content extent failed ({type(ex).__name__}: {ex})"); ext = None
+        items.append({"t": s.t, "focus": f["box"], "content": content, "header": hdr, "header_how": hhow, "sel": f, "ext": ext})
     if not items: return None
     if skipped: why.append(f"no focus target at t={', '.join(f'{t:.1f}' for t in skipped)} (held the neighbouring segment)")
     segs = FO.build_segments(items, shot.start, shot.end, shot.words, fc)
     if fol.get("mode") == "none":                   # follow off: one segment, the first window held
         segs = [{"items": items, "t0": shot.start, "t1": shot.end, "cut": None}]
     margin = FO.P(fc, "margin_frac")
+    cpct, cmin = float(cfg.get("margin_pct", FO.CENTER_DEFAULTS["margin_pct"])), float(cfg.get("min_margin_px", FO.CENTER_DEFAULTS["min_margin_px"]))
+    for sg in segs:                                  # one centring basis per segment (constant side fill, no horizontal drift)
+        sg["ext"] = FO.median_extent([it.get("ext") for it in sg["items"]]) if centre_on else None
+    CK = lambda sg: {"centre": sg.get("ext"), "margin_pct": cpct, "min_margin_px": cmin}
     # cam panel height: the cam's own aspect, grown (up to cam_hmax) when a segment's crop needs fewer window rows to stay
     # as wide as it wants (wide panel / page at native scale); one value per clip (bridge passes force_cam_h)
     need = cam_h0
@@ -175,7 +198,7 @@ def _focus_frame(shot, cam, cam_full, cfg, ctx, why, conf, max_cam_frac, prio):
         its = sg["items"]; kinds = [it["sel"]["kind"] for it in its]; kind = max(set(kinds), key=kinds.count)
         c = FO.crop_for(FO.median_box([it["focus"] for it in its], kind), FO.median_box([it["content"] for it in its], kind),
                         cam_full, W, H, OUT_W / (OUT_H - cam_h0), zmax, zmin, margin,
-                        wall_x=next((it["sel"]["sidebar_x"] for it in its if it["sel"]["sidebar_x"] is not None), None))
+                        wall_x=next((it["sel"]["sidebar_x"] for it in its if it["sel"]["sidebar_x"] is not None), None), **CK(sg))
         if c.get("want_w"): need = max(need, _even(OUT_H - OUT_W * c["region_h"] / c["want_w"]) + 2)
     cam_need = min(cam_hmax, need)
     cam_h = ctx.get("force_cam_h") or cam_need
@@ -186,20 +209,21 @@ def _focus_frame(shot, cam, cam_full, cfg, ctx, why, conf, max_cam_frac, prio):
         kinds = [it["sel"]["kind"] for it in its]; kind = max(set(kinds), key=kinds.count)
         mf = FO.median_box([it["focus"] for it in its], kind); mc = FO.median_box([it["content"] for it in its], kind)
         sbx = next((it["sel"]["sidebar_x"] for it in its if it["sel"]["sidebar_x"] is not None), None)
-        c0 = FO.crop_for(mf, mc, cam_full, W, H, aspect, zmax, zmin, margin, wall_x=sbx)
+        c0 = FO.crop_for(mf, mc, cam_full, W, H, aspect, zmax, zmin, margin, wall_x=sbx, **CK(sg))
         # one crop size per segment that holds EVERY sample's target whole (not the median box: run 51326272201 c6 sized
         # the crop to a median 399 px box while samples showed the 545 px player): the widest per-sample crop wins;
         # any sample that needs fit-inside makes the segment fit-inside (crop = the union of those samples' crops' sizes)
-        per = [FO.crop_for(it["focus"], it["content"], cam_full, W, H, aspect, zmax, zmin, margin, wall_x=sbx) for it in its]
+        per = [FO.crop_for(it["focus"], it["content"], cam_full, W, H, aspect, zmax, zmin, margin, wall_x=sbx, **CK(sg)) for it in its]
         fit_need = [c for c in [c0] + per if c.get("fit")]
         if fit_need:
             size = (max(c["w"] for c in fit_need), max(c["h"] for c in fit_need)); fitf = True
         else:
             cb = max([c0] + per, key=lambda c: c["w"]); size = (cb["w"], cb["h"]); fitf = None
-        path = []; prev = None; fits_all = True; fit_d = None
+        path = []; prev = None; fits_all = True; fit_d = None; fill_d = None; cen_d = None
         for it in its:
-            c = FO.crop_for(it["focus"], it["content"], cam_full, W, H, aspect, zmax, zmin, margin, size=size, wall_x=sbx, fit=fitf)
+            c = FO.crop_for(it["focus"], it["content"], cam_full, W, H, aspect, zmax, zmin, margin, size=size, wall_x=sbx, fit=fitf, **CK(sg))
             fit_d = c.get("fit") or fit_d
+            if c.get("side_fill") is not None or c.get("centre"): fill_d = c.get("side_fill"); cen_d = c.get("centre")
             x, y = c["x"], c["y"]
             tall_ok = it["focus"].label in ("Column", "TextColumn", "Panel")      # a column: its width counts, its top is shown
             inside = lambda b, px, py: b.x1 >= px - 1 and b.x2 <= px + size[0] + 1 and (tall_ok or (b.y1 >= py - 1 and b.y2 <= py + size[1] + 1))
@@ -231,10 +255,14 @@ def _focus_frame(shot, cam, cam_full, cfg, ctx, why, conf, max_cam_frac, prio):
                "header_kind": next((it["header"].label for it in its if it["header"] is not None), None), "samples": [it["t"] for it in its],
                "cut": sg.get("cut"), "merged": sg.get("merged", 0), "sidebar_x": sbx, "sidebar_in_window": side_in,
                "target_whole": bool(fits_all), "video_cut": bool(video and not fits_all), "path": [list(p) for p in path],
-               "why": its[0]["sel"]["why"]}
+               "why": its[0]["sel"]["why"], "side_fill": None if fit_d else fill_d, "centre": None if fit_d else cen_d}
         if rec["scale"] > zmax + 1e-3: why.append(f"segment {k}: scale {rec['scale']} over max {zmax}")
         if video and not fits_all: conf -= 0.2; why.append(f"segment {k}: playing video cut at an edge (aspect / free area)")
         if side_in: why.append(f"segment {k}: sidebar inside the window though the target ends before it")
+        if cen_d and not fit_d:
+            why.append(f"segment {k}: centred on the content column {cen_d['content']} (margins {cen_d['margin_l']}/{cen_d['margin_r']} px src,"
+                       f" source {cen_d['src']}, walls {cen_d['walls']}" + (f", page-colour fill l{fill_d['l']} r{fill_d['r']}" if fill_d else "") + ")")
+        elif centre_on and not fit_d and kind in CENTRE_KINDS: why.append(f"segment {k}: not centred (no page column found in pixels)")
         if fit_d: why.append(f"segment {k}: {kind} cannot fit at the panel aspect: shown whole (fit inside x{fit_d['s']}, blurred fill)")
         why.append(f"segment {k} {rec['t0']:.1f}-{rec['t1']:.1f} s: {kind} {rec['focus']} -> crop {size[0]}x{size[1]} scale {rec['scale']}"
                    + (f" (cut: {rec['cut']})" if rec["cut"] else "") + (f" [{rec['merged']} short merged]" if rec["merged"] else ""))

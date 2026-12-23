@@ -91,6 +91,20 @@ Run-4 fixes (2026-12-23, run 51326272201; owner rule: a video is never cropped):
   another picture) at its side edges. `window_edges` checks each target sample against the window the clip really shows
   at that moment (source clock -> plan clips -> output clock -> rendered segment); moments the edit cut out are listed
   under `not_shown`; issues name `t_src` and the output time.
+- Centred content column (owner 2026-12-23, run 51380791886 c6: post flush left, divider + sidebar sliver on the right):
+  `framing.center_content` (default true), `framing.margin_pct` (0.03 of the crop width per side), `framing.min_margin_px`
+  (6 source px). Per sample `focus.content_extent` finds the post's exact x-extent in pixels (content columns joined over
+  gaps < 28 px from the target outwards; a thin vertical page line = divider / sidebar border, or a wider empty gap, ends
+  it, so the cursor / sidebar never count; rows the cam covers are left out when the scan passes the cam's edge); one
+  median extent per segment. `crop_for(centre=...)` centres the crop on it: w = column + 2 m (wider only for zoom.max or
+  the content height at the panel aspect), source px only between the walls and <= m beyond the content, the rest of the
+  width page-colour fill (`side_fill` {l, r, color}; `render_bridge._src_crop`: crop + pad), so margins stay equal. The
+  crop may start left of the cam region's edge when its rows are clear of the cam. A video is never cut (walls drop
+  before that). Fit-inside segments keep their blurred fill. No pixels / no page background -> old crop.
+- Output check `content_centered` (REVIEW): per sampled frame whose lower panel is a page (>= 35 % page background;
+  title / caption bands masked): |left - right margin| > max(12 px, 2 % width), content within 3 px of a side edge, a
+  divider / border line or foreign content (sidebar sliver, neighbour) between the content and a side within 12 % of the
+  width. REVIEW when >= 2 checked frames (or every checked frame when fewer) show an issue; SKIPPED when none is a page.
 
 ## Endings (2026-12-23, `cuts.ending`)
 

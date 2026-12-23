@@ -178,6 +178,10 @@
    "motion_min_frac": 0.02,
    "scroll_frac": 0.35
   },
+  "center_content": true,
+  "margin_pct": 0.03,
+  "min_margin_px": 6,
+  "_center_doc": "zoom-to-focus (fit_content): the crop is centred on the post / content column's exact pixel extent (dividers, sidebar, cursor, cam excluded) with margin_pct of the crop width on each side (at least min_margin_px source px); a side the source cannot fill is page-colour fill, so margins stay equal (framing/focus.py content_extent + crop_for centre). center_content=false keeps the old crop.",
   "include_header": true,
   "header_max_px": 220,
   "header_pad_px": 90,
@@ -201,6 +205,7 @@
    "no_black_gap": "required",
    "window_edges": "required",
    "edge_band": "required",
+   "content_centered": "required",
    "caption_layer": "required",
    "cut_edges": "required",
    "screen_text": "required",
