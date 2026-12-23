@@ -22,7 +22,7 @@ class Zoom(unittest.TestCase):
     def test_post_column_fills_width(self):
         r = route(shot([COL, *HDR, SIDE_R, SIDE_L]), cfg=CFG)
         ww = r.window["w"]
-        self.assertTrue(580 <= ww <= 620, ww)
+        self.assertTrue(580 <= ww <= 640, ww)          # column 575 + 4 % margin per side
         self.assertAlmostEqual(r.window["scale"], OUT_W / ww, 3)
         for k in r.path:
             self.assertLessEqual(k.x, COL.x1); self.assertGreaterEqual(k.x + ww, COL.x2)      # whole column
@@ -61,9 +61,10 @@ class Zoom(unittest.TestCase):
         self.assertEqual(r.window["w"], 1080); self.assertEqual(r.window["scale"], 1.0)
 
     def test_header_assumed_when_not_detected(self):
-        r = route(shot([COL]), cfg=CFG)
+        pic = Box(640, 300, 1180, 600, "Image", 0.2)                 # a picture in the post, no author boxes detected
+        r = route(shot([pic]), cfg=CFG)
         self.assertEqual(r.targets[0].get("header_kind"), "HeaderAssumed")
-        self.assertLessEqual(r.path[0].y, COL.y1 - 90)
+        self.assertLessEqual(r.path[0].y, pic.y1 - 90)
 
     def test_force_window_shared(self):
         r = route(shot([COL]), cfg=CFG, force_window=(700, 540, 840))

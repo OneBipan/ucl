@@ -68,9 +68,22 @@ def apply(plan, S, rec=None, fonts_ok=None):
         if (S.get(gid) or {}).get("enabled") and not any(g.get("id") == gid for g in gs):
             un.append(f"{gid}.enabled: the planner gave this clip no {gid} content (not generated)")
     P["graphics"] = gs
+    # ---- title first in the cam panel (above / below the face) when it fits there; captions then keep clear of it
+    bands = []; title_pre = None
+    hl = next((g for g in P.get("graphics", []) if g.get("id") == "headline"), None)
+    if hl and seam and geom.get("known") and T.get("enabled", True) and T.get("text_source") != "none" and T.get("duration") != "intro" \
+            and T.get("placement", "auto_free_space") == "auto_free_space":
+        _t = " ".join((hl.get("params") or {}).get("lines") or []).strip()
+        if _t:
+            _th = _title_box_h(min(int(T.get("max_lines", 2)), max(1, (len(_t) + 25) // 26)))
+            capr = None
+            if P.get("captions") and C.get("enabled", True) and C.get("position", "auto") == "auto":
+                capr, r = PL.place_pair(geom, margins, seam, _cap_box_h((R.get("caption_styles") or {}).get(C.get("style", "seam_highlight")) or {"size": 96}), _th)
+            else: r = PL.place(geom, margins, seam, _th, box_w=900, extra=[], role="title")
+            if r and r["mode"] != "no_room": title_pre = r; bands.append([0, r["band"][0], W, r["band"][1]])
+            if capr: rep["placement"]["_pair_captions"] = capr
     # ---- captions
     cap = P.get("captions")
-    bands = []
     if cap and not C.get("enabled", True):
         P.pop("captions"); cap = None; rep["notes"].append("speech captions removed (spec captions.enabled=false); title kept if enabled")
     elif cap:
@@ -103,7 +116,7 @@ def apply(plan, S, rec=None, fonts_ok=None):
         # position
         ch = _cap_box_h(st or {"size": 96}); pos = C.get("position", "auto")
         if pos == "auto":
-            r = PL.place(geom, margins, seam, ch) if seam else None
+            r = rep["placement"].pop("_pair_captions", None) or (PL.place(geom, margins, seam, ch, extra=list(bands)) if seam else None)
             if r and r["mode"] != "no_room": cap["y"] = r["y"]; rep["placement"]["captions"] = r
             else: rep["placement"]["captions"] = r or {"mode": "seam_rule", "why": "no geometry: caption y kept (seam rule)", "y": cap.get("y")}
         elif pos == "top": cap["y"] = margins["top"] + ch // 2 + 20; rep["placement"]["captions"] = {"mode": "top", "y": cap["y"]}
@@ -135,7 +148,7 @@ def apply(plan, S, rec=None, fonts_ok=None):
         pl = T.get("placement", "auto_free_space")
         if pl == "fixed": tg["yc"] = int(T.get("fixed_y") or seam); rep["placement"]["title"] = {"mode": "fixed", "y": tg["yc"]}
         elif pl == "auto_free_space":
-            r = PL.place(geom, margins, seam, th, box_w=900, extra=bands)
+            r = title_pre or PL.place(geom, margins, seam, th, box_w=900, extra=bands, role="title")
             if r and r["mode"] != "no_room": tg["yc"] = r["y"]; rep["placement"]["title"] = r
             else: rep["placement"]["title"] = r or {"mode": "seam_rule", "why": "no geometry: old seam rule (box bottom at seam + 202)", "y": tg["y"]}
         else: rep["placement"]["title"] = {"mode": "seam", "y": tg["y"]}

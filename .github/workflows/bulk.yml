@@ -226,15 +226,33 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: jobs
+          sparse-checkout: |
+            jobs
+            packs
+            bulk
+            presets
       - id: s
         env:
           UCL_KEY: ${{ secrets.UCL_KEY }}
           JOB: ${{ inputs.job }}
           MAXC: ${{ inputs.max_clips }}
+          CAMPAIGN: ${{ inputs.campaign }}
+          OVR: ${{ inputs.overrides }}
         run: |
           case "$JOB" in *[!A-Za-z0-9_-]*|"") echo "bad job"; exit 1;; esac
+          case "$CAMPAIGN" in *[!A-Za-z0-9_-]*|"") echo "bad campaign"; exit 1;; esac
           openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:UCL_KEY -in "jobs/${JOB}_bulkplans.json.enc" > /tmp/p.json
+          # endings (spec cuts.finish_thought) for clips planned before it existed: same step as each render job, so the
+          # footage segment key below covers the extended span (bulk/refinish.py; the log shows counts and times only)
+          mkdir -p /tmp/jobw
+          for SRC in $(python3 -c "import json; print(' '.join(sorted({x['source'] for x in json.load(open('/tmp/p.json'))['items']})))"); do
+            case "$SRC" in *[!A-Za-z0-9_-]*|"") echo "bad source"; exit 1;; esac
+            openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:UCL_KEY -in "packs/pack-$SRC.enc" | tar xz -C /tmp/jobw --wildcards '*_words.json' || true
+          done
+          mkdir -p /tmp/jobw/cache; find /tmp/jobw -name '*_words.json' -not -path '/tmp/jobw/cache/*' -exec mv {} /tmp/jobw/cache/ \;
+          python3 -m bulk.spec resolve "$CAMPAIGN" any --overrides-env OVR --out /tmp/spec_plan.json > /dev/null
+          python3 -m bulk.refinish /tmp/p.json /tmp/jobw /tmp/spec_plan.json
+          rm -rf /tmp/jobw
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
           import hashlib, json, os, re
           d = json.load(open('/tmp/p.json')); n = int(os.environ['MAXC']); assert 1 <= n <= 20
@@ -291,13 +309,20 @@ jobs:
           SRC: ${{ matrix.item.source }}
           I: ${{ matrix.item.i }}
           J: ${{ matrix.item.j }}
+          CAMPAIGN: ${{ inputs.campaign }}
+          OVR: ${{ inputs.overrides }}
         run: |
           t0=$(date +%s); case "$JOB$SRC$I$J" in *[!A-Za-z0-9_-]*) echo "bad name"; exit 1;; esac
+          case "$CAMPAIGN" in *[!A-Za-z0-9_-]*|"") echo "bad campaign"; exit 1;; esac
           mkdir -p "$OUT/logs" "$RUNNER_TEMP/job"
           dec(){ openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:UCL_KEY -in "$1" -out "$2"; }
           bash .github/engine.sh
           dec "jobs/$JOB.json.enc" "$RUNNER_TEMP/job.json"; dec "jobs/${JOB}_bulkplans.json.enc" "$RUNNER_TEMP/plans.json"
           openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:UCL_KEY -in "packs/pack-$SRC.enc" | tar xz -C "$RUNNER_TEMP/job"
+          # endings: the same bulk/refinish.py pass as the matrix job (identical inputs -> identical spans); rows with the
+          # added sentences go to the encrypted logs only, the public log shows counts and times
+          python3 -m bulk.spec resolve "$CAMPAIGN" any --overrides-env OVR --out "$RUNNER_TEMP/spec_plan.json" > /dev/null
+          python3 -m bulk.refinish "$RUNNER_TEMP/plans.json" "$RUNNER_TEMP/job" "$RUNNER_TEMP/spec_plan.json" --report "$OUT/logs/refinish.json"
           python3 - "$RUNNER_TEMP" "$I" "$J" <<'PY'
           import json, sys
           rt, i, j = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]); x = json.load(open(f"{rt}/plans.json"))["items"][i]
@@ -412,8 +437,10 @@ jobs:
               if c.get("id") != "frame_check" or c.get("status") != "REVIEW" or z.get("mode") != "fit_content" or zq.get("status") != "PASS": continue
               rows = [r for r in ((c.get("evidence") or {}).get("beats") or []) if r.get("why")]
               ms = [re.fullmatch(r"window enlarged x([0-9.]+) \(zoom\)", w) for r in rows for w in r["why"]]
-              if rows and all(ms) and all(float(m.group(1)) <= float(z.get("max", 2.0)) + 0.01 for m in ms):
-                  c["status"] = "PASS"; c["settled_by"] = f"spec framing.zoom fit_content max {z.get('max')} (owner-approved 2026-12-22); output zoom check PASS"
+              # zoom-to-focus: one scale per window segment; each flagged S must also be one the output zoom check saw
+              zs = [float(x) for x in ((zq.get("evidence") or {}).get("scales") or [(zq.get("evidence") or {}).get("scale") or 0])]
+              if rows and all(ms) and all(float(m.group(1)) <= float(z.get("max", 2.0)) + 0.01 and any(abs(float(m.group(1)) - x) <= 0.01 for x in zs) for m in ms):
+                  c["status"] = "PASS"; c["settled_by"] = f"spec framing.zoom fit_content max {z.get('max')} (rule proposed 2026-12-22, owner okay 2026-12-23 pending explicit confirm); output zoom check PASS"
           if eng.get("executed") and checks:
               ev = max((c.get("status") for c in checks if c.get("status") in R), key=lambda s: R[s], default=ev)
           final = max([ev, ov], key=lambda s: R.get(s, 1))

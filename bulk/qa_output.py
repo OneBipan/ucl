@@ -13,6 +13,10 @@ Checks (each PASS / REVIEW / FAIL with evidence):
   ending          last word is a conjunction / filler, or has no sentence-final punctuation while speech goes on
                   < 1.0 s after the cut: "unfinished ending"                                                        REVIEW
   zoom            the window scale in the plan matches the spec (fit_content <= framing.zoom.max; none = 1.0)      FAIL
+                  per window segment (zoom-to-focus): evidence scale / target kind / box per segment; a playing-video
+                  target cut at an edge, or the sidebar inside the window while the target ends before it -> REVIEW
+  text_placement  captions / title placement report (bulk/spec_apply.py): a band over a face or the focus target,
+                  or the title over the captions -> REVIEW
 Overall = worst of these and the engine verification (verify.py). Also writes <clip>.phone.jpg (one still, 540 px wide).
 QA policy (spec qa.checks): "required" (default) or "advisory". Advisory turns a FAIL into REVIEW (never PASS) and the
 check is listed under "advisory"; face_in_cam, no_black_gap, caption_layer, screen_text are always required.
@@ -84,6 +88,7 @@ def media_locator(P, rec, seam, out_h=1920):
     if not (media and win.get("w") and win.get("h") and clips and seam): return None
     keys = sorted(panel.get("keys") or [])
     sx, sy = win["w"] / 1080.0, win["h"] / float(out_h - seam)
+    so = win.get("segs_out") or []
     cw, ch = ((rec.get("cam_crop") or [0, 0]) + [0, 0])[:2]
     cams = [(a, e, x, y) for a, e, x, y in (rec.get("cam_pos") or [])]
     times = sorted({m["t"] for m in media})
@@ -93,7 +98,7 @@ def media_locator(P, rec, seam, out_h=1920):
             if k["at"] - 0.05 <= t <= k["at"] + (k["out"] - k["in"]) + 0.05: return k["in"] + t - k["at"]
         return None
 
-    def win_xy(t):
+    def win_xy(t, keys=keys):
         if not keys: return win.get("x", 0), win.get("y", 0)
         if t <= keys[0][0]: return keys[0][1], keys[0][2]
         for (t0, x0, y0), (t1, x1, y1) in zip(keys, keys[1:]):
@@ -106,8 +111,12 @@ def media_locator(P, rec, seam, out_h=1920):
         if st is None: return None
         near = min(times, key=lambda u: abs(u - st))
         if abs(near - st) > 2.0: return None                               # no page sample close enough in time
-        wx, wy = win_xy(t); x, y, w, h = box[:4]
-        X, Y, FW, FH = wx + (x + w / 2) * sx, wy + (y + h / 2) * sy, w * sx, h * sy
+        x, y, w, h = box[:4]
+        sg = next((g for g in so if g["t0"] - 1e-3 <= t < g["t1"]), so[-1] if so else None)
+        if sg:                                                              # zoom-to-focus: this segment's crop and scale
+            wx, wy = win_xy(t, sorted(sg.get("keys") or [])); ssx, ssy = sg["w"] / 1080.0, sg["h"] / float(out_h - seam)
+        else: (wx, wy), ssx, ssy = win_xy(t), sx, sy
+        X, Y, FW, FH = wx + (x + w / 2) * ssx, wy + (y + h / 2) * ssy, w * ssx, h * ssy
         if any(cx <= X <= cx + cw and cy <= Y <= cy + ch for a, e, cx, cy in cams if a - 1 <= st <= e + 1): return None
         inside = lambda m: m["box"][0] <= X <= m["box"][2] and m["box"][1] <= Y <= m["box"][3]
         here = [m for m in media if m["t"] == near and inside(m)]
@@ -167,7 +176,13 @@ def window_edges(F, seam, rec):
         for s in rec["shots"]: P += [(k["t"], k["x"], k["y"]) for k in s.get("path") or []]
         P.sort()
         for tg in rec.get("targets") or []:
-            x1, y1, x2, y2 = tg["box"]; k = min(P, key=lambda k: abs(k[0] - tg["t"])) if P else None
+            x1, y1, x2, y2 = tg["box"]
+            if tg.get("crop"):                                   # zoom-to-focus: the crop at that sample (per segment size)
+                cx, cy, cw_, ch_ = tg["crop"]
+                if x1 < cx - 4 or x2 > cx + cw_ + 4 or (tg.get("label") == "Video" and (y1 < cy - 4 or y2 > cy + ch_ + 4)):
+                    issues.append(f"t={tg['t']}: target {tg['label']} {x1},{y1}-{x2},{y2} outside crop {cx},{cy} {cw_}x{ch_}")
+                continue
+            k = min(P, key=lambda k: abs(k[0] - tg["t"])) if P else None
             tol = 0.05 * ww if tg.get("label") not in ("Panel", "Screen") else 10 ** 9   # same 5 % rule as the router
             if k and x2 - x1 <= ww + tol and (x1 < k[1] - 4 - tol / 2 or x2 > k[1] + ww + 4 + tol / 2):
                 issues.append(f"t={tg['t']}: target {tg['label']} {x1}-{x2} outside window {k[1]}-{k[1] + ww}")
@@ -237,16 +252,43 @@ def ending(P, words):
 
 
 def zoom_check(P, spec):
-    """The window scale the plan draws vs the spec: fit_content may enlarge up to framing.zoom.max, 'none' must be 1.0."""
+    """The window scale the plan draws vs the spec: fit_content may enlarge up to framing.zoom.max, 'none' must be 1.0.
+    Zoom-to-focus plans (panel.win.segs_out): every segment's scale is checked; evidence per segment (time, scale, target
+    kind, box); REVIEW when a playing video target is cut at an edge, or the sidebar shows inside the window on a segment
+    whose target ends before the sidebar."""
     win = (((P.get("video") or [{}])[0].get("layout") or {}).get("panel") or {}).get("win") or {}
     if not win.get("w"): return c("zoom", "SKIPPED", why="no window panel in this layout")
-    sc = round(1080.0 / win["w"], 4) if not win.get("pad") else 1.0
+    segs = win.get("segs_out") or []
+    scales = [round(1080.0 / g["w"], 4) for g in segs] if segs else [round(1080.0 / win["w"], 4) if not win.get("pad") else 1.0]
+    sc = max(scales)
+    ev = [{"t0": g["t0"], "t1": g["t1"], "scale": round(1080.0 / g["w"], 4), "kind": g.get("kind"), "box": g.get("focus"),
+           "crop": [g["w"], g["h"]], "target_whole": g.get("target_whole"), "sidebar_in_window": g.get("sidebar_in_window")} for g in segs]
     z = ((spec or {}).get("framing") or {}).get("zoom") or {}
-    if not spec: return c("zoom", "PASS" if sc <= 1.001 else "REVIEW", scale=sc, why="no spec: any enlargement needs a look")
+    extra = {"segments": ev} if segs else {}
+    if not spec: return c("zoom", "PASS" if sc <= 1.001 else "REVIEW", scale=sc, scales=scales, why="no spec: any enlargement needs a look", **extra)
     mode, mx = z.get("mode", "none"), float(z.get("max", 2.0))
-    if mode == "none" and sc > 1.001: return c("zoom", "FAIL", scale=sc, why="window enlarged but spec framing.zoom.mode is none")
-    if sc > mx + 0.01: return c("zoom", "FAIL", scale=sc, max=mx, why="window enlarged beyond spec framing.zoom.max")
-    return c("zoom", "PASS", scale=sc, mode=mode, max=mx)
+    if mode == "none" and sc > 1.001: return c("zoom", "FAIL", scale=sc, scales=scales, why="window enlarged but spec framing.zoom.mode is none", **extra)
+    if sc > mx + 0.01: return c("zoom", "FAIL", scale=sc, scales=scales, max=mx, why="window enlarged beyond spec framing.zoom.max", **extra)
+    bad = [f"segment {i} {g['t0']}-{g['t1']} s: playing video cut at an edge" for i, g in enumerate(segs) if g.get("kind") == "Video" and g.get("video_cut")]
+    bad += [f"segment {i} {g['t0']}-{g['t1']} s: sidebar inside the window, target ends before it" for i, g in enumerate(segs) if g.get("sidebar_in_window")]
+    if bad: return c("zoom", "REVIEW", scale=sc, scales=scales, max=mx, mode=mode, why="; ".join(bad), **extra)
+    return c("zoom", "PASS", scale=sc, scales=scales, mode=mode, max=mx, **extra)
+
+
+def text_placement(fr, clip_name):
+    """Placement report of this clip (framing.json spec_applied, bulk/spec_apply.py): captions or title over a face or the
+    focus target, or the title over the captions -> REVIEW (evidence: level, band, kinds covered)."""
+    rep = next((r for r in (fr.get("spec_applied") or []) if r.get("clip") == clip_name), None)
+    if not rep: return c("text_placement", "SKIPPED", why="no placement report for this clip (no spec / not rendered by the bridge)")
+    pl = rep.get("placement") or {}; issues = []; ev = {}
+    for k in ("captions", "title"):
+        r = pl.get(k) or {}
+        if not r: continue
+        ev[k] = {"level": r.get("level"), "mode": r.get("mode"), "band": r.get("band"), "over": r.get("over")}
+        hard = [o for o in (r.get("over") or []) if o.startswith("face") or o == "focus"]
+        if hard: issues.append(f"{k} over {', '.join(hard)}")
+        if k == "title" and "extra" in (r.get("over") or []): issues.append("title over the captions")
+    return c("text_placement", "REVIEW" if issues else "PASS", issues=issues, **ev)
 
 
 def apply_policy(checks, spec):
@@ -285,7 +327,7 @@ def _module():
     return {"file": f, "sha256_12": hashlib.sha256(open(f, "rb").read()).hexdigest()[:12], "version": QA_VERSION}
 
 
-QA_VERSION = "qa_output 2026-12-22d + ending, zoom, spec qa policy"
+QA_VERSION = "qa_output 2026-12-23a + zoom per segment (focus), text_placement"
 MODULE = _module()
 
 
@@ -381,7 +423,7 @@ def main(a):
     checks = []
     for fn in (lambda: face_in_cam(F, seam), lambda: black_gap(F), lambda: window_edges(F, seam, rec),
                lambda: caption_layer(P, W, meta, spec), lambda: cut_edges(P, W), lambda: ending(P, W), lambda: zoom_check(P, spec),
-               lambda: screen_text(F, meta, seam),
+               lambda: screen_text(F, meta, seam), lambda: text_placement(fr, os.path.basename(mp4)),
                lambda: face_in_window(F, seam, in_media=media_locator(P, rec, seam, F[0][1].shape[0] if F else 1920))):
         try: checks.append(fn())
         except Exception as ex: checks.append(c("error", "REVIEW", error=f"{type(ex).__name__}: {ex}"))

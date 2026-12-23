@@ -15,9 +15,14 @@ shot ──► classify.py ──► registry.METHODS[type] ──► FramingRes
 - `methods/facecam_screen.py`: the only proper method this round (owner rules 2026-12-19: cam detected per shot, cam panel
   fixed on top, lower window pans only, native scale, window starts at the target's left edge, an embedded video in view is
   kept whole, transcript cue words pick video vs post/text, nav List Items are not content). Spec `framing` arrives as
-  `ctx["cfg"]`: `zoom.mode fit_content` (owner approved 2026-12-22) makes the window the content target + author header +
-  margin in the panel's aspect, scaled up to 1080 wide (scale <= zoom.max, constant per shot; `window` gains `panel_h`,
-  `scale`, `zoom`; `cam_h + panel_h = 1920`); `content_priority`, `include_header`, `follow.mode none`, pan/hold/cam frac.
+  `ctx["cfg"]`: `zoom.mode fit_content` = zoom-to-focus (2026-12-23, `framing/focus.py`): per sample the target the
+  streamer is focused on (playing video > picture / media block > post column > panel; never a page-wide box or one over
+  the sidebar), crop = target + author line + margin in the panel's aspect, zoom per SEGMENT (<= zoom.max); segments
+  split on a target change (cut at a sentence end / word gap), < focus.min_seg_s merged. `window` = {w, h (segment 0),
+  panel_h, scale, zoom "focus", cam_h_need, segments [{t0, t1, w, h, scale, kind, focus, content, path, cut,
+  sidebar_x, sidebar_in_window, target_whole, video_cut}]}; targets carry the crop per sample. `ctx["force_cam_h"]` =
+  the clip's cam panel height. Samples may carry `pix` / `pix_next` (grey frames 0.4 s apart) for pixel layout + motion.
+  `content_priority`, `include_header`, `follow.mode none`, pan/hold/cam frac still drive zoom mode none.
   `ctx["force_window"] = (w, h, cam_h)` gives every shot of a clip one geometry. Mode `none` = the native rule above.
 - `methods/fallback.py`: every other type, **marked** `fallback=True`, layout `reelsaw:<layout>` when reelsaw decided the
   shot, else `existing:engine_auto` (engine `ucl/framing.py`); confidence 0.5, so it always goes to an agent.

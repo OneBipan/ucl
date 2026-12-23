@@ -21,7 +21,7 @@
   "facecam_screen": {
    "framing": {
     "method": "facecam_screen",
-    "zoom": {"mode": "fit_content", "max": 2.0},
+    "zoom": {"mode": "fit_content", "max": 2.5, "_doc": "2026-12-23: video in a 575 px post column needs ~1.85x; 2.5 leaves headroom"},
     "include_header": true
    }
   }

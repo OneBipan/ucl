@@ -114,6 +114,20 @@
    "margin_px": 16
   },
   "content_priority": ["Video", "Image", "TextColumn", "Panel"],
+  "focus": {
+   "_doc": "zoom-to-focus (zoom.mode fit_content; framing/focus.py): per sample the target he is focused on (playing video > picture / media block < 60 % width > post column > panel; page-wide boxes and boxes over the sidebar are never targets), crop = target + author line + margin at the panel aspect; segments = same target (IoU > iou_same), cut at a sentence end / word gap, shorter than min_seg_s merged",
+   "page_wide_frac": 0.7,
+   "image_max_frac": 0.6,
+   "margin_frac": 0.04,
+   "header_px": 100,
+   "header_min_px": 60,
+   "header_max_px": 110,
+   "header_search_px": 220,
+   "iou_same": 0.5,
+   "min_seg_s": 2.0,
+   "motion_min_frac": 0.02,
+   "scroll_frac": 0.35
+  },
   "include_header": true,
   "header_max_px": 220,
   "header_pad_px": 90,
@@ -142,7 +156,9 @@
    "face_in_window": "required",
    "ending": "required",
    "framing_handoff": "required",
-   "framing_fallback": "required"
+   "framing_fallback": "required",
+   "zoom": "required",
+   "text_placement": "required"
   }
  },
  "by_footage": {

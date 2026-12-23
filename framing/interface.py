@@ -30,6 +30,9 @@ class Sample:
     t: float
     regions: list = field(default_factory=list)     # Box list from ScreenParser (Video/Image/Text/Side Bar/...)
     faces: list = field(default_factory=list)       # Box list of LIVE faces (static/looping faces already removed)
+    pix: object = None                              # optional grey frame (numpy uint8, source size) for framing/focus.py
+    pix_next: object = None                         # optional grey frame ~0.4 s later (motion: playing video vs still)
+    activity: list = field(default_factory=list)    # optional [(x, y)] activity / cursor points (source px)
 
 
 @dataclass

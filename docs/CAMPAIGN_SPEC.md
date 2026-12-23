@@ -3,7 +3,7 @@
 One schema for every campaign kind (facecam + screen streams, multi-cam podcasts, talking heads, gameplay, IRL, vertical
 sources, slides). Code: `bulk/spec.py` (resolve + validate), `bulk/spec_apply.py` (spec -> render plan),
 `bulk/placement.py` (text placement), `framing/methods/facecam_screen.py` (zoom), `bulk/caption_styles.py` (styles),
-`bulk/qa_output.py` (QA policy, `ending`, `zoom`), `bulk/plan.py` (lengths, finish_thought, hashtags).
+`bulk/qa_output.py` (QA policy, `ending`, `zoom`, `text_placement`), `framing/focus.py` (focus target, segments), `bulk/plan.py` (lengths, finish_thought, hashtags).
 
 ## Layers (later wins; dicts merge key by key, lists are replaced)
 
@@ -47,9 +47,28 @@ Keys starting with `_` are comments. Open maps (any key allowed): `compliance`, 
 `qa.checks.<id>` is `required` (default) or `advisory`. There is no `off`. Advisory only turns that check's FAIL into
 REVIEW and lists it under `advisory`; REVIEW stays REVIEW; nothing becomes PASS. `face_in_cam`, `no_black_gap`,
 `caption_layer`, `screen_text` can never be advisory (validation error). No check may be silenced to reach PASS.
-Engine `frame_check` flags every enlarged window ("window enlarged xS (zoom)"); the verdict step settles that one reason
-only when the spec zoom mode is fit_content, S <= `framing.zoom.max`, and the independent output check `zoom` PASSED
-(owner approved zoom-to-content on 2026-12-22). Any other frame_check reason stays REVIEW.
+Engine `frame_check` flags every enlarged window ("window enlarged xS (zoom)"); with zoom-to-focus the bridge runs it once
+per window segment (each row carries its segment's S). The verdict step settles that one reason only when the spec zoom
+mode is fit_content, every S <= `framing.zoom.max`, every S is one of the segment scales the output check `zoom` saw,
+and `zoom` PASSED (zoom-to-content proposed 2026-12-22). Any other frame_check reason stays REVIEW. `zoom` REVIEWs a
+segment whose playing video is cut at an edge or whose window shows the sidebar although its target ends before it;
+`text_placement` REVIEWs captions / title over a face or the focus target, or the title over the captions.
+
+## Zoom-to-focus (2026-12-23)
+
+`framing/focus.py` (pure; numpy only for the pixel helpers the bridge feeds): candidates per sample from ScreenParser
+boxes outside the cam: ScreenParser Video, Image narrower than 60 % (a tall one = post column), media blocks found in the
+page's main column (pixels), the main column itself (page box minus its right sidebar: Side Bar box, else the vertical
+gap between column and sidebar found on 6 horizontal bands so an overlay does not hide it). Score: kind (Video > media /
+picture > column > panel) + motion inside the box between the sample and a frame 0.4 s later (playing video; a
+whole-column change = scroll, no bonus) + activity points. Crop: target + author line (ScreenParser text boxes above,
+else text rows above in pixels, else 100 px) + 4 % margin, panel aspect 1080 x (1920 - cam_h), never the cam, video
+never cut (the clip's cam panel grows, up to 840 px, when a wide target needs fewer window rows). Segments: same target
+(IoU > 0.5); a change cuts at the latest sentence end in the later half between the two samples, else the widest word
+gap, else at the sample; segments < 2 s merge. Render: `render_bridge.segments_out` maps segments to the output clock
+(beats), `segments_filter` = split + trim per segment + crop/scale + concat (zoom changes only at a cut).
+Placement: title first in the cam panel (above / below the face), else just below the face over the seam; captions
+strict (clear of page text) else on the seam band; never a face or the focus target.
 
 ## Keys
 
@@ -130,11 +149,22 @@ Reader = module that reads the key. RESERVED = documented, not built: when switc
 | `sfx.enabled` | bool | `false` | RESERVED spec control of engine sfx | spec_unhonoured |
 | `punch_in.enabled` | bool | `false` | RESERVED peak punch-in | spec_unhonoured |
 | `framing.method` | string one of auto, facecam_screen, fallback | `"auto"` | auto / facecam_screen (router decides per shot) / fallback (reserved) | render_bridge / spec_apply |
-| `framing.zoom.mode` | string one of none, fit_content | `"none"` | none (native scale) / fit_content (window = content + header + margin, scaled to 1080 wide) | framing/methods/facecam_screen.py |
-| `framing.zoom.max` | number range 1.0..3.0 | `2.0` | largest scale (1.0-3.0); verified by qa_output zoom | facecam_screen.py, qa_output.zoom_check, verdict |
+| `framing.zoom.mode` | string one of none, fit_content | `"none"` | none (native scale) / fit_content = zoom-to-focus: per sample the focus target (framing/focus.py), per segment one crop (target + author line + margin, panel aspect), cut at a sentence end / word gap on a target change, pan on small moves | framing/focus.py, facecam_screen._focus_frame, render_bridge.segments_filter |
+| `framing.zoom.max` | number range 1.0..3.0 | `2.0` | largest scale (1.0-3.0) of every segment; verified per segment by qa_output zoom (tjr: 2.5) | focus.crop_for, qa_output.zoom_check, verdict |
 | `framing.zoom.min` | number range 1.0..3.0 | `1.0` | smallest scale | facecam_screen.py |
-| `framing.zoom.margin_px` | number range 0..200 | `16` | source px around the content in the zoomed window | facecam_screen.py |
-| `framing.content_priority` | list one of Video, Image, TextColumn, Panel | `["Video", "Image", "TextColumn", "Panel"]` | order of target kinds: Video, Image (post column / picture), TextColumn, Panel | facecam_screen.pick_target |
+| `framing.zoom.margin_px` | number range 0..200 | `16` | legacy (pre-focus fit_content); zoom-to-focus uses `framing.focus.margin_frac` | - |
+| `framing.focus.page_wide_frac` | number range 0.3..1.0 | `0.7` | a box wider than this share of the frame is a page, never a focus target | focus.page_like |
+| `framing.focus.image_max_frac` | number range 0.2..1.0 | `0.6` | Image boxes narrower than this share are pictures / post areas | focus.select |
+| `framing.focus.margin_frac` | number range 0..0.3 | `0.04` | margin around target + header, share of its width | focus.crop_for |
+| `framing.focus.header_px` | number range 0..400 | `100` | assumed author-line height (1080p px) when none is detected | focus.header_for |
+| `framing.focus.header_min_px` | number range 0..400 | `60` | clamp of the assumed header | focus.header_for |
+| `framing.focus.header_max_px` | number range 0..400 | `110` | clamp of the assumed header | focus.header_for |
+| `framing.focus.header_search_px` | number range 0..600 | `220` | how far above the target a detected header (ScreenParser text / pixel text rows) may start | focus.header_for, header_top |
+| `framing.focus.iou_same` | number range 0.05..0.95 | `0.5` | same target across samples when IoU > this (else a new segment) | focus.group_samples |
+| `framing.focus.min_seg_s` | number range 0..30 | `2.0` | shortest segment; shorter ones merge into a neighbour (source and output clock) | focus.build_segments, render_bridge.segments_out |
+| `framing.focus.motion_min_frac` | number range 0..1 | `0.02` | changed-pixel share (0.4 s apart) that marks a playing video / active box | focus.score |
+| `framing.focus.scroll_frac` | number range 0..1 | `0.35` | whole-column change above this, spread over its height = a scroll (no motion bonus) | focus.is_scroll |
+| `framing.content_priority` | list one of Video, Image, TextColumn, Panel | `["Video", "Image", "TextColumn", "Panel"]` | order of target kinds for zoom mode none (zoom-to-focus scores kinds itself) | facecam_screen.pick_target |
 | `framing.include_header` | bool | `true` | keep the post's author line above the target | facecam_screen._keep_box |
 | `framing.header_max_px` | number range 0..600 | `220` | how far above the target a header box may sit | facecam_screen.header_box |
 | `framing.header_pad_px` | number range 0..400 | `90` | assumed header height when none is detected (0 = none) | facecam_screen._keep_box |

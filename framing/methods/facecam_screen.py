@@ -8,12 +8,18 @@ Owner rules (2026-12-19):
  4. lower window at NATIVE scale (no enlargement), 1080 px wide, starting at the target's left edge, as little sidebar as
     the target allows.
 Input: Shot (samples with ScreenParser regions + live faces, words). Output: FramingResult (layout cam_top_window).
-Zoom-to-content (owner approved 2026-12-22, spec framing.zoom.mode = fit_content): the window is the content target (the
-post column / video he watches) plus its author header and a small margin, in the output panel's aspect, scaled up to
-1080 wide (scale <= framing.zoom.max, constant per shot, never animated); sidebars fall outside it. mode "none" keeps the
-native-scale rule above. ctx: cfg = spec "framing" section; force_window = (w, h, cam_h) to share one geometry per clip."""
+Zoom-to-focus (spec framing.zoom.mode = fit_content; owner 2026-12-22 zoom-to-content, 2026-12-23 crop to what he is
+focused on): framing/focus.py picks per sample the FOCUS target (a playing video > a picture / media block narrower than
+60 % > the post column > a panel; page-wide boxes and anything reaching over the sidebar are never a target; a page box is
+cut to its main column). The crop = target + its author line above + margin, at the panel aspect (1080 x (1920 - cam_h)),
+zoom = 1080 / crop w in [zoom.min, zoom.max], a video never cut. Consecutive samples with the same target form a SEGMENT
+(one constant crop size = median box); a target change is a hard cut at a sentence end / word gap; small moves pan;
+segments < framing.focus.min_seg_s merge. The cam panel height is one per clip (cam aspect, <= cam.max_frac).
+mode "none" keeps the native-scale rule above. ctx: cfg = spec "framing" section; force_cam_h = the clip's cam panel
+height (bridge, shots with different cams); force_window = (w, h, cam_h) only for mode none (legacy)."""
 from ..interface import Box, FramingResult, Keyframe, OUT_W, OUT_H
 from ..classify import cam_box, cam_boxes
+from .. import focus as FO
 
 WATCH_CUES = {"video", "watch", "watching", "look", "looking", "clip", "see", "this", "that", "footage", "play", "playing",
               "replay", "chart", "graph", "picture", "photo", "image", "post", "tweet", "read", "says"}
@@ -118,6 +124,118 @@ def _keep_box(s, tgt, must, cam, ww_limit, cfg, H):
     return Box(x1, y1, x2, y2, tgt.label), hdr
 
 
+def _cam_fit(cam, cam_h, W, H):
+    """Cam crop at the aspect that fills OUT_W x cam_h, trimmed around the cam box centre."""
+    ar = OUT_W / cam_h
+    if cam.w / max(cam.h, 1) > ar:          # cam box too wide: trim sides around its centre
+        nw = cam.h * ar; cx = cam.cx
+        return Box(max(0, cx - nw / 2), cam.y1, min(W, cx + nw / 2), cam.y2, cam.label)
+    nh = cam.w / ar; cy = cam.cy            # too tall: trim top/bottom around its centre
+    return Box(cam.x1, max(0, cy - nh / 2), cam.x2, min(H, cy + nh / 2), cam.label)
+
+
+def _focus_frame(shot, cam, cam_full, cfg, ctx, why, conf, max_cam_frac, prio):
+    """Zoom-to-focus framing of one shot (framing/focus.py). -> FramingResult, or None when no sample has a target."""
+    W, H = shot.W, shot.H
+    zoom = cfg.get("zoom") or {}; fol = cfg.get("follow") or {}
+    fc = dict(cfg.get("focus") or {})
+    zmax, zmin = float(zoom.get("max", 2.0)), float(zoom.get("min", 1.0))
+    pan_px_s = fol.get("pan_px_s", PAN_PX_S); hold_px = fol.get("hold_px", HOLD_PX)
+    cam_h0 = _even(min(OUT_W * cam_full.h / max(cam_full.w, 1), max_cam_frac * OUT_H))
+    cam_hmax = max(_even(max_cam_frac * OUT_H), OUT_H - _even(H))        # native 1:1 needs 1080 window rows -> cam 840
+    items, skipped, prevf = [], [], None
+    for s in shot.samples:
+        lay, mot = {}, {}
+        if getattr(s, "pix", None) is not None:
+            try: lay, mot = FO.pixel_layout(s.regions, cam_full, s.pix, getattr(s, "pix_next", None), W, H, fc)
+            except Exception as ex: why.append(f"t={s.t:.1f}: pixel layout failed ({type(ex).__name__}: {ex})")
+        f = FO.select(s.regions, cam_full, W, H, fc, lay, mot, getattr(s, "activity", None) or None, prio, prevf)
+        if f is None: skipped.append(s.t); continue
+        prevf = f["box"]
+        ptop = None
+        if getattr(s, "pix", None) is not None and f["kind"] in ("Video", "Media", "Image"):
+            try: ptop = FO.header_top(s.pix, f["column"] or f["box"], f["box"].y1, FO.P(fc, "header_search_px") * H / 1080.0)
+            except Exception: ptop = None
+        hdr, hhow = FO.header_for(f, s.regions, cam_full, H, fc, ptop)
+        content = FO.union([f["box"], hdr], f["kind"]) if hdr is not None else f["box"]
+        items.append({"t": s.t, "focus": f["box"], "content": content, "header": hdr, "header_how": hhow, "sel": f})
+    if not items: return None
+    if skipped: why.append(f"no focus target at t={', '.join(f'{t:.1f}' for t in skipped)} (held the neighbouring segment)")
+    segs = FO.build_segments(items, shot.start, shot.end, shot.words, fc)
+    if fol.get("mode") == "none":                   # follow off: one segment, the first window held
+        segs = [{"items": items, "t0": shot.start, "t1": shot.end, "cut": None}]
+    margin = FO.P(fc, "margin_frac")
+    # cam panel height: the cam's own aspect, grown (up to cam_hmax) when a segment's crop needs fewer window rows to stay
+    # as wide as it wants (wide panel / page at native scale); one value per clip (bridge passes force_cam_h)
+    need = cam_h0
+    for sg in segs:
+        its = sg["items"]; kinds = [it["sel"]["kind"] for it in its]; kind = max(set(kinds), key=kinds.count)
+        c = FO.crop_for(FO.median_box([it["focus"] for it in its], kind), FO.median_box([it["content"] for it in its], kind),
+                        cam_full, W, H, OUT_W / (OUT_H - cam_h0), zmax, zmin, margin,
+                        wall_x=next((it["sel"]["sidebar_x"] for it in its if it["sel"]["sidebar_x"] is not None), None))
+        if c.get("want_w"): need = max(need, _even(OUT_H - OUT_W * c["region_h"] / c["want_w"]) + 2)
+    cam_need = min(cam_hmax, need)
+    cam_h = ctx.get("force_cam_h") or cam_need
+    panel_h = OUT_H - cam_h; aspect = OUT_W / panel_h
+    out_segs, keys, targets = [], [], []
+    for k, sg in enumerate(segs):
+        its = sg["items"]
+        kinds = [it["sel"]["kind"] for it in its]; kind = max(set(kinds), key=kinds.count)
+        mf = FO.median_box([it["focus"] for it in its], kind); mc = FO.median_box([it["content"] for it in its], kind)
+        sbx = next((it["sel"]["sidebar_x"] for it in its if it["sel"]["sidebar_x"] is not None), None)
+        c0 = FO.crop_for(mf, mc, cam_full, W, H, aspect, zmax, zmin, margin, wall_x=sbx)
+        size = (c0["w"], c0["h"]); path = []; prev = None; fits_all = True
+        for it in its:
+            c = FO.crop_for(it["focus"], it["content"], cam_full, W, H, aspect, zmax, zmin, margin, size=size, wall_x=sbx)
+            x, y = c["x"], c["y"]
+            tall_ok = it["focus"].label in ("Column", "TextColumn", "Panel")      # a column: its width counts, its top is shown
+            inside = lambda b, px, py: b.x1 >= px - 1 and b.x2 <= px + size[0] + 1 and (tall_ok or (b.y1 >= py - 1 and b.y2 <= py + size[1] + 1))
+            if prev is not None and fol.get("mode") == "none": x, y = prev[1], prev[2]
+            elif prev is not None and abs(x - prev[1]) <= hold_px and abs(y - prev[2]) <= hold_px and inside(it["focus"], prev[1], prev[2]):
+                x, y = prev[1], prev[2]                    # dead zone: the held window still keeps the target whole
+            fits = inside(it["focus"], x, y)
+            fits_all = fits_all and fits
+            if prev is None: path.append((round(sg["t0"], 3), x, y))
+            elif (x, y) != (prev[1], prev[2]):
+                dur = max(MIN_MOVE, max(abs(x - prev[1]), abs(y - prev[2])) / pan_px_s)
+                ts = max(path[-1][0], it["t"] - dur)
+                if ts > path[-1][0]: path.append((round(ts, 3), prev[1], prev[2]))
+                if it["t"] - ts < dur * 0.99: why.append(f"t={it['t']:.1f}: pan faster than {pan_px_s} px/s (samples too close)")
+                path.append((round(it["t"], 3), x, y))
+            prev = path[-1]
+            tg = {"t": it["t"], "box": [int(v) for v in (it["focus"].x1, it["focus"].y1, it["focus"].x2, it["focus"].y2)], "label": it["sel"]["kind"],
+                  "kind": "focus", "why": it["sel"]["why"], "crop": [int(x), int(y), int(size[0]), int(size[1])], "seg": len(out_segs) + 0,
+                  "fits": bool(fits)}
+            if it["header"] is not None:
+                h = it["header"]; tg["header"] = [int(h.x1), int(h.y1), int(h.x2), int(h.y2)]; tg["header_kind"] = h.label
+            targets.append(tg)
+        side_in = bool(sbx is not None and mf.x2 <= sbx and any(p[1] + size[0] > sbx + 8 for p in path))
+        video = kind == "Video"
+        rec = {"t0": round(sg["t0"], 3), "t1": round(sg["t1"], 3), "w": size[0], "h": size[1], "scale": round(OUT_W / size[0], 4),
+               "kind": kind, "focus": [int(mf.x1), int(mf.y1), int(mf.x2), int(mf.y2)], "content": [int(mc.x1), int(mc.y1), int(mc.x2), int(mc.y2)],
+               "header_kind": next((it["header"].label for it in its if it["header"] is not None), None), "samples": [it["t"] for it in its],
+               "cut": sg.get("cut"), "merged": sg.get("merged", 0), "sidebar_x": sbx, "sidebar_in_window": side_in,
+               "target_whole": bool(fits_all), "video_cut": bool(video and not fits_all), "path": [list(p) for p in path],
+               "why": its[0]["sel"]["why"]}
+        if rec["scale"] > zmax + 1e-3: why.append(f"segment {k}: scale {rec['scale']} over max {zmax}")
+        if video and not fits_all: conf -= 0.2; why.append(f"segment {k}: playing video cut at an edge (aspect / free area)")
+        if side_in: why.append(f"segment {k}: sidebar inside the window though the target ends before it")
+        why.append(f"segment {k} {rec['t0']:.1f}-{rec['t1']:.1f} s: {kind} {rec['focus']} -> crop {size[0]}x{size[1]} scale {rec['scale']}"
+                   + (f" (cut: {rec['cut']})" if rec["cut"] else "") + (f" [{rec['merged']} short merged]" if rec["merged"] else ""))
+        out_segs.append(rec)
+        for p in path:
+            if keys and p[0] <= keys[-1].t: continue
+            if keys and k > 0 and p is path[0]: keys.append(Keyframe(round(max(keys[-1].t, p[0] - 0.001), 3), keys[-1].x, keys[-1].y))
+            keys.append(Keyframe(p[0], p[1], p[2]))
+    camfit = _cam_fit(cam, cam_h, W, H)
+    why.append(f"cam panel {OUT_W}x{cam_h}; window panel {OUT_W}x{panel_h}; {len(out_segs)} segment(s), scales "
+               + ", ".join(str(sg["scale"]) for sg in out_segs))
+    s0 = out_segs[0]
+    return FramingResult("facecam_screen", shot.hints.get("footage_type", "facecam_screen"), "cam_top_window", round(max(0.0, min(1.0, conf)), 2),
+                         cam=camfit, cam_h=cam_h, window={"w": s0["w"], "h": s0["h"], "panel_h": panel_h, "scale": s0["scale"], "zoom": "focus", "cam_h_need": cam_need,
+                                                         "segments": out_segs}, path=keys, targets=targets, reasons=why)
+
+
 def frame(shot, footage_type="facecam_screen", **ctx):
     W, H = shot.W, shot.H; why = []; conf = 1.0
     cfg = ctx.get("cfg") or {}
@@ -151,30 +269,14 @@ def frame(shot, footage_type="facecam_screen", **ctx):
         ww, wh, cam_h = ctx["force_window"]; panel_h = OUT_H - cam_h; scale = OUT_W / ww
         why.append(f"window {ww}x{wh} shared with the clip's other shots (scale {scale:.3f})")
     elif zmode == "fit_content":
-        # constant zoom per shot: the widest content (+ header + margin) of the shot sets the window width
-        widths = [_keep_box(s, t, m, cam_full, OUT_W, cfg, H)[0].w for s, (t, m, _) in zip(shot.samples, picks) if t is not None]
-        zmax, zmin, margin = zoom.get("max", 2.0), zoom.get("min", 1.0), zoom.get("margin_px", 16)
-        if widths:
-            need = max(widths) + 2 * margin
-            ww = _even(min(W, max(OUT_W / zmax, min(OUT_W / zmin, need)))); scale = OUT_W / ww
-            panel_h = _even(OUT_H - cam_h); wh = _even(panel_h / scale)
-            if wh > H: wh = _even(H); panel_h = _even(wh * scale)
-            cam_h = OUT_H - panel_h         # no gap: the cam panel takes every row above the scaled window
-            why.append(f"zoom fit_content: content {max(widths):.0f} px + margin -> window {ww}x{wh} source px, scale {scale:.3f} "
-                       f"(max {zmax}), panel {OUT_W}x{panel_h}")
-        else:
-            zmode = "none"; why.append("zoom fit_content: no content target in this shot -> native scale")
+        r = _focus_frame(shot, cam, cam_full, cfg, ctx, why, conf, max_cam_frac, prio)
+        if r is not None: return r
+        zmode = "none"; why.append("zoom fit_content: no focus target in this shot -> native scale")
     if not ctx.get("force_window") and zmode != "fit_content":
         ww, wh = min(OUT_W, W), min(H, OUT_H - cam_h)
         # no gap: the cam panel takes every row the native-scale window cannot fill
         cam_h = OUT_H - wh; panel_h = wh; scale = 1.0
-    ar = OUT_W / cam_h                      # cam crop aspect that fills OUT_W x cam_h
-    if cam.w / max(cam.h, 1) > ar:          # cam box too wide: trim sides around its centre
-        nw = cam.h * ar; cx = cam.cx
-        cam = Box(max(0, cx - nw / 2), cam.y1, min(W, cx + nw / 2), cam.y2, cam.label)
-    else:                                   # too tall: trim top/bottom around its centre
-        nh = cam.w / ar; cy = cam.cy
-        cam = Box(cam.x1, max(0, cy - nh / 2), cam.x2, min(H, cy + nh / 2), cam.label)
+    cam = _cam_fit(cam, cam_h, W, H)
     why.append(f"cam panel {OUT_W}x{cam_h} fills the rows above the {ww}x{wh} window (no gap)")
     zoomed = scale > 1.0001; tall_noted = False
     keys, targets, prev = [], [], None

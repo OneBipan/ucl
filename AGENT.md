@@ -51,7 +51,7 @@ Module map: `bulk/spec.py` schema/layers/overrides/validation/CLI; `bulk/spec_ap
 graphics on/off, unhonoured list); `bulk/placement.py` free-space text placement + platform safe zones;
 `bulk/caption_styles.py` data-driven caption styles (presets/_default/caption_styles.json), title box + emoji overlays,
 graphics; `bulk/fonts.py` OFL font install (presets/_default/fonts.json); `framing/` router (classify, registry,
-methods/facecam_screen.py incl. zoom-to-content); `bulk/qa_output.py` output checks (incl. `ending`, `zoom`);
+methods/facecam_screen.py incl. zoom-to-focus with framing/focus.py: per-segment crops, render_bridge.segments_filter); `bulk/qa_output.py` output checks (incl. `ending`, `zoom`);
 `bulk/presets.py` legacy presets + owner feedback.
 
 Extension points: new footage method -> `framing/methods/<type>.py` + `framing/registry.py METHODS`; new caption style ->

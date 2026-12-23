@@ -1,12 +1,14 @@
 """Text placement on the 1080x1920 output (stdlib, pure functions). Used by bulk/spec_apply.py for the title box and the
 speech captions when the spec asks for "auto" / "auto_free_space".
 
-Rules, in order: never over a face; keep off the content target (the post video / picture the window follows) and its
-author header; stay inside the platform safe zones (TikTok / Reels / Shorts UI); prefer the panel seam when that band is
-free, else the free horizontal band closest to the seam (largest band when there is no seam). When a zoomed window leaves
-no such band (content fills the panel), relax in this order and say so in the result: over the content but never the
-header or a face, placed low (lower third, just above the bottom safe zone); then faces only. With no geometry, the caller
-keeps the old seam rule.
+Rules (owner 2026-12-23): NEVER over a face, NEVER over the focus target (the video / picture / post the window crops
+to, framing/focus.py); stay inside the platform safe zones (TikTok / Reels / Shorts UI).
+  captions: strict = clear of faces, focus, its author header and all page text of the window (the engine caption OCR
+            reads page text under captions: run 3 c3/c6), nearest the seam -> seam band = clear of faces and the focus
+            only (may cover the author line / cam body), nearest the seam -> forced seam band (reported, overlap listed).
+  title:    cam panel first (above or below the face, off the window) -> window (clear of faces, focus, header, the
+            captions), placed low -> least overlap (faces and focus weigh most; reported).
+Every result lists "over": the blocker kinds its band still covers. With no geometry, the caller keeps the old seam rule.
 
 Geometry comes from framing.json (bulk/render_bridge.py): cam crop per shot, live faces per sampled still, router targets
 (+ header box) in source px, the window path, and the window size; mapped to output px with the window scale
@@ -50,6 +52,9 @@ def choose(blockers, margins, box_h, box_w=1000, seam=None, W=1080, H=1920, pref
         y = seam if seam else H / 2
         return {"y": int(y), "band": [int(y - box_h / 2), int(y + box_h / 2)], "mode": "no_room",
                 "why": f"no free band of {box_h} px clear of faces/content inside the safe zone; kept the seam rule"}
+    if prefer == "high":
+        a, b = min(bands, key=lambda bd: bd[0]); y = a + box_h / 2
+        return {"y": int(y), "band": [int(y - box_h / 2), int(y + box_h / 2)], "mode": "high_band", "why": f"highest free band {int(a)}-{int(b)}"}
     if prefer == "low":
         a, b = max(bands, key=lambda bd: bd[1]); y = b - box_h / 2
         return {"y": int(y), "band": [int(y - box_h / 2), int(y + box_h / 2)], "mode": "low_band", "why": f"lowest free band {int(a)}-{int(b)}"}
@@ -77,6 +82,17 @@ def _interp(path, t):
     return path[-1][1], path[-1][2]
 
 
+def _crop_at(rec, t):
+    """(x, y, w) of the window at source time t: the router target nearest in time (zoom-to-focus records carry the crop
+    per sample), else the legacy path + one window size."""
+    tgs = [tg for tg in rec.get("targets") or [] if tg.get("crop")]
+    if tgs:
+        tg = min(tgs, key=lambda g: abs(g["t"] - t)); return tg["crop"][0], tg["crop"][1], tg["crop"][2], tg["crop"][3]
+    path = [(k["t"], k["x"], k["y"]) for sh in rec.get("shots") or [] for k in (sh.get("path") or [])]
+    wp = _interp(path, t); ww, wh = (rec.get("window") or [0, 0])[:2]
+    return (wp[0], wp[1], ww, wh) if wp else None
+
+
 def geometry(rec, seam, W=1080, H=1920):
     """framing.json record (one per source file, router used) -> {"blockers": [{"box", "kind"}], "known": bool, "notes"}.
     Boxes in output px. Faces in the cam crop map through the crop; faces / targets / headers in the window through the
@@ -97,36 +113,106 @@ def geometry(rec, seam, W=1080, H=1920):
             sx, sy = W / cw, seam / ch
             add([(x1 - cp[0]) * sx - FACE_PAD, (y1 - cp[1]) * sy - FACE_PAD, (x2 - cp[0]) * sx + FACE_PAD, (y2 - cp[1]) * sy + FACE_PAD], "face_cam")
             cam_faces += 1; continue
-        wp = _interp(path, t)
-        if wp and wp[0] <= cx <= wp[0] + ww and wp[1] <= cy <= wp[1] + wh:
-            add([(x1 - wp[0]) * s - FACE_PAD, seam + (y1 - wp[1]) * s - FACE_PAD, (x2 - wp[0]) * s + FACE_PAD, seam + (y2 - wp[1]) * s + FACE_PAD], "face_window")
+        cr = _crop_at(rec, t)
+        if cr and cr[0] <= cx <= cr[0] + cr[2] and cr[1] <= cy <= cr[1] + cr[3]:
+            sw = W / float(cr[2])
+            add([(x1 - cr[0]) * sw - FACE_PAD, seam + (y1 - cr[1]) * sw - FACE_PAD, (x2 - cr[0]) * sw + FACE_PAD, seam + (y2 - cr[1]) * sw + FACE_PAD], "face_window")
     if not cam_faces:
         add([W * 0.2, seam * 0.12, W * 0.8, seam * 0.88], "face_cam_assumed"); out["notes"].append("no face boxes recorded: middle of the cam panel kept clear")
     for tg in rec.get("targets") or []:
-        wp = _interp(path, tg["t"])
-        if not wp: continue
-        for key, kind in (("box", "content"), ("header", "header")):
-            b = tg.get(key)
+        cr = tg.get("crop") or _crop_at(rec, tg["t"])
+        if not cr: continue
+        sw = W / float(cr[2])
+        for k_, kind in (("box", "focus"), ("header", "header")):
+            b = tg.get(k_)
             if not b: continue
-            y1 = max(seam, seam + (b[1] - wp[1]) * s - CONTENT_PAD); y2 = min(H, seam + (b[3] - wp[1]) * s + CONTENT_PAD)
-            if y2 > y1: add([(b[0] - wp[0]) * s - CONTENT_PAD, y1, (b[2] - wp[0]) * s + CONTENT_PAD, y2], kind)
+            y1 = max(seam, seam + (b[1] - cr[1]) * sw - CONTENT_PAD); y2 = min(H, seam + (b[3] - cr[1]) * sw + CONTENT_PAD)
+            if y2 > y1: add([(b[0] - cr[0]) * sw - CONTENT_PAD, y1, (b[2] - cr[0]) * sw + CONTENT_PAD, y2], kind)
+    add([0, seam, W, H], "page")                        # the window panel: page text (OCR) -- captions keep off it when they can
     out["known"] = True
     return out
 
 
-def place(geom, margins, seam, box_h, box_w=1000, extra=(), W=1080, H=1920):
-    """Geometry + already placed text bands (extra: [[x1, y1, x2, y2]]) -> choose() result with "level", or None without
-    geometry. Levels: strict (faces, content, header) -> over_content (faces, header; placed low) -> faces_only (placed low)."""
+FACE = ("face_cam", "face_cam_assumed", "face_window")
+HARD = FACE + ("focus",)
+
+
+def overlaps(band, blockers, x0=70, x1=1010):
+    """Blocker kinds a text band [y0, y1] (x0..x1) covers."""
+    return sorted({b["kind"] for b in blockers if _x_overlap(x0, x1, b["box"][0], b["box"][2]) and band[0] < b["box"][3] and band[1] > b["box"][1]})
+
+
+def least_overlap(blockers, margins, box_h, box_w=1000, W=1080, H=1920, lo=None, hi=None, weights=None):
+    """Position with the least weighted overlap (faces 1000, focus 100, other text 100, header 5, page 1). -> choose()-shaped dict."""
+    wt = dict({"face_cam": 1000, "face_cam_assumed": 1000, "face_window": 1000, "focus": 100, "extra": 100, "header": 5, "page": 1}, **(weights or {}))
+    x0 = max(margins.get("left", 0), (W - box_w) / 2); x1 = min(W - margins.get("right", 0), (W + box_w) / 2)
+    lo = margins.get("top", 0) if lo is None else lo; hi = H - margins.get("bottom", 0) if hi is None else hi
+    best = None
+    for y0 in range(int(lo), int(max(lo, hi - box_h)) + 1, 6):
+        c = sum(wt.get(b["kind"], 10) * max(0, min(y0 + box_h, b["box"][3]) - max(y0, b["box"][1])) for b in blockers if _x_overlap(x0, x1, b["box"][0], b["box"][2]))
+        if best is None or c < best[0]: best = (c, y0)
+    y0 = best[1] if best else lo
+    return {"y": int(y0 + box_h / 2), "band": [int(y0), int(y0 + box_h)], "mode": "least_overlap", "why": f"no free band: least weighted overlap ({best[0] if best else 0})"}
+
+
+def place(geom, margins, seam, box_h, box_w=1000, extra=(), W=1080, H=1920, role="captions"):
+    """Geometry + already placed text bands (extra: [[x1, y1, x2, y2]]) -> choose() result + "level" + "over", or None
+    without geometry. role captions: strict -> seam_band -> forced seam / least overlap. role title: cam_panel ->
+    window -> least overlap. Never a level that allows a face or the focus target under the text."""
     if not geom.get("known"): return None
-    ex = [list(e) for e in extra]; B = geom["blockers"]
-    levels = (("strict", lambda k: True, "seam"), ("over_content", lambda k: k != "content", "low"),
-              ("faces_only", lambda k: k.startswith("face"), "low"))
-    r = None
-    for name, keep, pref in levels:
-        r = choose([b["box"] for b in B if keep(b["kind"])] + ex, margins, box_h, box_w, seam, W, H, prefer=pref)
+    B = list(geom["blockers"]) + [{"box": list(e), "kind": "extra"} for e in extra]
+    boxes = lambda keep: [b["box"] for b in B if keep(b["kind"])]
+    if role in ("title", "title_cam"):
+        cam_m = dict(margins, bottom=max(margins.get("bottom", 0), H - seam)) if seam else margins
+        # over_seam: below the face, centred at or above the seam (may cover the author line, never face / focus), as
+        # high as it fits so the captions keep the seam band under it
+        seam_m = dict(margins, bottom=max(margins.get("bottom", 0), H - seam - box_h // 2)) if seam else margins
+        levels = (("cam_panel", lambda k: True, None, cam_m), ("over_seam", lambda k: k in HARD or k == "extra", "high", seam_m),
+                  ("window", lambda k: k != "page", "low", margins))
+        if role == "title_cam": levels = levels[:2]
+    else:
+        levels = (("strict", lambda k: True, "seam", margins), ("seam_band", lambda k: k in HARD or k == "extra", "seam", margins))
+    for name, keep, pref, m in levels:
+        r = choose(boxes(keep), m, box_h, box_w, seam if pref == "seam" else None, W, H, prefer=pref or "seam")
         if r["mode"] != "no_room":
-            r["level"] = name
-            if name != "strict": r["why"] += f" (relaxed: {name}; no band clear of content in this layout)"
+            r["level"] = name; r["over"] = overlaps(r["band"], B)
+            if name not in ("strict", "cam_panel"): r["why"] += f" (relaxed: {name})"
+            if name == "over_seam": r["why"] += "; title below the face, over the seam"
             return r
-    r["level"] = "none"
+    if role == "title_cam": return {"mode": "no_room", "level": "none", "why": "no room in the cam panel clear of the face"}
+    if role != "title" and seam:
+        band = [int(seam - box_h / 2), int(seam + box_h / 2)]
+        if not any(k in HARD for k in overlaps(band, B)):
+            return {"y": int(seam), "band": band, "mode": "seam", "level": "seam_forced", "over": overlaps(band, B),
+                    "why": "no free band: seam band (between cam and window), clear of faces and the focus target"}
+    r = least_overlap(B, margins, box_h, box_w, W, H)
+    r["level"] = "least_overlap"; r["over"] = overlaps(r["band"], B)
     return r
+
+
+def _tight(geom):
+    """Same geometry with face boxes shrunk back to the face itself (no FACE_PAD): the last title level may touch the pad,
+    never the face."""
+    B = []
+    for b in geom["blockers"]:
+        x = list(b["box"])
+        if b["kind"] in FACE: x = [x[0] + FACE_PAD, x[1] + FACE_PAD, x[2] - FACE_PAD, x[3] - FACE_PAD]
+        B.append({"box": x, "kind": b["kind"]})
+    return dict(geom, blockers=B)
+
+
+def place_pair(geom, margins, seam, cap_h, title_h, cap_w=1000, title_w=900, W=1080, H=1920):
+    """Captions + title together (owner 2026-12-23): title in the cam panel (above / below the face), else just below the
+    face over the seam, else the same touching only the face's padding; captions then take the seam band under it, clear of
+    faces and the focus target. The first title position that leaves the captions a clean level wins. When none does, the
+    captions keep the seam band and the title takes what is left (window low / least overlap). -> (captions, title)."""
+    if not geom.get("known"): return None, None
+    for g, lvl in ((geom, None), (_tight(geom), "over_seam_tight")):
+        t = place(g, margins, seam, title_h, title_w, W=W, H=H, role="title_cam")
+        if not t or t["mode"] == "no_room": continue
+        if lvl: t["level"] = lvl; t["why"] += " (touches the face padding, not the face)"; t["over"] = overlaps(t["band"], geom["blockers"])
+        c = place(geom, margins, seam, cap_h, cap_w, extra=[[0, t["band"][0], W, t["band"][1]]], W=W, H=H)
+        if c["level"] in ("strict", "seam_band"): return c, t
+    c = place(geom, margins, seam, cap_h, cap_w, W=W, H=H)
+    t = place(geom, margins, seam, title_h, title_w, extra=[[0, c["band"][0], W, c["band"][1]]], W=W, H=H, role="title")
+    return c, t

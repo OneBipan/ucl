@@ -106,7 +106,7 @@ class TJR(unittest.TestCase):
     def test_tjr_values(self):
         S = SP.resolve("tjr", "facecam_screen")
         self.assertEqual(S["captions"]["style"], "seam_highlight"); self.assertFalse(S["name_tag"]["enabled"])
-        self.assertEqual(S["hashtags"]["tags"], ["#TJR"]); self.assertEqual(S["framing"]["zoom"], {"mode": "fit_content", "max": 2.0, "min": 1.0, "margin_px": 16})
+        self.assertEqual(S["hashtags"]["tags"], ["#TJR"]); self.assertEqual(S["framing"]["zoom"], {"mode": "fit_content", "max": 2.5, "min": 1.0, "margin_px": 16})   # 2026-12-23: 2.5 for tjr
         self.assertTrue(S["framing"]["include_header"]); self.assertTrue(S["cuts"]["finish_thought"]["enabled"])
         self.assertEqual((S["cuts"]["min_len"], S["cuts"]["max_len"]), (10, 70)); self.assertIn("banned_screen", S["compliance"])
 

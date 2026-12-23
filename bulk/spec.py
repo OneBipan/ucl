@@ -53,6 +53,10 @@ RANGES = {
     "music.volume_db": (-60, 0),
     "framing.zoom.max": (1.0, 3.0), "framing.zoom.min": (1.0, 3.0), "framing.zoom.margin_px": (0, 200),
     "framing.header_max_px": (0, 600), "framing.header_pad_px": (0, 400),
+    "framing.focus.page_wide_frac": (0.3, 1.0), "framing.focus.image_max_frac": (0.2, 1.0), "framing.focus.margin_frac": (0, 0.3),
+    "framing.focus.header_px": (0, 400), "framing.focus.header_min_px": (0, 400), "framing.focus.header_max_px": (0, 400),
+    "framing.focus.header_search_px": (0, 600), "framing.focus.iou_same": (0.05, 0.95), "framing.focus.min_seg_s": (0, 30),
+    "framing.focus.motion_min_frac": (0, 1), "framing.focus.scroll_frac": (0, 1),
     "framing.follow.pan_px_s": (50, 3000), "framing.follow.hold_px": (0, 300), "framing.cam.max_frac": (0.15, 0.7),
     "discovery.floor": (0, 10), "discovery.target_per_hour": (0, 200), "discovery.max_per_hour": (0, 500),
 }

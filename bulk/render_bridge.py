@@ -50,6 +50,95 @@ def window_filter(inp, out, win, ph, keys=None, pw=1080):
     return [f"[{inp}]crop={win['w']}:{win['h']}:{xs}:{ys},scale={pw}:{ph}:flags=lanczos,setsar=1[{out}]"]
 
 
+def segments_filter(inp, out, segs, pw, ph):
+    """Per-segment window (spec framing.zoom fit_content, framing/focus.py): [inp] -> each segment's own crop size (w x h
+    source px, same panel aspect) at its eased path -> scale to pw x ph -> [out]. One segment = one crop (window_filter).
+    Several: split + trim per segment (timestamps kept, so the crop x/y expressions read the clip clock t) + setpts +
+    concat; the zoom changes only at a segment's start (hard cut). segs: [{"t0", "t1", "w", "h", "keys": [(t, x, y)]}] on
+    the output clock, contiguous, first t0 = 0. Tested with ffmpeg 6/7 on a synthetic 1920x1080 source (bulk/tests)."""
+    if len(segs) == 1:
+        sg = segs[0]; k = sg.get("keys") or []
+        return window_filter(inp, out, {"w": sg["w"], "h": sg["h"], "x": k[0][1] if k else 0, "y": k[0][2] if k else 0}, ph, k if len(k) > 1 else None, pw)
+    n = len(segs); lines = [f"[{inp}]split={n}" + "".join(f"[{out}i{k}]" for k in range(n))]
+    for k, sg in enumerate(segs):
+        keys = sg.get("keys") or [(sg["t0"], 0, 0)]
+        xs = expr(keys, 1) if len({kk[1] for kk in keys}) > 1 else str(int(keys[0][1]) // 2 * 2)
+        ys = expr(keys, 2) if len({kk[2] for kk in keys}) > 1 else str(int(keys[0][2]) // 2 * 2)
+        trim = f"trim=start={sg['t0']:.3f}" if k else "trim=start=0"
+        if k < n - 1: trim += f":end={segs[k + 1]['t0']:.3f}"
+        lines.append(f"[{out}i{k}]{trim},crop={int(sg['w']) // 2 * 2}:{int(sg['h']) // 2 * 2}:{xs}:{ys},"
+                     f"scale={pw}:{ph}:flags=lanczos,setsar=1,setpts=PTS-STARTPTS[{out}s{k}]")
+    lines.append("".join(f"[{out}s{k}]" for k in range(n)) + f"concat=n={n}:v=1:a=0[{out}]")
+    return lines
+
+
+MOTION_DT = 0.4          # s between a sample's frame and its motion frame (framing/focus.py motion share)
+
+
+def segments_out(segs, beats, sw, sh, min_s=2.0, rate=4):
+    """Source-clock window segments (framing/focus.py via facecam_screen) -> output-clock segments for segments_filter:
+    each beat's span is split at segment starts and mapped to the output (b['at']); consecutive pieces of the same segment
+    join; a piece shorter than min_s (a beat trimmed by the edit) joins its previous neighbour's segment (first piece:
+    the next one's), so the crop never flickers. Positions sampled at `rate` per second from the segment's own eased path,
+    clamped inside the frame. -> [{"t0", "t1", "w", "h", "s", "keys", "seg", "kind", "focus", ...}], first t0 = 0."""
+    from framing.interface import Keyframe
+    from framing.run import window_at
+    if not segs: return []
+    def seg_idx(t):
+        for k, sg in enumerate(segs):
+            if sg["t0"] - 1e-6 <= t < sg["t1"]: return k
+        return len(segs) - 1 if t >= segs[-1]["t0"] else 0
+    pieces = []
+    for b in beats:
+        cuts = sorted({b["s"], b["e"], *[sg["t0"] for sg in segs if b["s"] < sg["t0"] < b["e"]]})
+        for a, e in zip(cuts, cuts[1:]):
+            if e - a < 1e-3: continue
+            k = seg_idx((a + e) / 2); o0 = b["at"] + a - b["s"]; o1 = b["at"] + e - b["s"]
+            if pieces and pieces[-1]["seg"] == k and abs(pieces[-1]["t1"] - o0) < 0.06: pieces[-1]["t1"] = o1; pieces[-1]["map"].append((o0, o1, b, a))
+            else: pieces.append({"t0": o0, "t1": o1, "seg": k, "map": [(o0, o1, b, a)]})
+    if not pieces: return []
+    while len(pieces) > 1:
+        i = next((i for i, pc in enumerate(pieces) if pc["t1"] - pc["t0"] < min_s), None)
+        if i is None: break
+        j = i - 1 if i > 0 else i + 1; lo, hi = min(i, j), max(i, j)
+        pieces[lo:hi + 1] = [{"t0": pieces[lo]["t0"], "t1": pieces[hi]["t1"], "seg": pieces[j]["seg"], "map": pieces[lo]["map"] + pieces[hi]["map"]}]
+        out = []
+        for pc in pieces:
+            if out and out[-1]["seg"] == pc["seg"]: out[-1] = dict(out[-1], t1=pc["t1"], map=out[-1]["map"] + pc["map"])
+            else: out.append(pc)
+        pieces = out
+    pieces[0]["t0"] = 0.0
+    res = []
+    for i, pc in enumerate(pieces):
+        sg = segs[pc["seg"]]; P_ = [Keyframe(p[0], p[1], p[2]) for p in sg["path"]]; w, h = int(sg["w"]) // 2 * 2, int(sg["h"]) // 2 * 2
+        keys = []
+        for (o0, o1, b, a) in pc["map"]:
+            n = max(1, int((o1 - o0) * rate))
+            for q in range(n + 1):
+                to = o0 + (o1 - o0) * q / n; ts = b["s"] + (to - b["at"])
+                x, y = window_at(P_, ts)
+                x = int(max(0, min(sw - w, x))) // 2 * 2; y = int(max(0, min(sh - h, y))) // 2 * 2
+                if not keys or to > keys[-1][0] + 1e-3: keys.append((round(to, 3), x, y))
+        if keys: keys[0] = (round(pc["t0"], 3), keys[0][1], keys[0][2])
+        try: keys = FR_simplify(keys)
+        except Exception: pass
+        res.append({"t0": round(pc["t0"], 3), "t1": round(pieces[i + 1]["t0"], 3) if i + 1 < len(pieces) else round(pc["t1"], 3),
+                    "w": w, "h": h, "s": round(1080.0 / w, 4), "keys": keys, "seg": pc["seg"], "kind": sg.get("kind"),
+                    "focus": sg.get("focus"), "content": sg.get("content"), "sidebar_x": sg.get("sidebar_x"),
+                    "sidebar_in_window": sg.get("sidebar_in_window"), "target_whole": sg.get("target_whole"), "video_cut": sg.get("video_cut")})
+    return res
+
+
+def FR_simplify(keys, tol=2):
+    """Drop keys that lie on the line between their neighbours (within tol px)."""
+    if len(keys) <= 2: return keys
+    out = [keys[0]]
+    for a, b, c in zip(keys, keys[1:], keys[2:]):
+        f = (b[0] - a[0]) / max(1e-6, c[0] - a[0])
+        if abs(a[1] + f * (c[1] - a[1]) - b[1]) > tol or abs(a[2] + f * (c[2] - a[2]) - b[2]) > tol: out.append(b)
+    out.append(keys[-1]); return out
+
+
 def regions_for(stills):
     """-> {still_path: [Box]} from ScreenParser, or {} when it is not installed (router then works from faces only)."""
     from framing.interface import Box
@@ -113,12 +202,20 @@ def install(eng, preset, spec=None):
             im = FR.still(path, t)
             if im is not None:
                 p = os.path.join(td, f"s_{t:08.2f}.jpg"); cv2.imwrite(p, im, [cv2.IMWRITE_JPEG_QUALITY, 92]); stills.append((t, p, im))
+        focus_px = bool(cfg and ((cfg.get("zoom") or {}).get("mode") == "fit_content"))
+        nxt = {}
+        if focus_px:                      # a second frame 0.4 s later per sample: motion = playing video vs still / scroll
+            for t, _, im in stills:
+                im2 = FR.still(path, t + MOTION_DT)
+                if im2 is not None and im2.shape == im.shape: nxt[t] = cv2.cvtColor(im2, cv2.COLOR_BGR2GRAY)
         if not stills: return orig_detect(path, times, hint)
         regs = regions_for([p for _, p, _ in stills])
         samples, face_rec = [], []
         for t, p, im in stills:
             fs = [Box(x, y, x + w, y + h, "face", sc) for x, y, w, h, sc in FD.detect(im, min_size=20)]
-            samples.append(Sample(t, regs.get(p, []), fs))
+            sm = Sample(t, regs.get(p, []), fs)
+            if focus_px: sm.pix = cv2.cvtColor(im, cv2.COLOR_BGR2GRAY); sm.pix_next = nxt.get(t)
+            samples.append(sm)
             face_rec += [{"t": t, "box": [int(f.x1), int(f.y1), int(f.x2), int(f.y2)]} for f in fs]
         words = _words_local(path); shots = []
         kw = {"cfg": cfg} if cfg else {}
@@ -126,9 +223,17 @@ def install(eng, preset, spec=None):
             a, b = g[0].t, g[-1].t
             shot = Shot(f"{os.path.basename(path)}_s{k + 1}", a, b, sw, sh, g, [w for w in words if a - 3 <= w["s"] <= b + 3])
             shots.append((shot, route(shot, **kw)))
-        # one output geometry per clip (ffmpeg crop size is fixed): shots whose zoomed windows differ are re-framed with the
-        # widest window (smallest zoom) so every shot's content still fits
+        # one cam panel height per clip; zoom-to-focus shots carry their own per-segment crops (segments_filter), so only the
+        # cam panel height is shared: shots with another height are re-framed with the clip's largest need
         fc = [r for _, r in shots if r.method == "facecam_screen" and r.cam is not None and r.window]
+        foc = [r for r in fc if r.window.get("zoom") == "focus"]
+        if foc:
+            ch_ = max(max(r.cam_h for r in fc), max(r.window.get("cam_h_need", 0) for r in foc))
+            shots = [(sh_, route(sh_, force_cam_h=ch_, **kw) if (r.method == "facecam_screen" and r.cam is not None and r.cam_h != ch_) else r)
+                     for sh_, r in shots]
+            fc = []
+        # legacy (mode none / old fit_content): one output geometry per clip (ffmpeg crop size is fixed): shots whose zoomed
+        # windows differ are re-framed with the widest window (smallest zoom) so every shot's content still fits
         if len({(r.window["w"], r.window["h"], r.cam_h) for r in fc}) > 1 and any(r.window.get("scale", 1) > 1.0001 for r in fc):
             big = max(fc, key=lambda r: r.window["w"]); fw = (big.window["w"], big.window["h"], big.cam_h)
             shots = [(sh_, route(sh_, force_window=fw, **kw) if (r.method == "facecam_screen" and r.cam is not None) else r) for sh_, r in shots]
@@ -151,7 +256,10 @@ def install(eng, preset, spec=None):
         s0, r0 = good[0]
         ww, wh = r0.window["w"], r0.window["h"]; panel_h = r0.window.get("panel_h", wh); scale = 1080.0 / ww
         cam_h = (1920 - panel_h) // 2 * 2; panel_h = 1920 - cam_h
-        if scale <= 1.0001: wh = panel_h                  # native: window rows = panel rows
+        segs = []
+        for s_, r_ in good:                               # zoom-to-focus: every shot's segments, source clock, in order
+            for sg in (r_.window or {}).get("segments") or []: segs.append(dict(sg, shot=s_.shot_id))
+        if scale <= 1.0001 and not segs: wh = panel_h     # native: window rows = panel rows
         cw = int(min(r.cam.w for _, r in good)) // 2 * 2; ch = int(round(cw * cam_h / 1080)) // 2 * 2
         cam_pos = []
         for s, r in good:   # per shot: crop of constant size centred on that shot's cam
@@ -163,6 +271,7 @@ def install(eng, preset, spec=None):
         layouts.SEAM = cam_h
         rec.update(used="router", cam_h=cam_h, window=[ww, wh], panel_h=panel_h, scale=round(scale, 4), cam_crop=[cw, ch], cam_pos=cam_pos, confidence=conf,
                    handoff=[r.handoff for _, r in shots if r.handoff], targets=[t for _, r in good for t in r.targets])
+        if segs: rec.update(segments=segs, zoom="focus", scales=sorted({sg["scale"] for sg in segs}))
         cam = {"x": cam_pos[0][2], "y": cam_pos[0][3], "w": cw, "h": ch, "router": True, "seam": cam_h, "cam_pos": cam_pos,
                "path_src": sorted(path_src), "win": [ww, wh], "conf": conf}
         return {"kind": "cam_activity", "cam": cam, "activity": [0, 0, sw, sh],
@@ -173,6 +282,11 @@ def install(eng, preset, spec=None):
         if rec.get("used") != "router": return orig_window(nc, sw, sh, pw, ph, bounds, avoid)
         ww, wh = rec["window"]; k = (rec["shots"][0].get("path") or [{"x": 0, "y": 0}])[0]
         sc = float(rec.get("scale") or 1.0)
+        if rec.get("segments"):   # zoom-to-focus: per-segment crops; follow_keys maps them to the output clock (segs_out)
+            s0 = rec["segments"][0]; p0 = s0["path"][0]
+            return {"x": int(p0[1]) // 2 * 2, "y": int(p0[2]) // 2 * 2, "w": int(s0["w"]) // 2 * 2, "h": int(s0["h"]) // 2 * 2,
+                    "s": float(s0["scale"]), "dw": pw, "dh": ph, "pad": False, "free": [0, 0, sw, sh], "router": True, "zoom": "focus",
+                    "segs": rec["segments"]}
         if sc > 1.0001:       # zoom fit_content: the source window is scaled up to fill the panel (no pad)
             return {"x": int(k["x"]) // 2 * 2, "y": int(k["y"]) // 2 * 2, "w": ww // 2 * 2, "h": wh // 2 * 2, "s": round(sc, 4), "dw": pw, "dh": ph,
                     "pad": False, "free": [0, 0, sw, sh], "router": True, "zoom": "fit_content"}
@@ -182,6 +296,18 @@ def install(eng, preset, spec=None):
 
     def follow_keys(path, beats, win, sw, sh, cam=None, bounds=None):
         if not (cam and cam.get("router")): return orig_follow(path, beats, win, sw, sh, cam, bounds)
+        if win.get("segs"):
+            so = segments_out(win["segs"], beats, sw, sh, min_s=float(((cfg or {}).get("focus") or {}).get("min_seg_s", 2.0)))
+            win["segs_out"] = so; s0 = so[0]
+            win.update(x=s0["keys"][0][1], y=s0["keys"][0][2], w=s0["w"], h=s0["h"], s=s0["s"])
+            ck = []
+            for b in beats:
+                pos = next(((x, y) for a, e, x, y in cam["cam_pos"] if a - 0.5 <= (b["s"] + b["e"]) / 2 <= e + 0.5), cam["cam_pos"][0][2:])
+                ck.append((round(b["at"], 3), pos[0], pos[1]))
+            cam["cam_keys"] = ck
+            keys = [k for sg in so for k in sg["keys"]]
+            if len({(k[1], k[2]) for k in keys}) == 1: keys = keys[:1] + [(keys[0][0] + 0.001, keys[0][1], keys[0][2])]
+            return keys
         from framing.interface import Keyframe
         P = [Keyframe(t, x, y) for t, x, y in cam["path_src"]]
         keys, ck = [], []
@@ -208,12 +334,35 @@ def install(eng, preset, spec=None):
         else: cx, cy = ck[0][1], ck[0][2]
         f = [f"[vc]fps={fps},split[c1][c2]",
              f"[c1]crop={cw}:{ch}:{cx}:{cy},scale=1080:{seam}:flags=lanczos,unsharp=5:5:0.7:5:5:0,eq=contrast=1.05:saturation=1.1[cam]",
-             *(window_filter("c2", "game", panel["win"], 1920 - seam, panel.get("keys")) if not panel["win"].get("pad")
+             *(segments_filter("c2", "game", panel["win"]["segs_out"], 1080, 1920 - seam) if panel["win"].get("segs_out")
+               else window_filter("c2", "game", panel["win"], 1920 - seam, panel.get("keys")) if not panel["win"].get("pad")
                else FR.chain("c2", "game", panel["win"], 1080, 1920 - seam, panel.get("keys"))),
              "[cam][game]vstack[st]"]
         return f, {"caption_y": seam, "bar_y": seam - 6, "action": (0, seam, 1080, 1920 - seam)}
 
+    orig_still = getattr(FR, "still_check", None)
+
+    def still_check(P, out_jpg):
+        """Engine pre-render still check, run once per window segment with that segment's crop size and scale (the engine
+        reads one win w/h/s), rows merged: each row's 'window enlarged xS (zoom)' carries its own segment's S."""
+        V = (P.get("video") or [{}])[0]; L = V.get("layout") or {}; pn = L.get("panel") or {}; so = (pn.get("win") or {}).get("segs_out")
+        if not so or len(so) < 2 or orig_still is None: return orig_still(P, out_jpg)
+        beats = (P.get("director") or {}).get("beats") or []; rows = []; sheets = []
+        for k, sg in enumerate(so):
+            bs = [b for b in beats if sg["t0"] <= b["at"] + (b["e"] - b["s"]) / 2 < sg["t1"]]
+            if not bs: continue
+            P2 = dict(P); V2 = dict(V); L2 = dict(L)
+            L2["panel"] = dict(pn, win=dict(pn["win"], x=sg["keys"][0][1], y=sg["keys"][0][2], w=sg["w"], h=sg["h"], s=sg["s"]), keys=sg["keys"] if len(sg["keys"]) > 1 else None)
+            V2["layout"] = L2; P2["video"] = [V2] + list((P.get("video") or [])[1:]); P2["director"] = dict(P.get("director") or {}, beats=bs)
+            r = orig_still(P2, out_jpg[:-4] + f".seg{k}.jpg")
+            for row in (r.get("evidence") or {}).get("beats") or []: rows.append(dict(row, seg=k, seg_scale=sg["s"]))
+            sheets.append(os.path.basename(out_jpg[:-4] + f".seg{k}.jpg"))
+        fails = [r for r in rows if r.get("why")]
+        return {"id": "frame_check", "required": False, "ran": True, "status": "REVIEW" if fails else "PASS",
+                "evidence": {"beats": rows, "sheet": sheets, "segments": len(so), "reason": "frame_check" if fails else None}}
+
     FR.detect, FR.window, FR.follow_keys, layouts.split = detect, window, follow_keys, split
+    if orig_still is not None: FR.still_check = still_check
 
 
 def legacy_view(S):

@@ -48,25 +48,49 @@ class Choose(unittest.TestCase):
         self.assertEqual(r["mode"], "seam")
 
 
+def focus_rec():
+    """Zoom-to-focus record (framing/focus.py): c5 post video 626,170-1170,507 + author line, crop 604x730
+    (scale 1.788) at 596,0 as framing/focus.crop_for gives it (screen top), cam panel 612, face in the cam."""
+    tg = {"t": 9.0, "box": [626, 170, 1170, 507], "label": "Video", "kind": "focus", "header": [626, 66, 1170, 170], "crop": [596, 0, 604, 730]}
+    return {"used": "router", "window": [604, 730], "scale": 1.788, "panel_h": 1308, "cam_h": 612, "cam_crop": [616, 350],
+            "cam_pos": [[0, 30, 0, 730]], "shots": [{"path": [{"t": 9.0, "x": 596, "y": 0}]}], "targets": [tg],
+            "faces": [{"t": 9.0, "box": [240, 830, 360, 990]}], "segments": [{"t0": 0, "t1": 30, "w": 604, "h": 730, "scale": 1.788}]}
+
+
+class FocusPlacement(unittest.TestCase):
+    def test_never_over_face_or_focus(self):
+        g = PL.geometry(focus_rec(), seam=612); m = PL.safe_margins(PLATFORM)
+        foc = next(b for b in g["blockers"] if b["kind"] == "focus")["box"]
+        self.assertTrue(895 < foc[1] < 920 and 1515 < foc[3] < 1540, foc)   # the video in output px
+        t = PL.place(g, m, 612, 185, box_w=900, role="title_cam")
+        self.assertNotEqual(t["mode"], "no_room"); self.assertFalse(set(t["over"]) & set(PL.HARD), t)
+        self.assertLessEqual(t["band"][0], 612)                              # title starts in the cam panel
+        c = PL.place(g, m, 612, 154, extra=[[0, t["band"][0], 1080, t["band"][1]]])
+        self.assertFalse(set(c["over"]) & set(PL.HARD), c)
+        self.assertTrue(c["band"][0] >= t["band"][1] or c["band"][1] <= t["band"][0], (c, t))   # no text on text
+
+    def test_strict_when_room(self):
+        rec = focus_rec(); rec["faces"] = [{"t": 9.0, "box": [250, 760, 330, 860]}]    # small face high in the cam
+        g = PL.geometry(rec, seam=612); c = PL.place(g, PL.safe_margins(PLATFORM), 612, 154)
+        self.assertEqual(c["level"], "strict"); self.assertEqual(c["over"], [])
+
+
 class Geometry(unittest.TestCase):
     def test_c5_blockers(self):
         g = PL.geometry(c5_rec(), seam=614)
         kinds = {b["kind"] for b in g["blockers"]}; self.assertTrue(g["known"])
-        self.assertEqual(kinds, {"face_cam", "content", "header"})
+        self.assertEqual(kinds, {"face_cam", "focus", "header", "page"})
         face = next(b for b in g["blockers"] if b["kind"] == "face_cam")["box"]
         self.assertTrue(0 < face[1] < face[3] < 614)                       # the cam face sits inside the cam panel
         hdr = next(b for b in g["blockers"] if b["kind"] == "header")["box"]
         self.assertLessEqual(hdr[1], 614 + 40)                              # header is at the top of the window
 
-    def test_c5_zoomed_relaxes_over_content_never_face_or_header(self):
+    def test_c5_zoomed_never_over_face_or_focus(self):
         g = PL.geometry(c5_rec(), seam=614); m = PL.safe_margins(PLATFORM)
-        r = PL.place(g, m, 614, 190)                 # zoomed c5: face + header + post fill every band -> relaxed, low
-        self.assertEqual(r["level"], "over_content"); self.assertEqual(r["mode"], "low_band")
-        for b in g["blockers"]:
-            if b["kind"] != "content": self.assertTrue(r["band"][1] <= b["box"][1] or r["band"][0] >= b["box"][3], (r, b))
+        r = PL.place(g, m, 614, 190)                 # legacy zoomed c5 (target = whole column): seam band, over the header only
+        self.assertEqual(r["level"], "seam_band")
+        self.assertFalse(set(r["over"]) & set(PL.HARD), r)
         self.assertLessEqual(r["band"][1], 1920 - m["bottom"]); self.assertGreaterEqual(r["band"][0], m["top"])
-        t = PL.place(g, m, 614, 185, box_w=900, extra=[[0] + [r["band"][0], 1080, r["band"][1]]])   # title after captions
-        self.assertTrue(t["band"][1] <= r["band"][0] or t["band"][0] >= r["band"][1])
 
     def test_native_c5_title_strict(self):
         rec = c5_rec(); rec.update(window=[1080, 1080], scale=1.0, panel_h=1080, cam_crop=[450, 350], cam_pos=[[9.3, 26.09, 82, 730]])

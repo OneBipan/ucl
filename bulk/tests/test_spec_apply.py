@@ -27,9 +27,18 @@ class Apply(unittest.TestCase):
         self.assertEqual(P["captions"]["style"], "seam_highlight"); self.assertNotIn("ucl_style", P["captions"])
         self.assertEqual(len(P["captions"]["red"]), 2)                       # red_cap
         self.assertNotIn("emoji", P["captions"])                              # tjr: llm_tag only, planner tagged none
-        cy = P["captions"]["y"]; self.assertNotEqual(cy, 614)                 # seam blocked by the header in the zoomed layout
-        self.assertTrue(abs(t["yc"] - cy) > 150)                              # title and captions do not overlap
-        self.assertEqual(rep["placement"]["captions"]["level"], "over_content")
+        pc, pt = rep["placement"]["captions"], rep["placement"]["title"]
+        self.assertFalse(set(pc["over"]) & {"face_cam", "focus"}, pc)       # captions never over a face or the focus target
+        self.assertNotIn("face_cam", pt["over"])                             # title never over a face
+
+    def test_tjr_focus_layout_title_cam_captions_seam(self):
+        from bulk.tests.test_placement import focus_rec
+        S = SP.resolve("tjr", "facecam_screen")
+        P, rep = SA.apply(plan(612), S, focus_rec(), fonts_ok=set())
+        pc, pt = rep["placement"]["captions"], rep["placement"]["title"]
+        self.assertEqual(pt["level"], "over_seam"); self.assertLessEqual(pt["band"][0], 612)
+        for r in (pc, pt): self.assertFalse(set(r["over"]) & {"face_cam", "focus", "face_window"}, r)
+        self.assertTrue(pc["band"][0] >= pt["band"][1] or pc["band"][1] <= pt["band"][0], (pc, pt))
         self.assertEqual(rep["unhonoured"], [])
 
     def test_captions_off_keeps_title(self):
