@@ -3,6 +3,8 @@
  "version": "ucl-campaign-1",
  "campaign": "_default",
  "kind": "generic",
+ "type": "",
+ "_type_doc": "campaign type preset presets/_types/<type>/campaign.json, layered between this file and the campaign (react_facecam_screen, irl, podcast, gaming, talking_head, sports; list: python -m bulk.spec types). Empty = no type layer.",
  "output": {
   "aspect": "9:16",
   "width": 1080,
@@ -155,8 +157,45 @@
  "music": {"enabled": false, "volume_db": -24, "_doc": "reserved (implemented=false): licensed background music bed"},
  "sfx": {"enabled": false, "_doc": "reserved (implemented=false): spec control of engine sound effects"},
  "punch_in": {"enabled": false, "_doc": "reserved (implemented=false): one hard cut to a tight face crop at the peak"},
+ "moments": {
+  "_doc": "moment-first ingest (bulk/moments; docs/ARCHITECTURE.md): score viral moments from signals that need no full download, then fetch only those windows. enabled = the moments stage may run for this campaign (bulk.yml stage=moments / python -m bulk.moments run). The discover stage does not read this section.",
+  "enabled": false,
+  "max_moments": 20,
+  "min_score": 0.35,
+  "peak_gap_s": 30,
+  "pad_before_s": 25,
+  "pad_after_s": 12,
+  "min_window_s": 25,
+  "max_window_s": 150,
+  "merge_gap_s": 8,
+  "max_fetch_share": 0.3,
+  "support_bonus": 0.15,
+  "signals": {
+   "_doc": "each signal: enabled + weight (0-5) + its own settings; python -m bulk.moments signals lists them with platforms and status",
+   "viewer_clips": {"enabled": true, "weight": 2.0},
+   "youtube_heatmap": {"enabled": true, "weight": 1.5, "top_share": 0.25},
+   "chat_velocity": {"enabled": true, "weight": 1.2, "lag_s": 6},
+   "comment_timestamps": {"enabled": true, "weight": 1.0, "max_comments": 400, "spread_s": 8},
+   "chapters": {"enabled": true, "weight": 0.3, "spread_s": 6},
+   "transcript_keywords": {"enabled": true, "weight": 0.8, "lang": "en"},
+   "audio_energy": {"enabled": false, "weight": 0.9, "max_abr_kbps": 64, "allow_video_fallback": false}
+  }
+ },
  "framing": {
   "method": "auto",
+  "layout_for": {
+   "_doc": "footage type (framing classifier) -> layout name (bulk/layouts.py). A type not listed keeps the old route (facecam_screen method, else the marked engine fallback). The layout must be enabled in framing.layouts.",
+   "facecam_screen": "facecam_screen"
+  },
+  "layouts": {
+   "_doc": "one section per layout (bulk/layouts.py): enabled + settings. render status per layout: python -m bulk.doctor <campaign>",
+   "facecam_screen": {"enabled": true},
+   "full_frame": {"enabled": false, "pan_px_s": 350, "hold_frac": 0.08},
+   "podcast_split": {"enabled": false, "mode": "split", "switch_min_s": 2.0},
+   "gaming_facecam": {"enabled": false, "cam_frac": 0.3, "cam_position": "top"},
+   "passthrough": {"enabled": false, "fit": "blur_pad"},
+   "sports_follow": {"enabled": false, "pan_px_s": 500, "hold_frac": 0.12}
+  },
   "zoom": {
    "mode": "none",
    "max": 2.0,

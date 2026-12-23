@@ -1,0 +1,6036 @@
+{
+"_doc": "Resolved campaign specs frozen from commit 52a6f90 (before the campaign-type layer, 2026-12-23). bulk/tests/test_types.py proves the resolved spec today equals these on every key they have (new keys only added). _registry is compared by sha256 (canonical JSON).",
+"commit": "52a6f90",
+"specs": {
+"_default:any": {
+"registry_sha256": "5108eab339a4adfc759b8be26bf00fa0a684607db847f5794471c8c78a3552ae",
+"spec": {
+"campaign": "_default",
+"captions": {
+"animation": "style",
+"background": "style",
+"case": "style",
+"colour": {
+"stroke": "style",
+"text": "style"
+},
+"emoji": {
+"enabled": true,
+"per_page_max": 1,
+"source": "keywords"
+},
+"enabled": true,
+"font": "style",
+"highlight": {
+"key": "red",
+"word": "style"
+},
+"position": "auto",
+"red_cap": 2,
+"size": 0,
+"stroke_px": -1,
+"style": "seam_highlight",
+"weight": "style",
+"words_per_page": 3
+},
+"compliance": {
+"banned_patterns": [],
+"banned_screen": [],
+"banned_words_spoken": [],
+"exact_money": true,
+"hashtags": [],
+"logo_blur": false,
+"negative_patterns": [],
+"render_checks": [
+"no_black_gap",
+"face_in_cam"
+],
+"required_text": []
+},
+"cta": {
+"at": "end",
+"enabled": false,
+"text": ""
+},
+"cuts": {
+"edge_pad_s": 0.25,
+"ending": {
+"audio_fade_s": 0.25,
+"enabled": true,
+"guard_s": 0.08,
+"long_pause_s": 0.6,
+"loop_min_sim": 0.9,
+"max_extend_s": 8.0,
+"max_trim_s": 3.0,
+"min_tail_s": 0.12,
+"reaction_max_s": 2.5,
+"sentence_gap_s": 0.35,
+"style": "clean",
+"tail_s": 0.5,
+"topic_gap_s": 1.2,
+"trim_start": true,
+"video_fade_s": 0.0
+},
+"finish_thought": {
+"continue_gap_s": 1.5,
+"enabled": false,
+"max_extend_s": 8.0,
+"stop_gap_s": 1.2,
+"when": "unfinished"
+},
+"max_len": 70,
+"min_len": 10,
+"sentence_edges": true
+},
+"discovery": {
+"extra_cues": {},
+"floor": 1.2,
+"max_per_hour": 30,
+"target_per_hour": 10
+},
+"emoji_inline": {
+"enabled": true
+},
+"end_card": {
+"enabled": false
+},
+"flash": {
+"enabled": true
+},
+"framing": {
+"cam": {
+"max_frac": 0.42,
+"position": "top"
+},
+"center_content": true,
+"content_priority": [
+"Video",
+"Image",
+"TextColumn",
+"Panel"
+],
+"focus": {
+"header_max_px": 110,
+"header_min_px": 60,
+"header_px": 100,
+"header_search_px": 220,
+"image_max_frac": 0.6,
+"iou_same": 0.5,
+"margin_frac": 0.04,
+"min_seg_s": 2.0,
+"motion_min_frac": 0.02,
+"page_wide_frac": 0.7,
+"scroll_frac": 0.35
+},
+"follow": {
+"hold_px": 24,
+"mode": "targets",
+"pan_px_s": 600
+},
+"header_max_px": 220,
+"header_pad_px": 90,
+"hud_avoid": {
+"enabled": false
+},
+"include_header": true,
+"margin_pct": 0.03,
+"method": "auto",
+"min_margin_px": 6,
+"multi_speaker": {
+"mode": "none"
+},
+"no_gap": true,
+"zoom": {
+"margin_px": 16,
+"max": 2.0,
+"min": 1.0,
+"mode": "none"
+}
+},
+"hashtags": {
+"enabled": true,
+"from_compliance": true,
+"max": 5,
+"tags": []
+},
+"intro_hook": {
+"enabled": false
+},
+"kind": "generic",
+"language": {
+"captions": "source",
+"translate_to": ""
+},
+"meter": {
+"enabled": true
+},
+"music": {
+"enabled": false,
+"volume_db": -24
+},
+"name_tag": {
+"enabled": false
+},
+"number_pop": {
+"enabled": false,
+"hold_s": 1.5
+},
+"output": {
+"aspect": "9:16",
+"height": 1920,
+"width": 1080
+},
+"overlays": {
+"enabled": true
+},
+"platform": {
+"length_targets": {
+"reels": [
+10,
+90
+],
+"shorts": [
+10,
+60
+],
+"tiktok": [
+10,
+70
+]
+},
+"safe_zones": {
+"reels": {
+"bottom": 400,
+"left": 40,
+"right": 130,
+"top": 110
+},
+"shorts": {
+"bottom": 360,
+"left": 40,
+"right": 130,
+"top": 100
+},
+"tiktok": {
+"bottom": 420,
+"left": 40,
+"right": 140,
+"top": 130
+}
+},
+"targets": [
+"tiktok",
+"reels",
+"shorts"
+]
+},
+"progress_bar": {
+"enabled": true
+},
+"punch_in": {
+"enabled": false
+},
+"qa": {
+"checks": {
+"caption_layer": "required",
+"content_centered": "required",
+"cut_edges": "required",
+"edge_band": "required",
+"ending": "required",
+"face_in_cam": "required",
+"face_in_window": "required",
+"framing_fallback": "required",
+"framing_handoff": "required",
+"no_black_gap": "required",
+"screen_text": "required",
+"text_placement": "required",
+"title_text": "required",
+"window_edges": "required",
+"zoom": "required"
+}
+},
+"quote_line": {
+"enabled": false,
+"max_words": 6
+},
+"sfx": {
+"enabled": false
+},
+"splash_insert": {
+"enabled": true
+},
+"title": {
+"background": "style",
+"case": "style",
+"colour": {
+"box": "style",
+"stroke": "style",
+"text": "style"
+},
+"distinct_from_captions": true,
+"duration": "whole_clip",
+"emoji": {
+"enabled": false,
+"max": 1,
+"source": "keywords"
+},
+"enabled": true,
+"fixed_y": 0,
+"font": "style",
+"highlight": {
+"colour": "style",
+"words": "style"
+},
+"max_lines": 2,
+"placement": "auto_free_space",
+"rules": {
+"max_chars": 60,
+"max_words": 12,
+"min_score": 3.0,
+"min_words": 4,
+"on_reject": "replace",
+"reject_generic": true,
+"require_concrete": true,
+"support_min": 0.6
+},
+"size": 0,
+"stroke_px": -1,
+"style": "clean_card",
+"text_source": "hook",
+"weight": "style"
+},
+"version": "ucl-campaign-1",
+"watermark": {
+"enabled": false,
+"opacity": 0.6,
+"position": "top_right",
+"text": ""
+},
+"zoom_punch": {
+"enabled": true
+}
+}
+},
+"_default:facecam_screen": {
+"registry_sha256": "5108eab339a4adfc759b8be26bf00fa0a684607db847f5794471c8c78a3552ae",
+"spec": {
+"campaign": "_default",
+"captions": {
+"animation": "style",
+"background": "style",
+"case": "style",
+"colour": {
+"stroke": "style",
+"text": "style"
+},
+"emoji": {
+"enabled": true,
+"per_page_max": 1,
+"source": "keywords"
+},
+"enabled": true,
+"font": "style",
+"highlight": {
+"key": "red",
+"word": "style"
+},
+"position": "auto",
+"red_cap": 2,
+"size": 0,
+"stroke_px": -1,
+"style": "seam_highlight",
+"weight": "style",
+"words_per_page": 3
+},
+"compliance": {
+"banned_patterns": [],
+"banned_screen": [],
+"banned_words_spoken": [],
+"exact_money": true,
+"hashtags": [],
+"logo_blur": false,
+"negative_patterns": [],
+"render_checks": [
+"no_black_gap",
+"face_in_cam"
+],
+"required_text": []
+},
+"cta": {
+"at": "end",
+"enabled": false,
+"text": ""
+},
+"cuts": {
+"edge_pad_s": 0.25,
+"ending": {
+"audio_fade_s": 0.25,
+"enabled": true,
+"guard_s": 0.08,
+"long_pause_s": 0.6,
+"loop_min_sim": 0.9,
+"max_extend_s": 8.0,
+"max_trim_s": 3.0,
+"min_tail_s": 0.12,
+"reaction_max_s": 2.5,
+"sentence_gap_s": 0.35,
+"style": "clean",
+"tail_s": 0.5,
+"topic_gap_s": 1.2,
+"trim_start": true,
+"video_fade_s": 0.0
+},
+"finish_thought": {
+"continue_gap_s": 1.5,
+"enabled": false,
+"max_extend_s": 8.0,
+"stop_gap_s": 1.2,
+"when": "unfinished"
+},
+"max_len": 70,
+"min_len": 10,
+"sentence_edges": true
+},
+"discovery": {
+"extra_cues": {},
+"floor": 1.2,
+"max_per_hour": 30,
+"target_per_hour": 10
+},
+"emoji_inline": {
+"enabled": true
+},
+"end_card": {
+"enabled": false
+},
+"flash": {
+"enabled": true
+},
+"framing": {
+"cam": {
+"max_frac": 0.42,
+"position": "top"
+},
+"center_content": true,
+"content_priority": [
+"Video",
+"Image",
+"TextColumn",
+"Panel"
+],
+"focus": {
+"header_max_px": 110,
+"header_min_px": 60,
+"header_px": 100,
+"header_search_px": 220,
+"image_max_frac": 0.6,
+"iou_same": 0.5,
+"margin_frac": 0.04,
+"min_seg_s": 2.0,
+"motion_min_frac": 0.02,
+"page_wide_frac": 0.7,
+"scroll_frac": 0.35
+},
+"follow": {
+"hold_px": 24,
+"mode": "targets",
+"pan_px_s": 600
+},
+"header_max_px": 220,
+"header_pad_px": 90,
+"hud_avoid": {
+"enabled": false
+},
+"include_header": true,
+"margin_pct": 0.03,
+"method": "facecam_screen",
+"min_margin_px": 6,
+"multi_speaker": {
+"mode": "none"
+},
+"no_gap": true,
+"zoom": {
+"margin_px": 16,
+"max": 2.0,
+"min": 1.0,
+"mode": "none"
+}
+},
+"hashtags": {
+"enabled": true,
+"from_compliance": true,
+"max": 5,
+"tags": []
+},
+"intro_hook": {
+"enabled": false
+},
+"kind": "generic",
+"language": {
+"captions": "source",
+"translate_to": ""
+},
+"meter": {
+"enabled": true
+},
+"music": {
+"enabled": false,
+"volume_db": -24
+},
+"name_tag": {
+"enabled": false
+},
+"number_pop": {
+"enabled": false,
+"hold_s": 1.5
+},
+"output": {
+"aspect": "9:16",
+"height": 1920,
+"width": 1080
+},
+"overlays": {
+"enabled": true
+},
+"platform": {
+"length_targets": {
+"reels": [
+10,
+90
+],
+"shorts": [
+10,
+60
+],
+"tiktok": [
+10,
+70
+]
+},
+"safe_zones": {
+"reels": {
+"bottom": 400,
+"left": 40,
+"right": 130,
+"top": 110
+},
+"shorts": {
+"bottom": 360,
+"left": 40,
+"right": 130,
+"top": 100
+},
+"tiktok": {
+"bottom": 420,
+"left": 40,
+"right": 140,
+"top": 130
+}
+},
+"targets": [
+"tiktok",
+"reels",
+"shorts"
+]
+},
+"progress_bar": {
+"enabled": true
+},
+"punch_in": {
+"enabled": false
+},
+"qa": {
+"checks": {
+"caption_layer": "required",
+"content_centered": "required",
+"cut_edges": "required",
+"edge_band": "required",
+"ending": "required",
+"face_in_cam": "required",
+"face_in_window": "required",
+"framing_fallback": "required",
+"framing_handoff": "required",
+"no_black_gap": "required",
+"screen_text": "required",
+"text_placement": "required",
+"title_text": "required",
+"window_edges": "required",
+"zoom": "required"
+}
+},
+"quote_line": {
+"enabled": false,
+"max_words": 6
+},
+"sfx": {
+"enabled": false
+},
+"splash_insert": {
+"enabled": true
+},
+"title": {
+"background": "style",
+"case": "style",
+"colour": {
+"box": "style",
+"stroke": "style",
+"text": "style"
+},
+"distinct_from_captions": true,
+"duration": "whole_clip",
+"emoji": {
+"enabled": false,
+"max": 1,
+"source": "keywords"
+},
+"enabled": true,
+"fixed_y": 0,
+"font": "style",
+"highlight": {
+"colour": "style",
+"words": "style"
+},
+"max_lines": 2,
+"placement": "auto_free_space",
+"rules": {
+"max_chars": 60,
+"max_words": 12,
+"min_score": 3.0,
+"min_words": 4,
+"on_reject": "replace",
+"reject_generic": true,
+"require_concrete": true,
+"support_min": 0.6
+},
+"size": 0,
+"stroke_px": -1,
+"style": "clean_card",
+"text_source": "hook",
+"weight": "style"
+},
+"version": "ucl-campaign-1",
+"watermark": {
+"enabled": false,
+"opacity": 0.6,
+"position": "top_right",
+"text": ""
+},
+"zoom_punch": {
+"enabled": true
+}
+}
+},
+"_default:gameplay": {
+"registry_sha256": "5108eab339a4adfc759b8be26bf00fa0a684607db847f5794471c8c78a3552ae",
+"spec": {
+"campaign": "_default",
+"captions": {
+"animation": "style",
+"background": "style",
+"case": "style",
+"colour": {
+"stroke": "style",
+"text": "style"
+},
+"emoji": {
+"enabled": true,
+"per_page_max": 1,
+"source": "keywords"
+},
+"enabled": true,
+"font": "style",
+"highlight": {
+"key": "red",
+"word": "style"
+},
+"position": "auto",
+"red_cap": 2,
+"size": 0,
+"stroke_px": -1,
+"style": "seam_highlight",
+"weight": "style",
+"words_per_page": 3
+},
+"compliance": {
+"banned_patterns": [],
+"banned_screen": [],
+"banned_words_spoken": [],
+"exact_money": true,
+"hashtags": [],
+"logo_blur": false,
+"negative_patterns": [],
+"render_checks": [
+"no_black_gap",
+"face_in_cam"
+],
+"required_text": []
+},
+"cta": {
+"at": "end",
+"enabled": false,
+"text": ""
+},
+"cuts": {
+"edge_pad_s": 0.25,
+"ending": {
+"audio_fade_s": 0.25,
+"enabled": true,
+"guard_s": 0.08,
+"long_pause_s": 0.6,
+"loop_min_sim": 0.9,
+"max_extend_s": 8.0,
+"max_trim_s": 3.0,
+"min_tail_s": 0.12,
+"reaction_max_s": 2.5,
+"sentence_gap_s": 0.35,
+"style": "clean",
+"tail_s": 0.5,
+"topic_gap_s": 1.2,
+"trim_start": true,
+"video_fade_s": 0.0
+},
+"finish_thought": {
+"continue_gap_s": 1.5,
+"enabled": false,
+"max_extend_s": 8.0,
+"stop_gap_s": 1.2,
+"when": "unfinished"
+},
+"max_len": 70,
+"min_len": 10,
+"sentence_edges": true
+},
+"discovery": {
+"extra_cues": {},
+"floor": 1.2,
+"max_per_hour": 30,
+"target_per_hour": 10
+},
+"emoji_inline": {
+"enabled": true
+},
+"end_card": {
+"enabled": false
+},
+"flash": {
+"enabled": true
+},
+"framing": {
+"cam": {
+"max_frac": 0.42,
+"position": "top"
+},
+"center_content": true,
+"content_priority": [
+"Video",
+"Image",
+"TextColumn",
+"Panel"
+],
+"focus": {
+"header_max_px": 110,
+"header_min_px": 60,
+"header_px": 100,
+"header_search_px": 220,
+"image_max_frac": 0.6,
+"iou_same": 0.5,
+"margin_frac": 0.04,
+"min_seg_s": 2.0,
+"motion_min_frac": 0.02,
+"page_wide_frac": 0.7,
+"scroll_frac": 0.35
+},
+"follow": {
+"hold_px": 24,
+"mode": "targets",
+"pan_px_s": 600
+},
+"header_max_px": 220,
+"header_pad_px": 90,
+"hud_avoid": {
+"enabled": false
+},
+"include_header": true,
+"margin_pct": 0.03,
+"method": "auto",
+"min_margin_px": 6,
+"multi_speaker": {
+"mode": "none"
+},
+"no_gap": true,
+"zoom": {
+"margin_px": 16,
+"max": 2.0,
+"min": 1.0,
+"mode": "none"
+}
+},
+"hashtags": {
+"enabled": true,
+"from_compliance": true,
+"max": 5,
+"tags": []
+},
+"intro_hook": {
+"enabled": false
+},
+"kind": "generic",
+"language": {
+"captions": "source",
+"translate_to": ""
+},
+"meter": {
+"enabled": true
+},
+"music": {
+"enabled": false,
+"volume_db": -24
+},
+"name_tag": {
+"enabled": false
+},
+"number_pop": {
+"enabled": false,
+"hold_s": 1.5
+},
+"output": {
+"aspect": "9:16",
+"height": 1920,
+"width": 1080
+},
+"overlays": {
+"enabled": true
+},
+"platform": {
+"length_targets": {
+"reels": [
+10,
+90
+],
+"shorts": [
+10,
+60
+],
+"tiktok": [
+10,
+70
+]
+},
+"safe_zones": {
+"reels": {
+"bottom": 400,
+"left": 40,
+"right": 130,
+"top": 110
+},
+"shorts": {
+"bottom": 360,
+"left": 40,
+"right": 130,
+"top": 100
+},
+"tiktok": {
+"bottom": 420,
+"left": 40,
+"right": 140,
+"top": 130
+}
+},
+"targets": [
+"tiktok",
+"reels",
+"shorts"
+]
+},
+"progress_bar": {
+"enabled": true
+},
+"punch_in": {
+"enabled": false
+},
+"qa": {
+"checks": {
+"caption_layer": "required",
+"content_centered": "required",
+"cut_edges": "required",
+"edge_band": "required",
+"ending": "required",
+"face_in_cam": "required",
+"face_in_window": "required",
+"framing_fallback": "required",
+"framing_handoff": "required",
+"no_black_gap": "required",
+"screen_text": "required",
+"text_placement": "required",
+"title_text": "required",
+"window_edges": "required",
+"zoom": "required"
+}
+},
+"quote_line": {
+"enabled": false,
+"max_words": 6
+},
+"sfx": {
+"enabled": false
+},
+"splash_insert": {
+"enabled": true
+},
+"title": {
+"background": "style",
+"case": "style",
+"colour": {
+"box": "style",
+"stroke": "style",
+"text": "style"
+},
+"distinct_from_captions": true,
+"duration": "whole_clip",
+"emoji": {
+"enabled": false,
+"max": 1,
+"source": "keywords"
+},
+"enabled": true,
+"fixed_y": 0,
+"font": "style",
+"highlight": {
+"colour": "style",
+"words": "style"
+},
+"max_lines": 2,
+"placement": "auto_free_space",
+"rules": {
+"max_chars": 60,
+"max_words": 12,
+"min_score": 3.0,
+"min_words": 4,
+"on_reject": "replace",
+"reject_generic": true,
+"require_concrete": true,
+"support_min": 0.6
+},
+"size": 0,
+"stroke_px": -1,
+"style": "clean_card",
+"text_source": "hook",
+"weight": "style"
+},
+"version": "ucl-campaign-1",
+"watermark": {
+"enabled": false,
+"opacity": 0.6,
+"position": "top_right",
+"text": ""
+},
+"zoom_punch": {
+"enabled": true
+}
+}
+},
+"_default:irl": {
+"registry_sha256": "5108eab339a4adfc759b8be26bf00fa0a684607db847f5794471c8c78a3552ae",
+"spec": {
+"campaign": "_default",
+"captions": {
+"animation": "style",
+"background": "style",
+"case": "style",
+"colour": {
+"stroke": "style",
+"text": "style"
+},
+"emoji": {
+"enabled": true,
+"per_page_max": 1,
+"source": "keywords"
+},
+"enabled": true,
+"font": "style",
+"highlight": {
+"key": "red",
+"word": "style"
+},
+"position": "auto",
+"red_cap": 2,
+"size": 0,
+"stroke_px": -1,
+"style": "seam_highlight",
+"weight": "style",
+"words_per_page": 3
+},
+"compliance": {
+"banned_patterns": [],
+"banned_screen": [],
+"banned_words_spoken": [],
+"exact_money": true,
+"hashtags": [],
+"logo_blur": false,
+"negative_patterns": [],
+"render_checks": [
+"no_black_gap",
+"face_in_cam"
+],
+"required_text": []
+},
+"cta": {
+"at": "end",
+"enabled": false,
+"text": ""
+},
+"cuts": {
+"edge_pad_s": 0.25,
+"ending": {
+"audio_fade_s": 0.25,
+"enabled": true,
+"guard_s": 0.08,
+"long_pause_s": 0.6,
+"loop_min_sim": 0.9,
+"max_extend_s": 8.0,
+"max_trim_s": 3.0,
+"min_tail_s": 0.12,
+"reaction_max_s": 2.5,
+"sentence_gap_s": 0.35,
+"style": "clean",
+"tail_s": 0.5,
+"topic_gap_s": 1.2,
+"trim_start": true,
+"video_fade_s": 0.0
+},
+"finish_thought": {
+"continue_gap_s": 1.5,
+"enabled": false,
+"max_extend_s": 8.0,
+"stop_gap_s": 1.2,
+"when": "unfinished"
+},
+"max_len": 70,
+"min_len": 10,
+"sentence_edges": true
+},
+"discovery": {
+"extra_cues": {},
+"floor": 1.2,
+"max_per_hour": 30,
+"target_per_hour": 10
+},
+"emoji_inline": {
+"enabled": true
+},
+"end_card": {
+"enabled": false
+},
+"flash": {
+"enabled": true
+},
+"framing": {
+"cam": {
+"max_frac": 0.42,
+"position": "top"
+},
+"center_content": true,
+"content_priority": [
+"Video",
+"Image",
+"TextColumn",
+"Panel"
+],
+"focus": {
+"header_max_px": 110,
+"header_min_px": 60,
+"header_px": 100,
+"header_search_px": 220,
+"image_max_frac": 0.6,
+"iou_same": 0.5,
+"margin_frac": 0.04,
+"min_seg_s": 2.0,
+"motion_min_frac": 0.02,
+"page_wide_frac": 0.7,
+"scroll_frac": 0.35
+},
+"follow": {
+"hold_px": 24,
+"mode": "targets",
+"pan_px_s": 600
+},
+"header_max_px": 220,
+"header_pad_px": 90,
+"hud_avoid": {
+"enabled": false
+},
+"include_header": true,
+"margin_pct": 0.03,
+"method": "auto",
+"min_margin_px": 6,
+"multi_speaker": {
+"mode": "none"
+},
+"no_gap": true,
+"zoom": {
+"margin_px": 16,
+"max": 2.0,
+"min": 1.0,
+"mode": "none"
+}
+},
+"hashtags": {
+"enabled": true,
+"from_compliance": true,
+"max": 5,
+"tags": []
+},
+"intro_hook": {
+"enabled": false
+},
+"kind": "generic",
+"language": {
+"captions": "source",
+"translate_to": ""
+},
+"meter": {
+"enabled": true
+},
+"music": {
+"enabled": false,
+"volume_db": -24
+},
+"name_tag": {
+"enabled": false
+},
+"number_pop": {
+"enabled": false,
+"hold_s": 1.5
+},
+"output": {
+"aspect": "9:16",
+"height": 1920,
+"width": 1080
+},
+"overlays": {
+"enabled": true
+},
+"platform": {
+"length_targets": {
+"reels": [
+10,
+90
+],
+"shorts": [
+10,
+60
+],
+"tiktok": [
+10,
+70
+]
+},
+"safe_zones": {
+"reels": {
+"bottom": 400,
+"left": 40,
+"right": 130,
+"top": 110
+},
+"shorts": {
+"bottom": 360,
+"left": 40,
+"right": 130,
+"top": 100
+},
+"tiktok": {
+"bottom": 420,
+"left": 40,
+"right": 140,
+"top": 130
+}
+},
+"targets": [
+"tiktok",
+"reels",
+"shorts"
+]
+},
+"progress_bar": {
+"enabled": true
+},
+"punch_in": {
+"enabled": false
+},
+"qa": {
+"checks": {
+"caption_layer": "required",
+"content_centered": "required",
+"cut_edges": "required",
+"edge_band": "required",
+"ending": "required",
+"face_in_cam": "required",
+"face_in_window": "required",
+"framing_fallback": "required",
+"framing_handoff": "required",
+"no_black_gap": "required",
+"screen_text": "required",
+"text_placement": "required",
+"title_text": "required",
+"window_edges": "required",
+"zoom": "required"
+}
+},
+"quote_line": {
+"enabled": false,
+"max_words": 6
+},
+"sfx": {
+"enabled": false
+},
+"splash_insert": {
+"enabled": true
+},
+"title": {
+"background": "style",
+"case": "style",
+"colour": {
+"box": "style",
+"stroke": "style",
+"text": "style"
+},
+"distinct_from_captions": true,
+"duration": "whole_clip",
+"emoji": {
+"enabled": false,
+"max": 1,
+"source": "keywords"
+},
+"enabled": true,
+"fixed_y": 0,
+"font": "style",
+"highlight": {
+"colour": "style",
+"words": "style"
+},
+"max_lines": 2,
+"placement": "auto_free_space",
+"rules": {
+"max_chars": 60,
+"max_words": 12,
+"min_score": 3.0,
+"min_words": 4,
+"on_reject": "replace",
+"reject_generic": true,
+"require_concrete": true,
+"support_min": 0.6
+},
+"size": 0,
+"stroke_px": -1,
+"style": "clean_card",
+"text_source": "hook",
+"weight": "style"
+},
+"version": "ucl-campaign-1",
+"watermark": {
+"enabled": false,
+"opacity": 0.6,
+"position": "top_right",
+"text": ""
+},
+"zoom_punch": {
+"enabled": true
+}
+}
+},
+"_default:podcast_multi": {
+"registry_sha256": "5108eab339a4adfc759b8be26bf00fa0a684607db847f5794471c8c78a3552ae",
+"spec": {
+"campaign": "_default",
+"captions": {
+"animation": "style",
+"background": "style",
+"case": "style",
+"colour": {
+"stroke": "style",
+"text": "style"
+},
+"emoji": {
+"enabled": true,
+"per_page_max": 1,
+"source": "keywords"
+},
+"enabled": true,
+"font": "style",
+"highlight": {
+"key": "red",
+"word": "style"
+},
+"position": "auto",
+"red_cap": 2,
+"size": 0,
+"stroke_px": -1,
+"style": "seam_highlight",
+"weight": "style",
+"words_per_page": 3
+},
+"compliance": {
+"banned_patterns": [],
+"banned_screen": [],
+"banned_words_spoken": [],
+"exact_money": true,
+"hashtags": [],
+"logo_blur": false,
+"negative_patterns": [],
+"render_checks": [
+"no_black_gap",
+"face_in_cam"
+],
+"required_text": []
+},
+"cta": {
+"at": "end",
+"enabled": false,
+"text": ""
+},
+"cuts": {
+"edge_pad_s": 0.25,
+"ending": {
+"audio_fade_s": 0.25,
+"enabled": true,
+"guard_s": 0.08,
+"long_pause_s": 0.6,
+"loop_min_sim": 0.9,
+"max_extend_s": 8.0,
+"max_trim_s": 3.0,
+"min_tail_s": 0.12,
+"reaction_max_s": 2.5,
+"sentence_gap_s": 0.35,
+"style": "clean",
+"tail_s": 0.5,
+"topic_gap_s": 1.2,
+"trim_start": true,
+"video_fade_s": 0.0
+},
+"finish_thought": {
+"continue_gap_s": 1.5,
+"enabled": false,
+"max_extend_s": 8.0,
+"stop_gap_s": 1.2,
+"when": "unfinished"
+},
+"max_len": 70,
+"min_len": 10,
+"sentence_edges": true
+},
+"discovery": {
+"extra_cues": {},
+"floor": 1.2,
+"max_per_hour": 30,
+"target_per_hour": 10
+},
+"emoji_inline": {
+"enabled": true
+},
+"end_card": {
+"enabled": false
+},
+"flash": {
+"enabled": true
+},
+"framing": {
+"cam": {
+"max_frac": 0.42,
+"position": "top"
+},
+"center_content": true,
+"content_priority": [
+"Video",
+"Image",
+"TextColumn",
+"Panel"
+],
+"focus": {
+"header_max_px": 110,
+"header_min_px": 60,
+"header_px": 100,
+"header_search_px": 220,
+"image_max_frac": 0.6,
+"iou_same": 0.5,
+"margin_frac": 0.04,
+"min_seg_s": 2.0,
+"motion_min_frac": 0.02,
+"page_wide_frac": 0.7,
+"scroll_frac": 0.35
+},
+"follow": {
+"hold_px": 24,
+"mode": "targets",
+"pan_px_s": 600
+},
+"header_max_px": 220,
+"header_pad_px": 90,
+"hud_avoid": {
+"enabled": false
+},
+"include_header": true,
+"margin_pct": 0.03,
+"method": "auto",
+"min_margin_px": 6,
+"multi_speaker": {
+"mode": "none"
+},
+"no_gap": true,
+"zoom": {
+"margin_px": 16,
+"max": 2.0,
+"min": 1.0,
+"mode": "none"
+}
+},
+"hashtags": {
+"enabled": true,
+"from_compliance": true,
+"max": 5,
+"tags": []
+},
+"intro_hook": {
+"enabled": false
+},
+"kind": "generic",
+"language": {
+"captions": "source",
+"translate_to": ""
+},
+"meter": {
+"enabled": true
+},
+"music": {
+"enabled": false,
+"volume_db": -24
+},
+"name_tag": {
+"enabled": false
+},
+"number_pop": {
+"enabled": false,
+"hold_s": 1.5
+},
+"output": {
+"aspect": "9:16",
+"height": 1920,
+"width": 1080
+},
+"overlays": {
+"enabled": true
+},
+"platform": {
+"length_targets": {
+"reels": [
+10,
+90
+],
+"shorts": [
+10,
+60
+],
+"tiktok": [
+10,
+70
+]
+},
+"safe_zones": {
+"reels": {
+"bottom": 400,
+"left": 40,
+"right": 130,
+"top": 110
+},
+"shorts": {
+"bottom": 360,
+"left": 40,
+"right": 130,
+"top": 100
+},
+"tiktok": {
+"bottom": 420,
+"left": 40,
+"right": 140,
+"top": 130
+}
+},
+"targets": [
+"tiktok",
+"reels",
+"shorts"
+]
+},
+"progress_bar": {
+"enabled": true
+},
+"punch_in": {
+"enabled": false
+},
+"qa": {
+"checks": {
+"caption_layer": "required",
+"content_centered": "required",
+"cut_edges": "required",
+"edge_band": "required",
+"ending": "required",
+"face_in_cam": "required",
+"face_in_window": "required",
+"framing_fallback": "required",
+"framing_handoff": "required",
+"no_black_gap": "required",
+"screen_text": "required",
+"text_placement": "required",
+"title_text": "required",
+"window_edges": "required",
+"zoom": "required"
+}
+},
+"quote_line": {
+"enabled": false,
+"max_words": 6
+},
+"sfx": {
+"enabled": false
+},
+"splash_insert": {
+"enabled": true
+},
+"title": {
+"background": "style",
+"case": "style",
+"colour": {
+"box": "style",
+"stroke": "style",
+"text": "style"
+},
+"distinct_from_captions": true,
+"duration": "whole_clip",
+"emoji": {
+"enabled": false,
+"max": 1,
+"source": "keywords"
+},
+"enabled": true,
+"fixed_y": 0,
+"font": "style",
+"highlight": {
+"colour": "style",
+"words": "style"
+},
+"max_lines": 2,
+"placement": "auto_free_space",
+"rules": {
+"max_chars": 60,
+"max_words": 12,
+"min_score": 3.0,
+"min_words": 4,
+"on_reject": "replace",
+"reject_generic": true,
+"require_concrete": true,
+"support_min": 0.6
+},
+"size": 0,
+"stroke_px": -1,
+"style": "clean_card",
+"text_source": "hook",
+"weight": "style"
+},
+"version": "ucl-campaign-1",
+"watermark": {
+"enabled": false,
+"opacity": 0.6,
+"position": "top_right",
+"text": ""
+},
+"zoom_punch": {
+"enabled": true
+}
+}
+},
+"_default:slides": {
+"registry_sha256": "5108eab339a4adfc759b8be26bf00fa0a684607db847f5794471c8c78a3552ae",
+"spec": {
+"campaign": "_default",
+"captions": {
+"animation": "style",
+"background": "style",
+"case": "style",
+"colour": {
+"stroke": "style",
+"text": "style"
+},
+"emoji": {
+"enabled": true,
+"per_page_max": 1,
+"source": "keywords"
+},
+"enabled": true,
+"font": "style",
+"highlight": {
+"key": "red",
+"word": "style"
+},
+"position": "auto",
+"red_cap": 2,
+"size": 0,
+"stroke_px": -1,
+"style": "seam_highlight",
+"weight": "style",
+"words_per_page": 3
+},
+"compliance": {
+"banned_patterns": [],
+"banned_screen": [],
+"banned_words_spoken": [],
+"exact_money": true,
+"hashtags": [],
+"logo_blur": false,
+"negative_patterns": [],
+"render_checks": [
+"no_black_gap",
+"face_in_cam"
+],
+"required_text": []
+},
+"cta": {
+"at": "end",
+"enabled": false,
+"text": ""
+},
+"cuts": {
+"edge_pad_s": 0.25,
+"ending": {
+"audio_fade_s": 0.25,
+"enabled": true,
+"guard_s": 0.08,
+"long_pause_s": 0.6,
+"loop_min_sim": 0.9,
+"max_extend_s": 8.0,
+"max_trim_s": 3.0,
+"min_tail_s": 0.12,
+"reaction_max_s": 2.5,
+"sentence_gap_s": 0.35,
+"style": "clean",
+"tail_s": 0.5,
+"topic_gap_s": 1.2,
+"trim_start": true,
+"video_fade_s": 0.0
+},
+"finish_thought": {
+"continue_gap_s": 1.5,
+"enabled": false,
+"max_extend_s": 8.0,
+"stop_gap_s": 1.2,
+"when": "unfinished"
+},
+"max_len": 70,
+"min_len": 10,
+"sentence_edges": true
+},
+"discovery": {
+"extra_cues": {},
+"floor": 1.2,
+"max_per_hour": 30,
+"target_per_hour": 10
+},
+"emoji_inline": {
+"enabled": true
+},
+"end_card": {
+"enabled": false
+},
+"flash": {
+"enabled": true
+},
+"framing": {
+"cam": {
+"max_frac": 0.42,
+"position": "top"
+},
+"center_content": true,
+"content_priority": [
+"Video",
+"Image",
+"TextColumn",
+"Panel"
+],
+"focus": {
+"header_max_px": 110,
+"header_min_px": 60,
+"header_px": 100,
+"header_search_px": 220,
+"image_max_frac": 0.6,
+"iou_same": 0.5,
+"margin_frac": 0.04,
+"min_seg_s": 2.0,
+"motion_min_frac": 0.02,
+"page_wide_frac": 0.7,
+"scroll_frac": 0.35
+},
+"follow": {
+"hold_px": 24,
+"mode": "targets",
+"pan_px_s": 600
+},
+"header_max_px": 220,
+"header_pad_px": 90,
+"hud_avoid": {
+"enabled": false
+},
+"include_header": true,
+"margin_pct": 0.03,
+"method": "auto",
+"min_margin_px": 6,
+"multi_speaker": {
+"mode": "none"
+},
+"no_gap": true,
+"zoom": {
+"margin_px": 16,
+"max": 2.0,
+"min": 1.0,
+"mode": "none"
+}
+},
+"hashtags": {
+"enabled": true,
+"from_compliance": true,
+"max": 5,
+"tags": []
+},
+"intro_hook": {
+"enabled": false
+},
+"kind": "generic",
+"language": {
+"captions": "source",
+"translate_to": ""
+},
+"meter": {
+"enabled": true
+},
+"music": {
+"enabled": false,
+"volume_db": -24
+},
+"name_tag": {
+"enabled": false
+},
+"number_pop": {
+"enabled": false,
+"hold_s": 1.5
+},
+"output": {
+"aspect": "9:16",
+"height": 1920,
+"width": 1080
+},
+"overlays": {
+"enabled": true
+},
+"platform": {
+"length_targets": {
+"reels": [
+10,
+90
+],
+"shorts": [
+10,
+60
+],
+"tiktok": [
+10,
+70
+]
+},
+"safe_zones": {
+"reels": {
+"bottom": 400,
+"left": 40,
+"right": 130,
+"top": 110
+},
+"shorts": {
+"bottom": 360,
+"left": 40,
+"right": 130,
+"top": 100
+},
+"tiktok": {
+"bottom": 420,
+"left": 40,
+"right": 140,
+"top": 130
+}
+},
+"targets": [
+"tiktok",
+"reels",
+"shorts"
+]
+},
+"progress_bar": {
+"enabled": true
+},
+"punch_in": {
+"enabled": false
+},
+"qa": {
+"checks": {
+"caption_layer": "required",
+"content_centered": "required",
+"cut_edges": "required",
+"edge_band": "required",
+"ending": "required",
+"face_in_cam": "required",
+"face_in_window": "required",
+"framing_fallback": "required",
+"framing_handoff": "required",
+"no_black_gap": "required",
+"screen_text": "required",
+"text_placement": "required",
+"title_text": "required",
+"window_edges": "required",
+"zoom": "required"
+}
+},
+"quote_line": {
+"enabled": false,
+"max_words": 6
+},
+"sfx": {
+"enabled": false
+},
+"splash_insert": {
+"enabled": true
+},
+"title": {
+"background": "style",
+"case": "style",
+"colour": {
+"box": "style",
+"stroke": "style",
+"text": "style"
+},
+"distinct_from_captions": true,
+"duration": "whole_clip",
+"emoji": {
+"enabled": false,
+"max": 1,
+"source": "keywords"
+},
+"enabled": true,
+"fixed_y": 0,
+"font": "style",
+"highlight": {
+"colour": "style",
+"words": "style"
+},
+"max_lines": 2,
+"placement": "auto_free_space",
+"rules": {
+"max_chars": 60,
+"max_words": 12,
+"min_score": 3.0,
+"min_words": 4,
+"on_reject": "replace",
+"reject_generic": true,
+"require_concrete": true,
+"support_min": 0.6
+},
+"size": 0,
+"stroke_px": -1,
+"style": "clean_card",
+"text_source": "hook",
+"weight": "style"
+},
+"version": "ucl-campaign-1",
+"watermark": {
+"enabled": false,
+"opacity": 0.6,
+"position": "top_right",
+"text": ""
+},
+"zoom_punch": {
+"enabled": true
+}
+}
+},
+"_default:talking_head": {
+"registry_sha256": "5108eab339a4adfc759b8be26bf00fa0a684607db847f5794471c8c78a3552ae",
+"spec": {
+"campaign": "_default",
+"captions": {
+"animation": "style",
+"background": "style",
+"case": "style",
+"colour": {
+"stroke": "style",
+"text": "style"
+},
+"emoji": {
+"enabled": true,
+"per_page_max": 1,
+"source": "keywords"
+},
+"enabled": true,
+"font": "style",
+"highlight": {
+"key": "red",
+"word": "style"
+},
+"position": "auto",
+"red_cap": 2,
+"size": 0,
+"stroke_px": -1,
+"style": "seam_highlight",
+"weight": "style",
+"words_per_page": 3
+},
+"compliance": {
+"banned_patterns": [],
+"banned_screen": [],
+"banned_words_spoken": [],
+"exact_money": true,
+"hashtags": [],
+"logo_blur": false,
+"negative_patterns": [],
+"render_checks": [
+"no_black_gap",
+"face_in_cam"
+],
+"required_text": []
+},
+"cta": {
+"at": "end",
+"enabled": false,
+"text": ""
+},
+"cuts": {
+"edge_pad_s": 0.25,
+"ending": {
+"audio_fade_s": 0.25,
+"enabled": true,
+"guard_s": 0.08,
+"long_pause_s": 0.6,
+"loop_min_sim": 0.9,
+"max_extend_s": 8.0,
+"max_trim_s": 3.0,
+"min_tail_s": 0.12,
+"reaction_max_s": 2.5,
+"sentence_gap_s": 0.35,
+"style": "clean",
+"tail_s": 0.5,
+"topic_gap_s": 1.2,
+"trim_start": true,
+"video_fade_s": 0.0
+},
+"finish_thought": {
+"continue_gap_s": 1.5,
+"enabled": false,
+"max_extend_s": 8.0,
+"stop_gap_s": 1.2,
+"when": "unfinished"
+},
+"max_len": 70,
+"min_len": 10,
+"sentence_edges": true
+},
+"discovery": {
+"extra_cues": {},
+"floor": 1.2,
+"max_per_hour": 30,
+"target_per_hour": 10
+},
+"emoji_inline": {
+"enabled": true
+},
+"end_card": {
+"enabled": false
+},
+"flash": {
+"enabled": true
+},
+"framing": {
+"cam": {
+"max_frac": 0.42,
+"position": "top"
+},
+"center_content": true,
+"content_priority": [
+"Video",
+"Image",
+"TextColumn",
+"Panel"
+],
+"focus": {
+"header_max_px": 110,
+"header_min_px": 60,
+"header_px": 100,
+"header_search_px": 220,
+"image_max_frac": 0.6,
+"iou_same": 0.5,
+"margin_frac": 0.04,
+"min_seg_s": 2.0,
+"motion_min_frac": 0.02,
+"page_wide_frac": 0.7,
+"scroll_frac": 0.35
+},
+"follow": {
+"hold_px": 24,
+"mode": "targets",
+"pan_px_s": 600
+},
+"header_max_px": 220,
+"header_pad_px": 90,
+"hud_avoid": {
+"enabled": false
+},
+"include_header": true,
+"margin_pct": 0.03,
+"method": "auto",
+"min_margin_px": 6,
+"multi_speaker": {
+"mode": "none"
+},
+"no_gap": true,
+"zoom": {
+"margin_px": 16,
+"max": 2.0,
+"min": 1.0,
+"mode": "none"
+}
+},
+"hashtags": {
+"enabled": true,
+"from_compliance": true,
+"max": 5,
+"tags": []
+},
+"intro_hook": {
+"enabled": false
+},
+"kind": "generic",
+"language": {
+"captions": "source",
+"translate_to": ""
+},
+"meter": {
+"enabled": true
+},
+"music": {
+"enabled": false,
+"volume_db": -24
+},
+"name_tag": {
+"enabled": false
+},
+"number_pop": {
+"enabled": false,
+"hold_s": 1.5
+},
+"output": {
+"aspect": "9:16",
+"height": 1920,
+"width": 1080
+},
+"overlays": {
+"enabled": true
+},
+"platform": {
+"length_targets": {
+"reels": [
+10,
+90
+],
+"shorts": [
+10,
+60
+],
+"tiktok": [
+10,
+70
+]
+},
+"safe_zones": {
+"reels": {
+"bottom": 400,
+"left": 40,
+"right": 130,
+"top": 110
+},
+"shorts": {
+"bottom": 360,
+"left": 40,
+"right": 130,
+"top": 100
+},
+"tiktok": {
+"bottom": 420,
+"left": 40,
+"right": 140,
+"top": 130
+}
+},
+"targets": [
+"tiktok",
+"reels",
+"shorts"
+]
+},
+"progress_bar": {
+"enabled": true
+},
+"punch_in": {
+"enabled": false
+},
+"qa": {
+"checks": {
+"caption_layer": "required",
+"content_centered": "required",
+"cut_edges": "required",
+"edge_band": "required",
+"ending": "required",
+"face_in_cam": "required",
+"face_in_window": "required",
+"framing_fallback": "required",
+"framing_handoff": "required",
+"no_black_gap": "required",
+"screen_text": "required",
+"text_placement": "required",
+"title_text": "required",
+"window_edges": "required",
+"zoom": "required"
+}
+},
+"quote_line": {
+"enabled": false,
+"max_words": 6
+},
+"sfx": {
+"enabled": false
+},
+"splash_insert": {
+"enabled": true
+},
+"title": {
+"background": "style",
+"case": "style",
+"colour": {
+"box": "style",
+"stroke": "style",
+"text": "style"
+},
+"distinct_from_captions": true,
+"duration": "whole_clip",
+"emoji": {
+"enabled": false,
+"max": 1,
+"source": "keywords"
+},
+"enabled": true,
+"fixed_y": 0,
+"font": "style",
+"highlight": {
+"colour": "style",
+"words": "style"
+},
+"max_lines": 2,
+"placement": "auto_free_space",
+"rules": {
+"max_chars": 60,
+"max_words": 12,
+"min_score": 3.0,
+"min_words": 4,
+"on_reject": "replace",
+"reject_generic": true,
+"require_concrete": true,
+"support_min": 0.6
+},
+"size": 0,
+"stroke_px": -1,
+"style": "clean_card",
+"text_source": "hook",
+"weight": "style"
+},
+"version": "ucl-campaign-1",
+"watermark": {
+"enabled": false,
+"opacity": 0.6,
+"position": "top_right",
+"text": ""
+},
+"zoom_punch": {
+"enabled": true
+}
+}
+},
+"_default:unknown": {
+"registry_sha256": "5108eab339a4adfc759b8be26bf00fa0a684607db847f5794471c8c78a3552ae",
+"spec": {
+"campaign": "_default",
+"captions": {
+"animation": "style",
+"background": "style",
+"case": "style",
+"colour": {
+"stroke": "style",
+"text": "style"
+},
+"emoji": {
+"enabled": true,
+"per_page_max": 1,
+"source": "keywords"
+},
+"enabled": true,
+"font": "style",
+"highlight": {
+"key": "red",
+"word": "style"
+},
+"position": "auto",
+"red_cap": 2,
+"size": 0,
+"stroke_px": -1,
+"style": "seam_highlight",
+"weight": "style",
+"words_per_page": 3
+},
+"compliance": {
+"banned_patterns": [],
+"banned_screen": [],
+"banned_words_spoken": [],
+"exact_money": true,
+"hashtags": [],
+"logo_blur": false,
+"negative_patterns": [],
+"render_checks": [
+"no_black_gap",
+"face_in_cam"
+],
+"required_text": []
+},
+"cta": {
+"at": "end",
+"enabled": false,
+"text": ""
+},
+"cuts": {
+"edge_pad_s": 0.25,
+"ending": {
+"audio_fade_s": 0.25,
+"enabled": true,
+"guard_s": 0.08,
+"long_pause_s": 0.6,
+"loop_min_sim": 0.9,
+"max_extend_s": 8.0,
+"max_trim_s": 3.0,
+"min_tail_s": 0.12,
+"reaction_max_s": 2.5,
+"sentence_gap_s": 0.35,
+"style": "clean",
+"tail_s": 0.5,
+"topic_gap_s": 1.2,
+"trim_start": true,
+"video_fade_s": 0.0
+},
+"finish_thought": {
+"continue_gap_s": 1.5,
+"enabled": false,
+"max_extend_s": 8.0,
+"stop_gap_s": 1.2,
+"when": "unfinished"
+},
+"max_len": 70,
+"min_len": 10,
+"sentence_edges": true
+},
+"discovery": {
+"extra_cues": {},
+"floor": 1.2,
+"max_per_hour": 30,
+"target_per_hour": 10
+},
+"emoji_inline": {
+"enabled": true
+},
+"end_card": {
+"enabled": false
+},
+"flash": {
+"enabled": true
+},
+"framing": {
+"cam": {
+"max_frac": 0.42,
+"position": "top"
+},
+"center_content": true,
+"content_priority": [
+"Video",
+"Image",
+"TextColumn",
+"Panel"
+],
+"focus": {
+"header_max_px": 110,
+"header_min_px": 60,
+"header_px": 100,
+"header_search_px": 220,
+"image_max_frac": 0.6,
+"iou_same": 0.5,
+"margin_frac": 0.04,
+"min_seg_s": 2.0,
+"motion_min_frac": 0.02,
+"page_wide_frac": 0.7,
+"scroll_frac": 0.35
+},
+"follow": {
+"hold_px": 24,
+"mode": "targets",
+"pan_px_s": 600
+},
+"header_max_px": 220,
+"header_pad_px": 90,
+"hud_avoid": {
+"enabled": false
+},
+"include_header": true,
+"margin_pct": 0.03,
+"method": "auto",
+"min_margin_px": 6,
+"multi_speaker": {
+"mode": "none"
+},
+"no_gap": true,
+"zoom": {
+"margin_px": 16,
+"max": 2.0,
+"min": 1.0,
+"mode": "none"
+}
+},
+"hashtags": {
+"enabled": true,
+"from_compliance": true,
+"max": 5,
+"tags": []
+},
+"intro_hook": {
+"enabled": false
+},
+"kind": "generic",
+"language": {
+"captions": "source",
+"translate_to": ""
+},
+"meter": {
+"enabled": true
+},
+"music": {
+"enabled": false,
+"volume_db": -24
+},
+"name_tag": {
+"enabled": false
+},
+"number_pop": {
+"enabled": false,
+"hold_s": 1.5
+},
+"output": {
+"aspect": "9:16",
+"height": 1920,
+"width": 1080
+},
+"overlays": {
+"enabled": true
+},
+"platform": {
+"length_targets": {
+"reels": [
+10,
+90
+],
+"shorts": [
+10,
+60
+],
+"tiktok": [
+10,
+70
+]
+},
+"safe_zones": {
+"reels": {
+"bottom": 400,
+"left": 40,
+"right": 130,
+"top": 110
+},
+"shorts": {
+"bottom": 360,
+"left": 40,
+"right": 130,
+"top": 100
+},
+"tiktok": {
+"bottom": 420,
+"left": 40,
+"right": 140,
+"top": 130
+}
+},
+"targets": [
+"tiktok",
+"reels",
+"shorts"
+]
+},
+"progress_bar": {
+"enabled": true
+},
+"punch_in": {
+"enabled": false
+},
+"qa": {
+"checks": {
+"caption_layer": "required",
+"content_centered": "required",
+"cut_edges": "required",
+"edge_band": "required",
+"ending": "required",
+"face_in_cam": "required",
+"face_in_window": "required",
+"framing_fallback": "required",
+"framing_handoff": "required",
+"no_black_gap": "required",
+"screen_text": "required",
+"text_placement": "required",
+"title_text": "required",
+"window_edges": "required",
+"zoom": "required"
+}
+},
+"quote_line": {
+"enabled": false,
+"max_words": 6
+},
+"sfx": {
+"enabled": false
+},
+"splash_insert": {
+"enabled": true
+},
+"title": {
+"background": "style",
+"case": "style",
+"colour": {
+"box": "style",
+"stroke": "style",
+"text": "style"
+},
+"distinct_from_captions": true,
+"duration": "whole_clip",
+"emoji": {
+"enabled": false,
+"max": 1,
+"source": "keywords"
+},
+"enabled": true,
+"fixed_y": 0,
+"font": "style",
+"highlight": {
+"colour": "style",
+"words": "style"
+},
+"max_lines": 2,
+"placement": "auto_free_space",
+"rules": {
+"max_chars": 60,
+"max_words": 12,
+"min_score": 3.0,
+"min_words": 4,
+"on_reject": "replace",
+"reject_generic": true,
+"require_concrete": true,
+"support_min": 0.6
+},
+"size": 0,
+"stroke_px": -1,
+"style": "clean_card",
+"text_source": "hook",
+"weight": "style"
+},
+"version": "ucl-campaign-1",
+"watermark": {
+"enabled": false,
+"opacity": 0.6,
+"position": "top_right",
+"text": ""
+},
+"zoom_punch": {
+"enabled": true
+}
+}
+},
+"_default:vertical": {
+"registry_sha256": "5108eab339a4adfc759b8be26bf00fa0a684607db847f5794471c8c78a3552ae",
+"spec": {
+"campaign": "_default",
+"captions": {
+"animation": "style",
+"background": "style",
+"case": "style",
+"colour": {
+"stroke": "style",
+"text": "style"
+},
+"emoji": {
+"enabled": true,
+"per_page_max": 1,
+"source": "keywords"
+},
+"enabled": true,
+"font": "style",
+"highlight": {
+"key": "red",
+"word": "style"
+},
+"position": "auto",
+"red_cap": 2,
+"size": 0,
+"stroke_px": -1,
+"style": "seam_highlight",
+"weight": "style",
+"words_per_page": 3
+},
+"compliance": {
+"banned_patterns": [],
+"banned_screen": [],
+"banned_words_spoken": [],
+"exact_money": true,
+"hashtags": [],
+"logo_blur": false,
+"negative_patterns": [],
+"render_checks": [
+"no_black_gap",
+"face_in_cam"
+],
+"required_text": []
+},
+"cta": {
+"at": "end",
+"enabled": false,
+"text": ""
+},
+"cuts": {
+"edge_pad_s": 0.25,
+"ending": {
+"audio_fade_s": 0.25,
+"enabled": true,
+"guard_s": 0.08,
+"long_pause_s": 0.6,
+"loop_min_sim": 0.9,
+"max_extend_s": 8.0,
+"max_trim_s": 3.0,
+"min_tail_s": 0.12,
+"reaction_max_s": 2.5,
+"sentence_gap_s": 0.35,
+"style": "clean",
+"tail_s": 0.5,
+"topic_gap_s": 1.2,
+"trim_start": true,
+"video_fade_s": 0.0
+},
+"finish_thought": {
+"continue_gap_s": 1.5,
+"enabled": false,
+"max_extend_s": 8.0,
+"stop_gap_s": 1.2,
+"when": "unfinished"
+},
+"max_len": 70,
+"min_len": 10,
+"sentence_edges": true
+},
+"discovery": {
+"extra_cues": {},
+"floor": 1.2,
+"max_per_hour": 30,
+"target_per_hour": 10
+},
+"emoji_inline": {
+"enabled": true
+},
+"end_card": {
+"enabled": false
+},
+"flash": {
+"enabled": true
+},
+"framing": {
+"cam": {
+"max_frac": 0.42,
+"position": "top"
+},
+"center_content": true,
+"content_priority": [
+"Video",
+"Image",
+"TextColumn",
+"Panel"
+],
+"focus": {
+"header_max_px": 110,
+"header_min_px": 60,
+"header_px": 100,
+"header_search_px": 220,
+"image_max_frac": 0.6,
+"iou_same": 0.5,
+"margin_frac": 0.04,
+"min_seg_s": 2.0,
+"motion_min_frac": 0.02,
+"page_wide_frac": 0.7,
+"scroll_frac": 0.35
+},
+"follow": {
+"hold_px": 24,
+"mode": "targets",
+"pan_px_s": 600
+},
+"header_max_px": 220,
+"header_pad_px": 90,
+"hud_avoid": {
+"enabled": false
+},
+"include_header": true,
+"margin_pct": 0.03,
+"method": "auto",
+"min_margin_px": 6,
+"multi_speaker": {
+"mode": "none"
+},
+"no_gap": true,
+"zoom": {
+"margin_px": 16,
+"max": 2.0,
+"min": 1.0,
+"mode": "none"
+}
+},
+"hashtags": {
+"enabled": true,
+"from_compliance": true,
+"max": 5,
+"tags": []
+},
+"intro_hook": {
+"enabled": false
+},
+"kind": "generic",
+"language": {
+"captions": "source",
+"translate_to": ""
+},
+"meter": {
+"enabled": true
+},
+"music": {
+"enabled": false,
+"volume_db": -24
+},
+"name_tag": {
+"enabled": false
+},
+"number_pop": {
+"enabled": false,
+"hold_s": 1.5
+},
+"output": {
+"aspect": "9:16",
+"height": 1920,
+"width": 1080
+},
+"overlays": {
+"enabled": true
+},
+"platform": {
+"length_targets": {
+"reels": [
+10,
+90
+],
+"shorts": [
+10,
+60
+],
+"tiktok": [
+10,
+70
+]
+},
+"safe_zones": {
+"reels": {
+"bottom": 400,
+"left": 40,
+"right": 130,
+"top": 110
+},
+"shorts": {
+"bottom": 360,
+"left": 40,
+"right": 130,
+"top": 100
+},
+"tiktok": {
+"bottom": 420,
+"left": 40,
+"right": 140,
+"top": 130
+}
+},
+"targets": [
+"tiktok",
+"reels",
+"shorts"
+]
+},
+"progress_bar": {
+"enabled": true
+},
+"punch_in": {
+"enabled": false
+},
+"qa": {
+"checks": {
+"caption_layer": "required",
+"content_centered": "required",
+"cut_edges": "required",
+"edge_band": "required",
+"ending": "required",
+"face_in_cam": "required",
+"face_in_window": "required",
+"framing_fallback": "required",
+"framing_handoff": "required",
+"no_black_gap": "required",
+"screen_text": "required",
+"text_placement": "required",
+"title_text": "required",
+"window_edges": "required",
+"zoom": "required"
+}
+},
+"quote_line": {
+"enabled": false,
+"max_words": 6
+},
+"sfx": {
+"enabled": false
+},
+"splash_insert": {
+"enabled": true
+},
+"title": {
+"background": "style",
+"case": "style",
+"colour": {
+"box": "style",
+"stroke": "style",
+"text": "style"
+},
+"distinct_from_captions": true,
+"duration": "whole_clip",
+"emoji": {
+"enabled": false,
+"max": 1,
+"source": "keywords"
+},
+"enabled": true,
+"fixed_y": 0,
+"font": "style",
+"highlight": {
+"colour": "style",
+"words": "style"
+},
+"max_lines": 2,
+"placement": "auto_free_space",
+"rules": {
+"max_chars": 60,
+"max_words": 12,
+"min_score": 3.0,
+"min_words": 4,
+"on_reject": "replace",
+"reject_generic": true,
+"require_concrete": true,
+"support_min": 0.6
+},
+"size": 0,
+"stroke_px": -1,
+"style": "clean_card",
+"text_source": "hook",
+"weight": "style"
+},
+"version": "ucl-campaign-1",
+"watermark": {
+"enabled": false,
+"opacity": 0.6,
+"position": "top_right",
+"text": ""
+},
+"zoom_punch": {
+"enabled": true
+}
+}
+},
+"tjr:any": {
+"registry_sha256": "fca2a9e0ab06ebf231f4ee858fe754b4c5819e4b23c818dd02acb829e12d53f6",
+"spec": {
+"campaign": "tjr",
+"captions": {
+"animation": "style",
+"background": "style",
+"case": "style",
+"colour": {
+"stroke": "style",
+"text": "style"
+},
+"emoji": {
+"enabled": true,
+"per_page_max": 1,
+"source": "llm_tag"
+},
+"enabled": false,
+"font": "style",
+"highlight": {
+"key": "red",
+"word": "style"
+},
+"position": "auto",
+"red_cap": 2,
+"size": 0,
+"stroke_px": -1,
+"style": "seam_highlight",
+"weight": "style",
+"words_per_page": 3
+},
+"compliance": {
+"banned_patterns": [
+"\\bn[i1]gg\\w*",
+"\\bf[a@]gg?\\w*\\b"
+],
+"banned_screen": [
+"\\bstake\\b",
+"stake\\.com",
+"\\bcasino\\b",
+"max\\s*win",
+"bonus\\s*buy",
+"\\bfreespins?\\b",
+"free\\s*spins",
+"\\broobet\\b",
+"\\bshuffle\\.com\\b",
+"\\brollbit\\b",
+"\\bfairness\\b.{0,20}\\bfun play\\b"
+],
+"banned_screen_why": "campaign: no trading-platform, broker or casino logos readable",
+"banned_words_spoken": [],
+"casino_words": [
+"slot",
+"slots",
+"spin",
+"spins",
+"bonus buy",
+"max win",
+"stake",
+"multiplier",
+"casino"
+],
+"exact_money": true,
+"featured": "TJR must be on screen (facecam) in the clip: checked at render (face_in_cam)",
+"hashtags": [
+"#TJR"
+],
+"logo_blur": false,
+"negative_patterns": [
+"\\btjr\\b.{0,40}\\b(?:scam\\w*|fraud\\w*|liar|fake|grifter)\\b",
+"\\b(?:scam(?:mer)?|fraud|grift\\w*)\\b"
+],
+"render_checks": [
+"no_logos_readable",
+"no_japanese_text",
+"face_in_cam",
+"no_black_gap",
+"captions_exact"
+],
+"required_text": [],
+"subject": "TJR"
+},
+"cta": {
+"at": "end",
+"enabled": false,
+"text": ""
+},
+"cuts": {
+"edge_pad_s": 0.25,
+"ending": {
+"audio_fade_s": 0.25,
+"enabled": true,
+"guard_s": 0.08,
+"long_pause_s": 0.6,
+"loop_min_sim": 0.9,
+"max_extend_s": 8.0,
+"max_trim_s": 3.0,
+"min_tail_s": 0.12,
+"reaction_max_s": 2.5,
+"sentence_gap_s": 0.35,
+"style": "clean",
+"tail_s": 0.5,
+"topic_gap_s": 1.2,
+"trim_start": true,
+"video_fade_s": 0.0
+},
+"finish_thought": {
+"continue_gap_s": 1.5,
+"enabled": true,
+"max_extend_s": 8.0,
+"stop_gap_s": 1.2,
+"when": "unfinished"
+},
+"max_len": 70,
+"min_len": 10,
+"sentence_edges": true
+},
+"discovery": {
+"extra_cues": {
+"money": [
+"funded",
+"payout",
+"account"
+],
+"trade": [
+"nasdaq",
+"es",
+"spy",
+"candle",
+"liquidity"
+]
+},
+"floor": 1.2,
+"max_per_hour": 30,
+"target_per_hour": 10
+},
+"emoji_inline": {
+"enabled": true
+},
+"end_card": {
+"enabled": false
+},
+"flash": {
+"enabled": true
+},
+"framing": {
+"cam": {
+"max_frac": 0.42,
+"position": "top"
+},
+"center_content": true,
+"content_priority": [
+"Video",
+"Image",
+"TextColumn",
+"Panel"
+],
+"focus": {
+"header_max_px": 110,
+"header_min_px": 60,
+"header_px": 100,
+"header_search_px": 220,
+"image_max_frac": 0.6,
+"iou_same": 0.5,
+"margin_frac": 0.04,
+"min_seg_s": 2.0,
+"motion_min_frac": 0.02,
+"page_wide_frac": 0.7,
+"scroll_frac": 0.35
+},
+"follow": {
+"hold_px": 24,
+"mode": "targets",
+"pan_px_s": 600
+},
+"header_max_px": 220,
+"header_pad_px": 90,
+"hud_avoid": {
+"enabled": false
+},
+"include_header": true,
+"margin_pct": 0.03,
+"method": "auto",
+"min_margin_px": 6,
+"multi_speaker": {
+"mode": "none"
+},
+"no_gap": true,
+"zoom": {
+"margin_px": 16,
+"max": 2.0,
+"min": 1.0,
+"mode": "none"
+}
+},
+"hashtags": {
+"enabled": true,
+"from_compliance": true,
+"max": 5,
+"tags": [
+"#TJR"
+]
+},
+"intro_hook": {
+"enabled": false
+},
+"kind": "facecam_screen_stream",
+"language": {
+"captions": "source",
+"translate_to": ""
+},
+"meter": {
+"enabled": true
+},
+"music": {
+"enabled": false,
+"volume_db": -24
+},
+"name_tag": {
+"enabled": false
+},
+"number_pop": {
+"enabled": false,
+"hold_s": 1.5
+},
+"output": {
+"aspect": "9:16",
+"height": 1920,
+"width": 1080
+},
+"overlays": {
+"enabled": true
+},
+"platform": {
+"length_targets": {
+"reels": [
+10,
+90
+],
+"shorts": [
+10,
+60
+],
+"tiktok": [
+10,
+70
+]
+},
+"safe_zones": {
+"reels": {
+"bottom": 400,
+"left": 40,
+"right": 130,
+"top": 110
+},
+"shorts": {
+"bottom": 360,
+"left": 40,
+"right": 130,
+"top": 100
+},
+"tiktok": {
+"bottom": 420,
+"left": 40,
+"right": 140,
+"top": 130
+}
+},
+"targets": [
+"tiktok",
+"reels",
+"shorts"
+]
+},
+"progress_bar": {
+"enabled": true
+},
+"punch_in": {
+"enabled": false
+},
+"qa": {
+"checks": {
+"caption_layer": "required",
+"content_centered": "required",
+"cut_edges": "required",
+"edge_band": "required",
+"ending": "required",
+"face_in_cam": "required",
+"face_in_window": "required",
+"framing_fallback": "required",
+"framing_handoff": "required",
+"no_black_gap": "required",
+"screen_text": "required",
+"text_placement": "required",
+"title_text": "required",
+"window_edges": "required",
+"zoom": "required"
+}
+},
+"quote_line": {
+"enabled": false,
+"max_words": 6
+},
+"sfx": {
+"enabled": false
+},
+"splash_insert": {
+"enabled": true
+},
+"title": {
+"background": "style",
+"case": "style",
+"colour": {
+"box": "style",
+"stroke": "style",
+"text": "style"
+},
+"distinct_from_captions": true,
+"duration": "whole_clip",
+"emoji": {
+"enabled": false,
+"max": 1,
+"source": "keywords"
+},
+"enabled": true,
+"fixed_y": 0,
+"font": "style",
+"highlight": {
+"colour": "style",
+"words": "style"
+},
+"max_lines": 2,
+"placement": "auto_free_space",
+"rules": {
+"max_chars": 60,
+"max_words": 12,
+"min_score": 3.0,
+"min_words": 4,
+"on_reject": "replace",
+"reject_generic": true,
+"require_concrete": true,
+"support_min": 0.6
+},
+"size": 0,
+"stroke_px": -1,
+"style": "clean_card",
+"text_source": "hook",
+"weight": "style"
+},
+"version": "ucl-campaign-1",
+"watermark": {
+"enabled": false,
+"opacity": 0.6,
+"position": "top_right",
+"text": ""
+},
+"zoom_punch": {
+"enabled": true
+}
+}
+},
+"tjr:facecam_screen": {
+"registry_sha256": "fca2a9e0ab06ebf231f4ee858fe754b4c5819e4b23c818dd02acb829e12d53f6",
+"spec": {
+"campaign": "tjr",
+"captions": {
+"animation": "style",
+"background": "style",
+"case": "style",
+"colour": {
+"stroke": "style",
+"text": "style"
+},
+"emoji": {
+"enabled": true,
+"per_page_max": 1,
+"source": "llm_tag"
+},
+"enabled": false,
+"font": "style",
+"highlight": {
+"key": "red",
+"word": "style"
+},
+"position": "auto",
+"red_cap": 2,
+"size": 0,
+"stroke_px": -1,
+"style": "seam_highlight",
+"weight": "style",
+"words_per_page": 3
+},
+"compliance": {
+"banned_patterns": [
+"\\bn[i1]gg\\w*",
+"\\bf[a@]gg?\\w*\\b"
+],
+"banned_screen": [
+"\\bstake\\b",
+"stake\\.com",
+"\\bcasino\\b",
+"max\\s*win",
+"bonus\\s*buy",
+"\\bfreespins?\\b",
+"free\\s*spins",
+"\\broobet\\b",
+"\\bshuffle\\.com\\b",
+"\\brollbit\\b",
+"\\bfairness\\b.{0,20}\\bfun play\\b"
+],
+"banned_screen_why": "campaign: no trading-platform, broker or casino logos readable",
+"banned_words_spoken": [],
+"casino_words": [
+"slot",
+"slots",
+"spin",
+"spins",
+"bonus buy",
+"max win",
+"stake",
+"multiplier",
+"casino"
+],
+"exact_money": true,
+"featured": "TJR must be on screen (facecam) in the clip: checked at render (face_in_cam)",
+"hashtags": [
+"#TJR"
+],
+"logo_blur": false,
+"negative_patterns": [
+"\\btjr\\b.{0,40}\\b(?:scam\\w*|fraud\\w*|liar|fake|grifter)\\b",
+"\\b(?:scam(?:mer)?|fraud|grift\\w*)\\b"
+],
+"render_checks": [
+"no_logos_readable",
+"no_japanese_text",
+"face_in_cam",
+"no_black_gap",
+"captions_exact"
+],
+"required_text": [],
+"subject": "TJR"
+},
+"cta": {
+"at": "end",
+"enabled": false,
+"text": ""
+},
+"cuts": {
+"edge_pad_s": 0.25,
+"ending": {
+"audio_fade_s": 0.25,
+"enabled": true,
+"guard_s": 0.08,
+"long_pause_s": 0.6,
+"loop_min_sim": 0.9,
+"max_extend_s": 8.0,
+"max_trim_s": 3.0,
+"min_tail_s": 0.12,
+"reaction_max_s": 2.5,
+"sentence_gap_s": 0.35,
+"style": "clean",
+"tail_s": 0.5,
+"topic_gap_s": 1.2,
+"trim_start": true,
+"video_fade_s": 0.0
+},
+"finish_thought": {
+"continue_gap_s": 1.5,
+"enabled": true,
+"max_extend_s": 8.0,
+"stop_gap_s": 1.2,
+"when": "unfinished"
+},
+"max_len": 70,
+"min_len": 10,
+"sentence_edges": true
+},
+"discovery": {
+"extra_cues": {
+"money": [
+"funded",
+"payout",
+"account"
+],
+"trade": [
+"nasdaq",
+"es",
+"spy",
+"candle",
+"liquidity"
+]
+},
+"floor": 1.2,
+"max_per_hour": 30,
+"target_per_hour": 10
+},
+"emoji_inline": {
+"enabled": true
+},
+"end_card": {
+"enabled": false
+},
+"flash": {
+"enabled": true
+},
+"framing": {
+"cam": {
+"max_frac": 0.42,
+"position": "top"
+},
+"center_content": true,
+"content_priority": [
+"Video",
+"Image",
+"TextColumn",
+"Panel"
+],
+"focus": {
+"header_max_px": 110,
+"header_min_px": 60,
+"header_px": 100,
+"header_search_px": 220,
+"image_max_frac": 0.6,
+"iou_same": 0.5,
+"margin_frac": 0.04,
+"min_seg_s": 2.0,
+"motion_min_frac": 0.02,
+"page_wide_frac": 0.7,
+"scroll_frac": 0.35
+},
+"follow": {
+"hold_px": 24,
+"mode": "targets",
+"pan_px_s": 600
+},
+"header_max_px": 220,
+"header_pad_px": 90,
+"hud_avoid": {
+"enabled": false
+},
+"include_header": true,
+"margin_pct": 0.03,
+"method": "facecam_screen",
+"min_margin_px": 6,
+"multi_speaker": {
+"mode": "none"
+},
+"no_gap": true,
+"zoom": {
+"margin_px": 16,
+"max": 2.5,
+"min": 1.0,
+"mode": "fit_content"
+}
+},
+"hashtags": {
+"enabled": true,
+"from_compliance": true,
+"max": 5,
+"tags": [
+"#TJR"
+]
+},
+"intro_hook": {
+"enabled": false
+},
+"kind": "facecam_screen_stream",
+"language": {
+"captions": "source",
+"translate_to": ""
+},
+"meter": {
+"enabled": true
+},
+"music": {
+"enabled": false,
+"volume_db": -24
+},
+"name_tag": {
+"enabled": false
+},
+"number_pop": {
+"enabled": false,
+"hold_s": 1.5
+},
+"output": {
+"aspect": "9:16",
+"height": 1920,
+"width": 1080
+},
+"overlays": {
+"enabled": true
+},
+"platform": {
+"length_targets": {
+"reels": [
+10,
+90
+],
+"shorts": [
+10,
+60
+],
+"tiktok": [
+10,
+70
+]
+},
+"safe_zones": {
+"reels": {
+"bottom": 400,
+"left": 40,
+"right": 130,
+"top": 110
+},
+"shorts": {
+"bottom": 360,
+"left": 40,
+"right": 130,
+"top": 100
+},
+"tiktok": {
+"bottom": 420,
+"left": 40,
+"right": 140,
+"top": 130
+}
+},
+"targets": [
+"tiktok",
+"reels",
+"shorts"
+]
+},
+"progress_bar": {
+"enabled": true
+},
+"punch_in": {
+"enabled": false
+},
+"qa": {
+"checks": {
+"caption_layer": "required",
+"content_centered": "required",
+"cut_edges": "required",
+"edge_band": "required",
+"ending": "required",
+"face_in_cam": "required",
+"face_in_window": "required",
+"framing_fallback": "required",
+"framing_handoff": "required",
+"no_black_gap": "required",
+"screen_text": "required",
+"text_placement": "required",
+"title_text": "required",
+"window_edges": "required",
+"zoom": "required"
+}
+},
+"quote_line": {
+"enabled": false,
+"max_words": 6
+},
+"sfx": {
+"enabled": false
+},
+"splash_insert": {
+"enabled": true
+},
+"title": {
+"background": "style",
+"case": "style",
+"colour": {
+"box": "style",
+"stroke": "style",
+"text": "style"
+},
+"distinct_from_captions": true,
+"duration": "whole_clip",
+"emoji": {
+"enabled": false,
+"max": 1,
+"source": "keywords"
+},
+"enabled": true,
+"fixed_y": 0,
+"font": "style",
+"highlight": {
+"colour": "style",
+"words": "style"
+},
+"max_lines": 2,
+"placement": "auto_free_space",
+"rules": {
+"max_chars": 60,
+"max_words": 12,
+"min_score": 3.0,
+"min_words": 4,
+"on_reject": "replace",
+"reject_generic": true,
+"require_concrete": true,
+"support_min": 0.6
+},
+"size": 0,
+"stroke_px": -1,
+"style": "clean_card",
+"text_source": "hook",
+"weight": "style"
+},
+"version": "ucl-campaign-1",
+"watermark": {
+"enabled": false,
+"opacity": 0.6,
+"position": "top_right",
+"text": ""
+},
+"zoom_punch": {
+"enabled": true
+}
+}
+},
+"tjr:gameplay": {
+"registry_sha256": "fca2a9e0ab06ebf231f4ee858fe754b4c5819e4b23c818dd02acb829e12d53f6",
+"spec": {
+"campaign": "tjr",
+"captions": {
+"animation": "style",
+"background": "style",
+"case": "style",
+"colour": {
+"stroke": "style",
+"text": "style"
+},
+"emoji": {
+"enabled": true,
+"per_page_max": 1,
+"source": "llm_tag"
+},
+"enabled": false,
+"font": "style",
+"highlight": {
+"key": "red",
+"word": "style"
+},
+"position": "auto",
+"red_cap": 2,
+"size": 0,
+"stroke_px": -1,
+"style": "seam_highlight",
+"weight": "style",
+"words_per_page": 3
+},
+"compliance": {
+"banned_patterns": [
+"\\bn[i1]gg\\w*",
+"\\bf[a@]gg?\\w*\\b"
+],
+"banned_screen": [
+"\\bstake\\b",
+"stake\\.com",
+"\\bcasino\\b",
+"max\\s*win",
+"bonus\\s*buy",
+"\\bfreespins?\\b",
+"free\\s*spins",
+"\\broobet\\b",
+"\\bshuffle\\.com\\b",
+"\\brollbit\\b",
+"\\bfairness\\b.{0,20}\\bfun play\\b"
+],
+"banned_screen_why": "campaign: no trading-platform, broker or casino logos readable",
+"banned_words_spoken": [],
+"casino_words": [
+"slot",
+"slots",
+"spin",
+"spins",
+"bonus buy",
+"max win",
+"stake",
+"multiplier",
+"casino"
+],
+"exact_money": true,
+"featured": "TJR must be on screen (facecam) in the clip: checked at render (face_in_cam)",
+"hashtags": [
+"#TJR"
+],
+"logo_blur": false,
+"negative_patterns": [
+"\\btjr\\b.{0,40}\\b(?:scam\\w*|fraud\\w*|liar|fake|grifter)\\b",
+"\\b(?:scam(?:mer)?|fraud|grift\\w*)\\b"
+],
+"render_checks": [
+"no_logos_readable",
+"no_japanese_text",
+"face_in_cam",
+"no_black_gap",
+"captions_exact"
+],
+"required_text": [],
+"subject": "TJR"
+},
+"cta": {
+"at": "end",
+"enabled": false,
+"text": ""
+},
+"cuts": {
+"edge_pad_s": 0.25,
+"ending": {
+"audio_fade_s": 0.25,
+"enabled": true,
+"guard_s": 0.08,
+"long_pause_s": 0.6,
+"loop_min_sim": 0.9,
+"max_extend_s": 8.0,
+"max_trim_s": 3.0,
+"min_tail_s": 0.12,
+"reaction_max_s": 2.5,
+"sentence_gap_s": 0.35,
+"style": "clean",
+"tail_s": 0.5,
+"topic_gap_s": 1.2,
+"trim_start": true,
+"video_fade_s": 0.0
+},
+"finish_thought": {
+"continue_gap_s": 1.5,
+"enabled": true,
+"max_extend_s": 8.0,
+"stop_gap_s": 1.2,
+"when": "unfinished"
+},
+"max_len": 70,
+"min_len": 10,
+"sentence_edges": true
+},
+"discovery": {
+"extra_cues": {
+"money": [
+"funded",
+"payout",
+"account"
+],
+"trade": [
+"nasdaq",
+"es",
+"spy",
+"candle",
+"liquidity"
+]
+},
+"floor": 1.2,
+"max_per_hour": 30,
+"target_per_hour": 10
+},
+"emoji_inline": {
+"enabled": true
+},
+"end_card": {
+"enabled": false
+},
+"flash": {
+"enabled": true
+},
+"framing": {
+"cam": {
+"max_frac": 0.42,
+"position": "top"
+},
+"center_content": true,
+"content_priority": [
+"Video",
+"Image",
+"TextColumn",
+"Panel"
+],
+"focus": {
+"header_max_px": 110,
+"header_min_px": 60,
+"header_px": 100,
+"header_search_px": 220,
+"image_max_frac": 0.6,
+"iou_same": 0.5,
+"margin_frac": 0.04,
+"min_seg_s": 2.0,
+"motion_min_frac": 0.02,
+"page_wide_frac": 0.7,
+"scroll_frac": 0.35
+},
+"follow": {
+"hold_px": 24,
+"mode": "targets",
+"pan_px_s": 600
+},
+"header_max_px": 220,
+"header_pad_px": 90,
+"hud_avoid": {
+"enabled": false
+},
+"include_header": true,
+"margin_pct": 0.03,
+"method": "auto",
+"min_margin_px": 6,
+"multi_speaker": {
+"mode": "none"
+},
+"no_gap": true,
+"zoom": {
+"margin_px": 16,
+"max": 2.0,
+"min": 1.0,
+"mode": "none"
+}
+},
+"hashtags": {
+"enabled": true,
+"from_compliance": true,
+"max": 5,
+"tags": [
+"#TJR"
+]
+},
+"intro_hook": {
+"enabled": false
+},
+"kind": "facecam_screen_stream",
+"language": {
+"captions": "source",
+"translate_to": ""
+},
+"meter": {
+"enabled": true
+},
+"music": {
+"enabled": false,
+"volume_db": -24
+},
+"name_tag": {
+"enabled": false
+},
+"number_pop": {
+"enabled": false,
+"hold_s": 1.5
+},
+"output": {
+"aspect": "9:16",
+"height": 1920,
+"width": 1080
+},
+"overlays": {
+"enabled": true
+},
+"platform": {
+"length_targets": {
+"reels": [
+10,
+90
+],
+"shorts": [
+10,
+60
+],
+"tiktok": [
+10,
+70
+]
+},
+"safe_zones": {
+"reels": {
+"bottom": 400,
+"left": 40,
+"right": 130,
+"top": 110
+},
+"shorts": {
+"bottom": 360,
+"left": 40,
+"right": 130,
+"top": 100
+},
+"tiktok": {
+"bottom": 420,
+"left": 40,
+"right": 140,
+"top": 130
+}
+},
+"targets": [
+"tiktok",
+"reels",
+"shorts"
+]
+},
+"progress_bar": {
+"enabled": true
+},
+"punch_in": {
+"enabled": false
+},
+"qa": {
+"checks": {
+"caption_layer": "required",
+"content_centered": "required",
+"cut_edges": "required",
+"edge_band": "required",
+"ending": "required",
+"face_in_cam": "required",
+"face_in_window": "required",
+"framing_fallback": "required",
+"framing_handoff": "required",
+"no_black_gap": "required",
+"screen_text": "required",
+"text_placement": "required",
+"title_text": "required",
+"window_edges": "required",
+"zoom": "required"
+}
+},
+"quote_line": {
+"enabled": false,
+"max_words": 6
+},
+"sfx": {
+"enabled": false
+},
+"splash_insert": {
+"enabled": true
+},
+"title": {
+"background": "style",
+"case": "style",
+"colour": {
+"box": "style",
+"stroke": "style",
+"text": "style"
+},
+"distinct_from_captions": true,
+"duration": "whole_clip",
+"emoji": {
+"enabled": false,
+"max": 1,
+"source": "keywords"
+},
+"enabled": true,
+"fixed_y": 0,
+"font": "style",
+"highlight": {
+"colour": "style",
+"words": "style"
+},
+"max_lines": 2,
+"placement": "auto_free_space",
+"rules": {
+"max_chars": 60,
+"max_words": 12,
+"min_score": 3.0,
+"min_words": 4,
+"on_reject": "replace",
+"reject_generic": true,
+"require_concrete": true,
+"support_min": 0.6
+},
+"size": 0,
+"stroke_px": -1,
+"style": "clean_card",
+"text_source": "hook",
+"weight": "style"
+},
+"version": "ucl-campaign-1",
+"watermark": {
+"enabled": false,
+"opacity": 0.6,
+"position": "top_right",
+"text": ""
+},
+"zoom_punch": {
+"enabled": true
+}
+}
+},
+"tjr:irl": {
+"registry_sha256": "fca2a9e0ab06ebf231f4ee858fe754b4c5819e4b23c818dd02acb829e12d53f6",
+"spec": {
+"campaign": "tjr",
+"captions": {
+"animation": "style",
+"background": "style",
+"case": "style",
+"colour": {
+"stroke": "style",
+"text": "style"
+},
+"emoji": {
+"enabled": true,
+"per_page_max": 1,
+"source": "llm_tag"
+},
+"enabled": false,
+"font": "style",
+"highlight": {
+"key": "red",
+"word": "style"
+},
+"position": "auto",
+"red_cap": 2,
+"size": 0,
+"stroke_px": -1,
+"style": "seam_highlight",
+"weight": "style",
+"words_per_page": 3
+},
+"compliance": {
+"banned_patterns": [
+"\\bn[i1]gg\\w*",
+"\\bf[a@]gg?\\w*\\b"
+],
+"banned_screen": [
+"\\bstake\\b",
+"stake\\.com",
+"\\bcasino\\b",
+"max\\s*win",
+"bonus\\s*buy",
+"\\bfreespins?\\b",
+"free\\s*spins",
+"\\broobet\\b",
+"\\bshuffle\\.com\\b",
+"\\brollbit\\b",
+"\\bfairness\\b.{0,20}\\bfun play\\b"
+],
+"banned_screen_why": "campaign: no trading-platform, broker or casino logos readable",
+"banned_words_spoken": [],
+"casino_words": [
+"slot",
+"slots",
+"spin",
+"spins",
+"bonus buy",
+"max win",
+"stake",
+"multiplier",
+"casino"
+],
+"exact_money": true,
+"featured": "TJR must be on screen (facecam) in the clip: checked at render (face_in_cam)",
+"hashtags": [
+"#TJR"
+],
+"logo_blur": false,
+"negative_patterns": [
+"\\btjr\\b.{0,40}\\b(?:scam\\w*|fraud\\w*|liar|fake|grifter)\\b",
+"\\b(?:scam(?:mer)?|fraud|grift\\w*)\\b"
+],
+"render_checks": [
+"no_logos_readable",
+"no_japanese_text",
+"face_in_cam",
+"no_black_gap",
+"captions_exact"
+],
+"required_text": [],
+"subject": "TJR"
+},
+"cta": {
+"at": "end",
+"enabled": false,
+"text": ""
+},
+"cuts": {
+"edge_pad_s": 0.25,
+"ending": {
+"audio_fade_s": 0.25,
+"enabled": true,
+"guard_s": 0.08,
+"long_pause_s": 0.6,
+"loop_min_sim": 0.9,
+"max_extend_s": 8.0,
+"max_trim_s": 3.0,
+"min_tail_s": 0.12,
+"reaction_max_s": 2.5,
+"sentence_gap_s": 0.35,
+"style": "clean",
+"tail_s": 0.5,
+"topic_gap_s": 1.2,
+"trim_start": true,
+"video_fade_s": 0.0
+},
+"finish_thought": {
+"continue_gap_s": 1.5,
+"enabled": true,
+"max_extend_s": 8.0,
+"stop_gap_s": 1.2,
+"when": "unfinished"
+},
+"max_len": 70,
+"min_len": 10,
+"sentence_edges": true
+},
+"discovery": {
+"extra_cues": {
+"money": [
+"funded",
+"payout",
+"account"
+],
+"trade": [
+"nasdaq",
+"es",
+"spy",
+"candle",
+"liquidity"
+]
+},
+"floor": 1.2,
+"max_per_hour": 30,
+"target_per_hour": 10
+},
+"emoji_inline": {
+"enabled": true
+},
+"end_card": {
+"enabled": false
+},
+"flash": {
+"enabled": true
+},
+"framing": {
+"cam": {
+"max_frac": 0.42,
+"position": "top"
+},
+"center_content": true,
+"content_priority": [
+"Video",
+"Image",
+"TextColumn",
+"Panel"
+],
+"focus": {
+"header_max_px": 110,
+"header_min_px": 60,
+"header_px": 100,
+"header_search_px": 220,
+"image_max_frac": 0.6,
+"iou_same": 0.5,
+"margin_frac": 0.04,
+"min_seg_s": 2.0,
+"motion_min_frac": 0.02,
+"page_wide_frac": 0.7,
+"scroll_frac": 0.35
+},
+"follow": {
+"hold_px": 24,
+"mode": "targets",
+"pan_px_s": 600
+},
+"header_max_px": 220,
+"header_pad_px": 90,
+"hud_avoid": {
+"enabled": false
+},
+"include_header": true,
+"margin_pct": 0.03,
+"method": "auto",
+"min_margin_px": 6,
+"multi_speaker": {
+"mode": "none"
+},
+"no_gap": true,
+"zoom": {
+"margin_px": 16,
+"max": 2.0,
+"min": 1.0,
+"mode": "none"
+}
+},
+"hashtags": {
+"enabled": true,
+"from_compliance": true,
+"max": 5,
+"tags": [
+"#TJR"
+]
+},
+"intro_hook": {
+"enabled": false
+},
+"kind": "facecam_screen_stream",
+"language": {
+"captions": "source",
+"translate_to": ""
+},
+"meter": {
+"enabled": true
+},
+"music": {
+"enabled": false,
+"volume_db": -24
+},
+"name_tag": {
+"enabled": false
+},
+"number_pop": {
+"enabled": false,
+"hold_s": 1.5
+},
+"output": {
+"aspect": "9:16",
+"height": 1920,
+"width": 1080
+},
+"overlays": {
+"enabled": true
+},
+"platform": {
+"length_targets": {
+"reels": [
+10,
+90
+],
+"shorts": [
+10,
+60
+],
+"tiktok": [
+10,
+70
+]
+},
+"safe_zones": {
+"reels": {
+"bottom": 400,
+"left": 40,
+"right": 130,
+"top": 110
+},
+"shorts": {
+"bottom": 360,
+"left": 40,
+"right": 130,
+"top": 100
+},
+"tiktok": {
+"bottom": 420,
+"left": 40,
+"right": 140,
+"top": 130
+}
+},
+"targets": [
+"tiktok",
+"reels",
+"shorts"
+]
+},
+"progress_bar": {
+"enabled": true
+},
+"punch_in": {
+"enabled": false
+},
+"qa": {
+"checks": {
+"caption_layer": "required",
+"content_centered": "required",
+"cut_edges": "required",
+"edge_band": "required",
+"ending": "required",
+"face_in_cam": "required",
+"face_in_window": "required",
+"framing_fallback": "required",
+"framing_handoff": "required",
+"no_black_gap": "required",
+"screen_text": "required",
+"text_placement": "required",
+"title_text": "required",
+"window_edges": "required",
+"zoom": "required"
+}
+},
+"quote_line": {
+"enabled": false,
+"max_words": 6
+},
+"sfx": {
+"enabled": false
+},
+"splash_insert": {
+"enabled": true
+},
+"title": {
+"background": "style",
+"case": "style",
+"colour": {
+"box": "style",
+"stroke": "style",
+"text": "style"
+},
+"distinct_from_captions": true,
+"duration": "whole_clip",
+"emoji": {
+"enabled": false,
+"max": 1,
+"source": "keywords"
+},
+"enabled": true,
+"fixed_y": 0,
+"font": "style",
+"highlight": {
+"colour": "style",
+"words": "style"
+},
+"max_lines": 2,
+"placement": "auto_free_space",
+"rules": {
+"max_chars": 60,
+"max_words": 12,
+"min_score": 3.0,
+"min_words": 4,
+"on_reject": "replace",
+"reject_generic": true,
+"require_concrete": true,
+"support_min": 0.6
+},
+"size": 0,
+"stroke_px": -1,
+"style": "clean_card",
+"text_source": "hook",
+"weight": "style"
+},
+"version": "ucl-campaign-1",
+"watermark": {
+"enabled": false,
+"opacity": 0.6,
+"position": "top_right",
+"text": ""
+},
+"zoom_punch": {
+"enabled": true
+}
+}
+},
+"tjr:podcast_multi": {
+"registry_sha256": "fca2a9e0ab06ebf231f4ee858fe754b4c5819e4b23c818dd02acb829e12d53f6",
+"spec": {
+"campaign": "tjr",
+"captions": {
+"animation": "style",
+"background": "style",
+"case": "style",
+"colour": {
+"stroke": "style",
+"text": "style"
+},
+"emoji": {
+"enabled": true,
+"per_page_max": 1,
+"source": "llm_tag"
+},
+"enabled": false,
+"font": "style",
+"highlight": {
+"key": "red",
+"word": "style"
+},
+"position": "auto",
+"red_cap": 2,
+"size": 0,
+"stroke_px": -1,
+"style": "seam_highlight",
+"weight": "style",
+"words_per_page": 3
+},
+"compliance": {
+"banned_patterns": [
+"\\bn[i1]gg\\w*",
+"\\bf[a@]gg?\\w*\\b"
+],
+"banned_screen": [
+"\\bstake\\b",
+"stake\\.com",
+"\\bcasino\\b",
+"max\\s*win",
+"bonus\\s*buy",
+"\\bfreespins?\\b",
+"free\\s*spins",
+"\\broobet\\b",
+"\\bshuffle\\.com\\b",
+"\\brollbit\\b",
+"\\bfairness\\b.{0,20}\\bfun play\\b"
+],
+"banned_screen_why": "campaign: no trading-platform, broker or casino logos readable",
+"banned_words_spoken": [],
+"casino_words": [
+"slot",
+"slots",
+"spin",
+"spins",
+"bonus buy",
+"max win",
+"stake",
+"multiplier",
+"casino"
+],
+"exact_money": true,
+"featured": "TJR must be on screen (facecam) in the clip: checked at render (face_in_cam)",
+"hashtags": [
+"#TJR"
+],
+"logo_blur": false,
+"negative_patterns": [
+"\\btjr\\b.{0,40}\\b(?:scam\\w*|fraud\\w*|liar|fake|grifter)\\b",
+"\\b(?:scam(?:mer)?|fraud|grift\\w*)\\b"
+],
+"render_checks": [
+"no_logos_readable",
+"no_japanese_text",
+"face_in_cam",
+"no_black_gap",
+"captions_exact"
+],
+"required_text": [],
+"subject": "TJR"
+},
+"cta": {
+"at": "end",
+"enabled": false,
+"text": ""
+},
+"cuts": {
+"edge_pad_s": 0.25,
+"ending": {
+"audio_fade_s": 0.25,
+"enabled": true,
+"guard_s": 0.08,
+"long_pause_s": 0.6,
+"loop_min_sim": 0.9,
+"max_extend_s": 8.0,
+"max_trim_s": 3.0,
+"min_tail_s": 0.12,
+"reaction_max_s": 2.5,
+"sentence_gap_s": 0.35,
+"style": "clean",
+"tail_s": 0.5,
+"topic_gap_s": 1.2,
+"trim_start": true,
+"video_fade_s": 0.0
+},
+"finish_thought": {
+"continue_gap_s": 1.5,
+"enabled": true,
+"max_extend_s": 8.0,
+"stop_gap_s": 1.2,
+"when": "unfinished"
+},
+"max_len": 70,
+"min_len": 10,
+"sentence_edges": true
+},
+"discovery": {
+"extra_cues": {
+"money": [
+"funded",
+"payout",
+"account"
+],
+"trade": [
+"nasdaq",
+"es",
+"spy",
+"candle",
+"liquidity"
+]
+},
+"floor": 1.2,
+"max_per_hour": 30,
+"target_per_hour": 10
+},
+"emoji_inline": {
+"enabled": true
+},
+"end_card": {
+"enabled": false
+},
+"flash": {
+"enabled": true
+},
+"framing": {
+"cam": {
+"max_frac": 0.42,
+"position": "top"
+},
+"center_content": true,
+"content_priority": [
+"Video",
+"Image",
+"TextColumn",
+"Panel"
+],
+"focus": {
+"header_max_px": 110,
+"header_min_px": 60,
+"header_px": 100,
+"header_search_px": 220,
+"image_max_frac": 0.6,
+"iou_same": 0.5,
+"margin_frac": 0.04,
+"min_seg_s": 2.0,
+"motion_min_frac": 0.02,
+"page_wide_frac": 0.7,
+"scroll_frac": 0.35
+},
+"follow": {
+"hold_px": 24,
+"mode": "targets",
+"pan_px_s": 600
+},
+"header_max_px": 220,
+"header_pad_px": 90,
+"hud_avoid": {
+"enabled": false
+},
+"include_header": true,
+"margin_pct": 0.03,
+"method": "auto",
+"min_margin_px": 6,
+"multi_speaker": {
+"mode": "none"
+},
+"no_gap": true,
+"zoom": {
+"margin_px": 16,
+"max": 2.0,
+"min": 1.0,
+"mode": "none"
+}
+},
+"hashtags": {
+"enabled": true,
+"from_compliance": true,
+"max": 5,
+"tags": [
+"#TJR"
+]
+},
+"intro_hook": {
+"enabled": false
+},
+"kind": "facecam_screen_stream",
+"language": {
+"captions": "source",
+"translate_to": ""
+},
+"meter": {
+"enabled": true
+},
+"music": {
+"enabled": false,
+"volume_db": -24
+},
+"name_tag": {
+"enabled": false
+},
+"number_pop": {
+"enabled": false,
+"hold_s": 1.5
+},
+"output": {
+"aspect": "9:16",
+"height": 1920,
+"width": 1080
+},
+"overlays": {
+"enabled": true
+},
+"platform": {
+"length_targets": {
+"reels": [
+10,
+90
+],
+"shorts": [
+10,
+60
+],
+"tiktok": [
+10,
+70
+]
+},
+"safe_zones": {
+"reels": {
+"bottom": 400,
+"left": 40,
+"right": 130,
+"top": 110
+},
+"shorts": {
+"bottom": 360,
+"left": 40,
+"right": 130,
+"top": 100
+},
+"tiktok": {
+"bottom": 420,
+"left": 40,
+"right": 140,
+"top": 130
+}
+},
+"targets": [
+"tiktok",
+"reels",
+"shorts"
+]
+},
+"progress_bar": {
+"enabled": true
+},
+"punch_in": {
+"enabled": false
+},
+"qa": {
+"checks": {
+"caption_layer": "required",
+"content_centered": "required",
+"cut_edges": "required",
+"edge_band": "required",
+"ending": "required",
+"face_in_cam": "required",
+"face_in_window": "required",
+"framing_fallback": "required",
+"framing_handoff": "required",
+"no_black_gap": "required",
+"screen_text": "required",
+"text_placement": "required",
+"title_text": "required",
+"window_edges": "required",
+"zoom": "required"
+}
+},
+"quote_line": {
+"enabled": false,
+"max_words": 6
+},
+"sfx": {
+"enabled": false
+},
+"splash_insert": {
+"enabled": true
+},
+"title": {
+"background": "style",
+"case": "style",
+"colour": {
+"box": "style",
+"stroke": "style",
+"text": "style"
+},
+"distinct_from_captions": true,
+"duration": "whole_clip",
+"emoji": {
+"enabled": false,
+"max": 1,
+"source": "keywords"
+},
+"enabled": true,
+"fixed_y": 0,
+"font": "style",
+"highlight": {
+"colour": "style",
+"words": "style"
+},
+"max_lines": 2,
+"placement": "auto_free_space",
+"rules": {
+"max_chars": 60,
+"max_words": 12,
+"min_score": 3.0,
+"min_words": 4,
+"on_reject": "replace",
+"reject_generic": true,
+"require_concrete": true,
+"support_min": 0.6
+},
+"size": 0,
+"stroke_px": -1,
+"style": "clean_card",
+"text_source": "hook",
+"weight": "style"
+},
+"version": "ucl-campaign-1",
+"watermark": {
+"enabled": false,
+"opacity": 0.6,
+"position": "top_right",
+"text": ""
+},
+"zoom_punch": {
+"enabled": true
+}
+}
+},
+"tjr:slides": {
+"registry_sha256": "fca2a9e0ab06ebf231f4ee858fe754b4c5819e4b23c818dd02acb829e12d53f6",
+"spec": {
+"campaign": "tjr",
+"captions": {
+"animation": "style",
+"background": "style",
+"case": "style",
+"colour": {
+"stroke": "style",
+"text": "style"
+},
+"emoji": {
+"enabled": true,
+"per_page_max": 1,
+"source": "llm_tag"
+},
+"enabled": false,
+"font": "style",
+"highlight": {
+"key": "red",
+"word": "style"
+},
+"position": "auto",
+"red_cap": 2,
+"size": 0,
+"stroke_px": -1,
+"style": "seam_highlight",
+"weight": "style",
+"words_per_page": 3
+},
+"compliance": {
+"banned_patterns": [
+"\\bn[i1]gg\\w*",
+"\\bf[a@]gg?\\w*\\b"
+],
+"banned_screen": [
+"\\bstake\\b",
+"stake\\.com",
+"\\bcasino\\b",
+"max\\s*win",
+"bonus\\s*buy",
+"\\bfreespins?\\b",
+"free\\s*spins",
+"\\broobet\\b",
+"\\bshuffle\\.com\\b",
+"\\brollbit\\b",
+"\\bfairness\\b.{0,20}\\bfun play\\b"
+],
+"banned_screen_why": "campaign: no trading-platform, broker or casino logos readable",
+"banned_words_spoken": [],
+"casino_words": [
+"slot",
+"slots",
+"spin",
+"spins",
+"bonus buy",
+"max win",
+"stake",
+"multiplier",
+"casino"
+],
+"exact_money": true,
+"featured": "TJR must be on screen (facecam) in the clip: checked at render (face_in_cam)",
+"hashtags": [
+"#TJR"
+],
+"logo_blur": false,
+"negative_patterns": [
+"\\btjr\\b.{0,40}\\b(?:scam\\w*|fraud\\w*|liar|fake|grifter)\\b",
+"\\b(?:scam(?:mer)?|fraud|grift\\w*)\\b"
+],
+"render_checks": [
+"no_logos_readable",
+"no_japanese_text",
+"face_in_cam",
+"no_black_gap",
+"captions_exact"
+],
+"required_text": [],
+"subject": "TJR"
+},
+"cta": {
+"at": "end",
+"enabled": false,
+"text": ""
+},
+"cuts": {
+"edge_pad_s": 0.25,
+"ending": {
+"audio_fade_s": 0.25,
+"enabled": true,
+"guard_s": 0.08,
+"long_pause_s": 0.6,
+"loop_min_sim": 0.9,
+"max_extend_s": 8.0,
+"max_trim_s": 3.0,
+"min_tail_s": 0.12,
+"reaction_max_s": 2.5,
+"sentence_gap_s": 0.35,
+"style": "clean",
+"tail_s": 0.5,
+"topic_gap_s": 1.2,
+"trim_start": true,
+"video_fade_s": 0.0
+},
+"finish_thought": {
+"continue_gap_s": 1.5,
+"enabled": true,
+"max_extend_s": 8.0,
+"stop_gap_s": 1.2,
+"when": "unfinished"
+},
+"max_len": 70,
+"min_len": 10,
+"sentence_edges": true
+},
+"discovery": {
+"extra_cues": {
+"money": [
+"funded",
+"payout",
+"account"
+],
+"trade": [
+"nasdaq",
+"es",
+"spy",
+"candle",
+"liquidity"
+]
+},
+"floor": 1.2,
+"max_per_hour": 30,
+"target_per_hour": 10
+},
+"emoji_inline": {
+"enabled": true
+},
+"end_card": {
+"enabled": false
+},
+"flash": {
+"enabled": true
+},
+"framing": {
+"cam": {
+"max_frac": 0.42,
+"position": "top"
+},
+"center_content": true,
+"content_priority": [
+"Video",
+"Image",
+"TextColumn",
+"Panel"
+],
+"focus": {
+"header_max_px": 110,
+"header_min_px": 60,
+"header_px": 100,
+"header_search_px": 220,
+"image_max_frac": 0.6,
+"iou_same": 0.5,
+"margin_frac": 0.04,
+"min_seg_s": 2.0,
+"motion_min_frac": 0.02,
+"page_wide_frac": 0.7,
+"scroll_frac": 0.35
+},
+"follow": {
+"hold_px": 24,
+"mode": "targets",
+"pan_px_s": 600
+},
+"header_max_px": 220,
+"header_pad_px": 90,
+"hud_avoid": {
+"enabled": false
+},
+"include_header": true,
+"margin_pct": 0.03,
+"method": "auto",
+"min_margin_px": 6,
+"multi_speaker": {
+"mode": "none"
+},
+"no_gap": true,
+"zoom": {
+"margin_px": 16,
+"max": 2.0,
+"min": 1.0,
+"mode": "none"
+}
+},
+"hashtags": {
+"enabled": true,
+"from_compliance": true,
+"max": 5,
+"tags": [
+"#TJR"
+]
+},
+"intro_hook": {
+"enabled": false
+},
+"kind": "facecam_screen_stream",
+"language": {
+"captions": "source",
+"translate_to": ""
+},
+"meter": {
+"enabled": true
+},
+"music": {
+"enabled": false,
+"volume_db": -24
+},
+"name_tag": {
+"enabled": false
+},
+"number_pop": {
+"enabled": false,
+"hold_s": 1.5
+},
+"output": {
+"aspect": "9:16",
+"height": 1920,
+"width": 1080
+},
+"overlays": {
+"enabled": true
+},
+"platform": {
+"length_targets": {
+"reels": [
+10,
+90
+],
+"shorts": [
+10,
+60
+],
+"tiktok": [
+10,
+70
+]
+},
+"safe_zones": {
+"reels": {
+"bottom": 400,
+"left": 40,
+"right": 130,
+"top": 110
+},
+"shorts": {
+"bottom": 360,
+"left": 40,
+"right": 130,
+"top": 100
+},
+"tiktok": {
+"bottom": 420,
+"left": 40,
+"right": 140,
+"top": 130
+}
+},
+"targets": [
+"tiktok",
+"reels",
+"shorts"
+]
+},
+"progress_bar": {
+"enabled": true
+},
+"punch_in": {
+"enabled": false
+},
+"qa": {
+"checks": {
+"caption_layer": "required",
+"content_centered": "required",
+"cut_edges": "required",
+"edge_band": "required",
+"ending": "required",
+"face_in_cam": "required",
+"face_in_window": "required",
+"framing_fallback": "required",
+"framing_handoff": "required",
+"no_black_gap": "required",
+"screen_text": "required",
+"text_placement": "required",
+"title_text": "required",
+"window_edges": "required",
+"zoom": "required"
+}
+},
+"quote_line": {
+"enabled": false,
+"max_words": 6
+},
+"sfx": {
+"enabled": false
+},
+"splash_insert": {
+"enabled": true
+},
+"title": {
+"background": "style",
+"case": "style",
+"colour": {
+"box": "style",
+"stroke": "style",
+"text": "style"
+},
+"distinct_from_captions": true,
+"duration": "whole_clip",
+"emoji": {
+"enabled": false,
+"max": 1,
+"source": "keywords"
+},
+"enabled": true,
+"fixed_y": 0,
+"font": "style",
+"highlight": {
+"colour": "style",
+"words": "style"
+},
+"max_lines": 2,
+"placement": "auto_free_space",
+"rules": {
+"max_chars": 60,
+"max_words": 12,
+"min_score": 3.0,
+"min_words": 4,
+"on_reject": "replace",
+"reject_generic": true,
+"require_concrete": true,
+"support_min": 0.6
+},
+"size": 0,
+"stroke_px": -1,
+"style": "clean_card",
+"text_source": "hook",
+"weight": "style"
+},
+"version": "ucl-campaign-1",
+"watermark": {
+"enabled": false,
+"opacity": 0.6,
+"position": "top_right",
+"text": ""
+},
+"zoom_punch": {
+"enabled": true
+}
+}
+},
+"tjr:talking_head": {
+"registry_sha256": "fca2a9e0ab06ebf231f4ee858fe754b4c5819e4b23c818dd02acb829e12d53f6",
+"spec": {
+"campaign": "tjr",
+"captions": {
+"animation": "style",
+"background": "style",
+"case": "style",
+"colour": {
+"stroke": "style",
+"text": "style"
+},
+"emoji": {
+"enabled": true,
+"per_page_max": 1,
+"source": "llm_tag"
+},
+"enabled": false,
+"font": "style",
+"highlight": {
+"key": "red",
+"word": "style"
+},
+"position": "auto",
+"red_cap": 2,
+"size": 0,
+"stroke_px": -1,
+"style": "seam_highlight",
+"weight": "style",
+"words_per_page": 3
+},
+"compliance": {
+"banned_patterns": [
+"\\bn[i1]gg\\w*",
+"\\bf[a@]gg?\\w*\\b"
+],
+"banned_screen": [
+"\\bstake\\b",
+"stake\\.com",
+"\\bcasino\\b",
+"max\\s*win",
+"bonus\\s*buy",
+"\\bfreespins?\\b",
+"free\\s*spins",
+"\\broobet\\b",
+"\\bshuffle\\.com\\b",
+"\\brollbit\\b",
+"\\bfairness\\b.{0,20}\\bfun play\\b"
+],
+"banned_screen_why": "campaign: no trading-platform, broker or casino logos readable",
+"banned_words_spoken": [],
+"casino_words": [
+"slot",
+"slots",
+"spin",
+"spins",
+"bonus buy",
+"max win",
+"stake",
+"multiplier",
+"casino"
+],
+"exact_money": true,
+"featured": "TJR must be on screen (facecam) in the clip: checked at render (face_in_cam)",
+"hashtags": [
+"#TJR"
+],
+"logo_blur": false,
+"negative_patterns": [
+"\\btjr\\b.{0,40}\\b(?:scam\\w*|fraud\\w*|liar|fake|grifter)\\b",
+"\\b(?:scam(?:mer)?|fraud|grift\\w*)\\b"
+],
+"render_checks": [
+"no_logos_readable",
+"no_japanese_text",
+"face_in_cam",
+"no_black_gap",
+"captions_exact"
+],
+"required_text": [],
+"subject": "TJR"
+},
+"cta": {
+"at": "end",
+"enabled": false,
+"text": ""
+},
+"cuts": {
+"edge_pad_s": 0.25,
+"ending": {
+"audio_fade_s": 0.25,
+"enabled": true,
+"guard_s": 0.08,
+"long_pause_s": 0.6,
+"loop_min_sim": 0.9,
+"max_extend_s": 8.0,
+"max_trim_s": 3.0,
+"min_tail_s": 0.12,
+"reaction_max_s": 2.5,
+"sentence_gap_s": 0.35,
+"style": "clean",
+"tail_s": 0.5,
+"topic_gap_s": 1.2,
+"trim_start": true,
+"video_fade_s": 0.0
+},
+"finish_thought": {
+"continue_gap_s": 1.5,
+"enabled": true,
+"max_extend_s": 8.0,
+"stop_gap_s": 1.2,
+"when": "unfinished"
+},
+"max_len": 70,
+"min_len": 10,
+"sentence_edges": true
+},
+"discovery": {
+"extra_cues": {
+"money": [
+"funded",
+"payout",
+"account"
+],
+"trade": [
+"nasdaq",
+"es",
+"spy",
+"candle",
+"liquidity"
+]
+},
+"floor": 1.2,
+"max_per_hour": 30,
+"target_per_hour": 10
+},
+"emoji_inline": {
+"enabled": true
+},
+"end_card": {
+"enabled": false
+},
+"flash": {
+"enabled": true
+},
+"framing": {
+"cam": {
+"max_frac": 0.42,
+"position": "top"
+},
+"center_content": true,
+"content_priority": [
+"Video",
+"Image",
+"TextColumn",
+"Panel"
+],
+"focus": {
+"header_max_px": 110,
+"header_min_px": 60,
+"header_px": 100,
+"header_search_px": 220,
+"image_max_frac": 0.6,
+"iou_same": 0.5,
+"margin_frac": 0.04,
+"min_seg_s": 2.0,
+"motion_min_frac": 0.02,
+"page_wide_frac": 0.7,
+"scroll_frac": 0.35
+},
+"follow": {
+"hold_px": 24,
+"mode": "targets",
+"pan_px_s": 600
+},
+"header_max_px": 220,
+"header_pad_px": 90,
+"hud_avoid": {
+"enabled": false
+},
+"include_header": true,
+"margin_pct": 0.03,
+"method": "auto",
+"min_margin_px": 6,
+"multi_speaker": {
+"mode": "none"
+},
+"no_gap": true,
+"zoom": {
+"margin_px": 16,
+"max": 2.0,
+"min": 1.0,
+"mode": "none"
+}
+},
+"hashtags": {
+"enabled": true,
+"from_compliance": true,
+"max": 5,
+"tags": [
+"#TJR"
+]
+},
+"intro_hook": {
+"enabled": false
+},
+"kind": "facecam_screen_stream",
+"language": {
+"captions": "source",
+"translate_to": ""
+},
+"meter": {
+"enabled": true
+},
+"music": {
+"enabled": false,
+"volume_db": -24
+},
+"name_tag": {
+"enabled": false
+},
+"number_pop": {
+"enabled": false,
+"hold_s": 1.5
+},
+"output": {
+"aspect": "9:16",
+"height": 1920,
+"width": 1080
+},
+"overlays": {
+"enabled": true
+},
+"platform": {
+"length_targets": {
+"reels": [
+10,
+90
+],
+"shorts": [
+10,
+60
+],
+"tiktok": [
+10,
+70
+]
+},
+"safe_zones": {
+"reels": {
+"bottom": 400,
+"left": 40,
+"right": 130,
+"top": 110
+},
+"shorts": {
+"bottom": 360,
+"left": 40,
+"right": 130,
+"top": 100
+},
+"tiktok": {
+"bottom": 420,
+"left": 40,
+"right": 140,
+"top": 130
+}
+},
+"targets": [
+"tiktok",
+"reels",
+"shorts"
+]
+},
+"progress_bar": {
+"enabled": true
+},
+"punch_in": {
+"enabled": false
+},
+"qa": {
+"checks": {
+"caption_layer": "required",
+"content_centered": "required",
+"cut_edges": "required",
+"edge_band": "required",
+"ending": "required",
+"face_in_cam": "required",
+"face_in_window": "required",
+"framing_fallback": "required",
+"framing_handoff": "required",
+"no_black_gap": "required",
+"screen_text": "required",
+"text_placement": "required",
+"title_text": "required",
+"window_edges": "required",
+"zoom": "required"
+}
+},
+"quote_line": {
+"enabled": false,
+"max_words": 6
+},
+"sfx": {
+"enabled": false
+},
+"splash_insert": {
+"enabled": true
+},
+"title": {
+"background": "style",
+"case": "style",
+"colour": {
+"box": "style",
+"stroke": "style",
+"text": "style"
+},
+"distinct_from_captions": true,
+"duration": "whole_clip",
+"emoji": {
+"enabled": false,
+"max": 1,
+"source": "keywords"
+},
+"enabled": true,
+"fixed_y": 0,
+"font": "style",
+"highlight": {
+"colour": "style",
+"words": "style"
+},
+"max_lines": 2,
+"placement": "auto_free_space",
+"rules": {
+"max_chars": 60,
+"max_words": 12,
+"min_score": 3.0,
+"min_words": 4,
+"on_reject": "replace",
+"reject_generic": true,
+"require_concrete": true,
+"support_min": 0.6
+},
+"size": 0,
+"stroke_px": -1,
+"style": "clean_card",
+"text_source": "hook",
+"weight": "style"
+},
+"version": "ucl-campaign-1",
+"watermark": {
+"enabled": false,
+"opacity": 0.6,
+"position": "top_right",
+"text": ""
+},
+"zoom_punch": {
+"enabled": true
+}
+}
+},
+"tjr:unknown": {
+"registry_sha256": "fca2a9e0ab06ebf231f4ee858fe754b4c5819e4b23c818dd02acb829e12d53f6",
+"spec": {
+"campaign": "tjr",
+"captions": {
+"animation": "style",
+"background": "style",
+"case": "style",
+"colour": {
+"stroke": "style",
+"text": "style"
+},
+"emoji": {
+"enabled": true,
+"per_page_max": 1,
+"source": "llm_tag"
+},
+"enabled": false,
+"font": "style",
+"highlight": {
+"key": "red",
+"word": "style"
+},
+"position": "auto",
+"red_cap": 2,
+"size": 0,
+"stroke_px": -1,
+"style": "seam_highlight",
+"weight": "style",
+"words_per_page": 3
+},
+"compliance": {
+"banned_patterns": [
+"\\bn[i1]gg\\w*",
+"\\bf[a@]gg?\\w*\\b"
+],
+"banned_screen": [
+"\\bstake\\b",
+"stake\\.com",
+"\\bcasino\\b",
+"max\\s*win",
+"bonus\\s*buy",
+"\\bfreespins?\\b",
+"free\\s*spins",
+"\\broobet\\b",
+"\\bshuffle\\.com\\b",
+"\\brollbit\\b",
+"\\bfairness\\b.{0,20}\\bfun play\\b"
+],
+"banned_screen_why": "campaign: no trading-platform, broker or casino logos readable",
+"banned_words_spoken": [],
+"casino_words": [
+"slot",
+"slots",
+"spin",
+"spins",
+"bonus buy",
+"max win",
+"stake",
+"multiplier",
+"casino"
+],
+"exact_money": true,
+"featured": "TJR must be on screen (facecam) in the clip: checked at render (face_in_cam)",
+"hashtags": [
+"#TJR"
+],
+"logo_blur": false,
+"negative_patterns": [
+"\\btjr\\b.{0,40}\\b(?:scam\\w*|fraud\\w*|liar|fake|grifter)\\b",
+"\\b(?:scam(?:mer)?|fraud|grift\\w*)\\b"
+],
+"render_checks": [
+"no_logos_readable",
+"no_japanese_text",
+"face_in_cam",
+"no_black_gap",
+"captions_exact"
+],
+"required_text": [],
+"subject": "TJR"
+},
+"cta": {
+"at": "end",
+"enabled": false,
+"text": ""
+},
+"cuts": {
+"edge_pad_s": 0.25,
+"ending": {
+"audio_fade_s": 0.25,
+"enabled": true,
+"guard_s": 0.08,
+"long_pause_s": 0.6,
+"loop_min_sim": 0.9,
+"max_extend_s": 8.0,
+"max_trim_s": 3.0,
+"min_tail_s": 0.12,
+"reaction_max_s": 2.5,
+"sentence_gap_s": 0.35,
+"style": "clean",
+"tail_s": 0.5,
+"topic_gap_s": 1.2,
+"trim_start": true,
+"video_fade_s": 0.0
+},
+"finish_thought": {
+"continue_gap_s": 1.5,
+"enabled": true,
+"max_extend_s": 8.0,
+"stop_gap_s": 1.2,
+"when": "unfinished"
+},
+"max_len": 70,
+"min_len": 10,
+"sentence_edges": true
+},
+"discovery": {
+"extra_cues": {
+"money": [
+"funded",
+"payout",
+"account"
+],
+"trade": [
+"nasdaq",
+"es",
+"spy",
+"candle",
+"liquidity"
+]
+},
+"floor": 1.2,
+"max_per_hour": 30,
+"target_per_hour": 10
+},
+"emoji_inline": {
+"enabled": true
+},
+"end_card": {
+"enabled": false
+},
+"flash": {
+"enabled": true
+},
+"framing": {
+"cam": {
+"max_frac": 0.42,
+"position": "top"
+},
+"center_content": true,
+"content_priority": [
+"Video",
+"Image",
+"TextColumn",
+"Panel"
+],
+"focus": {
+"header_max_px": 110,
+"header_min_px": 60,
+"header_px": 100,
+"header_search_px": 220,
+"image_max_frac": 0.6,
+"iou_same": 0.5,
+"margin_frac": 0.04,
+"min_seg_s": 2.0,
+"motion_min_frac": 0.02,
+"page_wide_frac": 0.7,
+"scroll_frac": 0.35
+},
+"follow": {
+"hold_px": 24,
+"mode": "targets",
+"pan_px_s": 600
+},
+"header_max_px": 220,
+"header_pad_px": 90,
+"hud_avoid": {
+"enabled": false
+},
+"include_header": true,
+"margin_pct": 0.03,
+"method": "auto",
+"min_margin_px": 6,
+"multi_speaker": {
+"mode": "none"
+},
+"no_gap": true,
+"zoom": {
+"margin_px": 16,
+"max": 2.0,
+"min": 1.0,
+"mode": "none"
+}
+},
+"hashtags": {
+"enabled": true,
+"from_compliance": true,
+"max": 5,
+"tags": [
+"#TJR"
+]
+},
+"intro_hook": {
+"enabled": false
+},
+"kind": "facecam_screen_stream",
+"language": {
+"captions": "source",
+"translate_to": ""
+},
+"meter": {
+"enabled": true
+},
+"music": {
+"enabled": false,
+"volume_db": -24
+},
+"name_tag": {
+"enabled": false
+},
+"number_pop": {
+"enabled": false,
+"hold_s": 1.5
+},
+"output": {
+"aspect": "9:16",
+"height": 1920,
+"width": 1080
+},
+"overlays": {
+"enabled": true
+},
+"platform": {
+"length_targets": {
+"reels": [
+10,
+90
+],
+"shorts": [
+10,
+60
+],
+"tiktok": [
+10,
+70
+]
+},
+"safe_zones": {
+"reels": {
+"bottom": 400,
+"left": 40,
+"right": 130,
+"top": 110
+},
+"shorts": {
+"bottom": 360,
+"left": 40,
+"right": 130,
+"top": 100
+},
+"tiktok": {
+"bottom": 420,
+"left": 40,
+"right": 140,
+"top": 130
+}
+},
+"targets": [
+"tiktok",
+"reels",
+"shorts"
+]
+},
+"progress_bar": {
+"enabled": true
+},
+"punch_in": {
+"enabled": false
+},
+"qa": {
+"checks": {
+"caption_layer": "required",
+"content_centered": "required",
+"cut_edges": "required",
+"edge_band": "required",
+"ending": "required",
+"face_in_cam": "required",
+"face_in_window": "required",
+"framing_fallback": "required",
+"framing_handoff": "required",
+"no_black_gap": "required",
+"screen_text": "required",
+"text_placement": "required",
+"title_text": "required",
+"window_edges": "required",
+"zoom": "required"
+}
+},
+"quote_line": {
+"enabled": false,
+"max_words": 6
+},
+"sfx": {
+"enabled": false
+},
+"splash_insert": {
+"enabled": true
+},
+"title": {
+"background": "style",
+"case": "style",
+"colour": {
+"box": "style",
+"stroke": "style",
+"text": "style"
+},
+"distinct_from_captions": true,
+"duration": "whole_clip",
+"emoji": {
+"enabled": false,
+"max": 1,
+"source": "keywords"
+},
+"enabled": true,
+"fixed_y": 0,
+"font": "style",
+"highlight": {
+"colour": "style",
+"words": "style"
+},
+"max_lines": 2,
+"placement": "auto_free_space",
+"rules": {
+"max_chars": 60,
+"max_words": 12,
+"min_score": 3.0,
+"min_words": 4,
+"on_reject": "replace",
+"reject_generic": true,
+"require_concrete": true,
+"support_min": 0.6
+},
+"size": 0,
+"stroke_px": -1,
+"style": "clean_card",
+"text_source": "hook",
+"weight": "style"
+},
+"version": "ucl-campaign-1",
+"watermark": {
+"enabled": false,
+"opacity": 0.6,
+"position": "top_right",
+"text": ""
+},
+"zoom_punch": {
+"enabled": true
+}
+}
+},
+"tjr:vertical": {
+"registry_sha256": "fca2a9e0ab06ebf231f4ee858fe754b4c5819e4b23c818dd02acb829e12d53f6",
+"spec": {
+"campaign": "tjr",
+"captions": {
+"animation": "style",
+"background": "style",
+"case": "style",
+"colour": {
+"stroke": "style",
+"text": "style"
+},
+"emoji": {
+"enabled": true,
+"per_page_max": 1,
+"source": "llm_tag"
+},
+"enabled": false,
+"font": "style",
+"highlight": {
+"key": "red",
+"word": "style"
+},
+"position": "auto",
+"red_cap": 2,
+"size": 0,
+"stroke_px": -1,
+"style": "seam_highlight",
+"weight": "style",
+"words_per_page": 3
+},
+"compliance": {
+"banned_patterns": [
+"\\bn[i1]gg\\w*",
+"\\bf[a@]gg?\\w*\\b"
+],
+"banned_screen": [
+"\\bstake\\b",
+"stake\\.com",
+"\\bcasino\\b",
+"max\\s*win",
+"bonus\\s*buy",
+"\\bfreespins?\\b",
+"free\\s*spins",
+"\\broobet\\b",
+"\\bshuffle\\.com\\b",
+"\\brollbit\\b",
+"\\bfairness\\b.{0,20}\\bfun play\\b"
+],
+"banned_screen_why": "campaign: no trading-platform, broker or casino logos readable",
+"banned_words_spoken": [],
+"casino_words": [
+"slot",
+"slots",
+"spin",
+"spins",
+"bonus buy",
+"max win",
+"stake",
+"multiplier",
+"casino"
+],
+"exact_money": true,
+"featured": "TJR must be on screen (facecam) in the clip: checked at render (face_in_cam)",
+"hashtags": [
+"#TJR"
+],
+"logo_blur": false,
+"negative_patterns": [
+"\\btjr\\b.{0,40}\\b(?:scam\\w*|fraud\\w*|liar|fake|grifter)\\b",
+"\\b(?:scam(?:mer)?|fraud|grift\\w*)\\b"
+],
+"render_checks": [
+"no_logos_readable",
+"no_japanese_text",
+"face_in_cam",
+"no_black_gap",
+"captions_exact"
+],
+"required_text": [],
+"subject": "TJR"
+},
+"cta": {
+"at": "end",
+"enabled": false,
+"text": ""
+},
+"cuts": {
+"edge_pad_s": 0.25,
+"ending": {
+"audio_fade_s": 0.25,
+"enabled": true,
+"guard_s": 0.08,
+"long_pause_s": 0.6,
+"loop_min_sim": 0.9,
+"max_extend_s": 8.0,
+"max_trim_s": 3.0,
+"min_tail_s": 0.12,
+"reaction_max_s": 2.5,
+"sentence_gap_s": 0.35,
+"style": "clean",
+"tail_s": 0.5,
+"topic_gap_s": 1.2,
+"trim_start": true,
+"video_fade_s": 0.0
+},
+"finish_thought": {
+"continue_gap_s": 1.5,
+"enabled": true,
+"max_extend_s": 8.0,
+"stop_gap_s": 1.2,
+"when": "unfinished"
+},
+"max_len": 70,
+"min_len": 10,
+"sentence_edges": true
+},
+"discovery": {
+"extra_cues": {
+"money": [
+"funded",
+"payout",
+"account"
+],
+"trade": [
+"nasdaq",
+"es",
+"spy",
+"candle",
+"liquidity"
+]
+},
+"floor": 1.2,
+"max_per_hour": 30,
+"target_per_hour": 10
+},
+"emoji_inline": {
+"enabled": true
+},
+"end_card": {
+"enabled": false
+},
+"flash": {
+"enabled": true
+},
+"framing": {
+"cam": {
+"max_frac": 0.42,
+"position": "top"
+},
+"center_content": true,
+"content_priority": [
+"Video",
+"Image",
+"TextColumn",
+"Panel"
+],
+"focus": {
+"header_max_px": 110,
+"header_min_px": 60,
+"header_px": 100,
+"header_search_px": 220,
+"image_max_frac": 0.6,
+"iou_same": 0.5,
+"margin_frac": 0.04,
+"min_seg_s": 2.0,
+"motion_min_frac": 0.02,
+"page_wide_frac": 0.7,
+"scroll_frac": 0.35
+},
+"follow": {
+"hold_px": 24,
+"mode": "targets",
+"pan_px_s": 600
+},
+"header_max_px": 220,
+"header_pad_px": 90,
+"hud_avoid": {
+"enabled": false
+},
+"include_header": true,
+"margin_pct": 0.03,
+"method": "auto",
+"min_margin_px": 6,
+"multi_speaker": {
+"mode": "none"
+},
+"no_gap": true,
+"zoom": {
+"margin_px": 16,
+"max": 2.0,
+"min": 1.0,
+"mode": "none"
+}
+},
+"hashtags": {
+"enabled": true,
+"from_compliance": true,
+"max": 5,
+"tags": [
+"#TJR"
+]
+},
+"intro_hook": {
+"enabled": false
+},
+"kind": "facecam_screen_stream",
+"language": {
+"captions": "source",
+"translate_to": ""
+},
+"meter": {
+"enabled": true
+},
+"music": {
+"enabled": false,
+"volume_db": -24
+},
+"name_tag": {
+"enabled": false
+},
+"number_pop": {
+"enabled": false,
+"hold_s": 1.5
+},
+"output": {
+"aspect": "9:16",
+"height": 1920,
+"width": 1080
+},
+"overlays": {
+"enabled": true
+},
+"platform": {
+"length_targets": {
+"reels": [
+10,
+90
+],
+"shorts": [
+10,
+60
+],
+"tiktok": [
+10,
+70
+]
+},
+"safe_zones": {
+"reels": {
+"bottom": 400,
+"left": 40,
+"right": 130,
+"top": 110
+},
+"shorts": {
+"bottom": 360,
+"left": 40,
+"right": 130,
+"top": 100
+},
+"tiktok": {
+"bottom": 420,
+"left": 40,
+"right": 140,
+"top": 130
+}
+},
+"targets": [
+"tiktok",
+"reels",
+"shorts"
+]
+},
+"progress_bar": {
+"enabled": true
+},
+"punch_in": {
+"enabled": false
+},
+"qa": {
+"checks": {
+"caption_layer": "required",
+"content_centered": "required",
+"cut_edges": "required",
+"edge_band": "required",
+"ending": "required",
+"face_in_cam": "required",
+"face_in_window": "required",
+"framing_fallback": "required",
+"framing_handoff": "required",
+"no_black_gap": "required",
+"screen_text": "required",
+"text_placement": "required",
+"title_text": "required",
+"window_edges": "required",
+"zoom": "required"
+}
+},
+"quote_line": {
+"enabled": false,
+"max_words": 6
+},
+"sfx": {
+"enabled": false
+},
+"splash_insert": {
+"enabled": true
+},
+"title": {
+"background": "style",
+"case": "style",
+"colour": {
+"box": "style",
+"stroke": "style",
+"text": "style"
+},
+"distinct_from_captions": true,
+"duration": "whole_clip",
+"emoji": {
+"enabled": false,
+"max": 1,
+"source": "keywords"
+},
+"enabled": true,
+"fixed_y": 0,
+"font": "style",
+"highlight": {
+"colour": "style",
+"words": "style"
+},
+"max_lines": 2,
+"placement": "auto_free_space",
+"rules": {
+"max_chars": 60,
+"max_words": 12,
+"min_score": 3.0,
+"min_words": 4,
+"on_reject": "replace",
+"reject_generic": true,
+"require_concrete": true,
+"support_min": 0.6
+},
+"size": 0,
+"stroke_px": -1,
+"style": "clean_card",
+"text_source": "hook",
+"weight": "style"
+},
+"version": "ucl-campaign-1",
+"watermark": {
+"enabled": false,
+"opacity": 0.6,
+"position": "top_right",
+"text": ""
+},
+"zoom_punch": {
+"enabled": true
+}
+}
+}
+}
+}

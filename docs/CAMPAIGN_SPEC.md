@@ -9,13 +9,17 @@ sources, slides). Code: `bulk/spec.py` (resolve + validate), `bulk/spec_apply.py
 
 1. `presets/_default/campaign.json` - every key with a generic default. It is also the type source of the schema: a key
    that is not in this file is an error (with a "did you mean" hint), a value of another type is an error.
+1b. Campaign TYPE preset `presets/_types/<type>/campaign.json` (2026-12-23), `<type>` = the campaign's `type` key or a
+   run override `type=<t>`: react_facecam_screen, irl, podcast, gaming, talking_head, sports (`python -m bulk.spec types`).
+   What every campaign of that kind shares (layout per footage type, captions on/off, moment signal weights, lengths).
+   TJR = `react_facecam_screen` (resolved values identical to before, `bulk/tests/test_types.py`).
 2. Legacy presets of the campaign, mapped to spec keys: `presets/<campaign>/discovery.json` (min_len, max_len,
    compliance, discovery weights) and `presets/<campaign>/<footage_type>.json` (framing pan/hold/cam frac, captions style,
    red_cap, words_per_page, cuts, `graphics_off` -> `<feature>.enabled=false`). Old files keep working; the new file wins
    wherever it sets a key.
 3. `presets/<campaign>/campaign.json` - only what differs for the campaign.
-4. `by_footage.<type>` sections inside layers 1 and 3 (default first, then campaign). Types: facecam_screen, talking_head,
-   podcast_multi, gameplay, irl, vertical, slides, unknown.
+4. `by_footage.<type>` sections inside layers 1, 1b and 3 (default first, then type, then campaign). Types: facecam_screen,
+   talking_head, podcast_multi, gameplay, irl, vertical, slides, unknown.
 5. Per-run overrides: bulk.yml input `overrides` (optional, default empty), e.g.
    `captions.enabled=false,captions.style=boxed,framing.zoom.max=1.6`. Lists: `a|b|c` or JSON `["a","b"]`. Whole JSON
    also works: `{"captions": {"enabled": false}}` or `{"framing.zoom.max": 1.6}`. `by_footage` cannot be overridden per run.
@@ -31,7 +35,9 @@ See "Fonts and text styles" below for every id.
 keys. Validation errors name the layer file, the key, the expected type / range / choices.
 
 Keys starting with `_` are comments. Open maps (any key allowed): `compliance`, `discovery.extra_cues`,
-`platform.safe_zones`, `platform.length_targets`, `qa.checks`.
+`platform.safe_zones`, `platform.length_targets`, `qa.checks`, `framing.layout_for` (validated against bulk/layouts.py).
+Every switch in one generated list: `docs/SWITCHES.md` (`python -m bulk.switches --write`). Architecture and stage
+contracts: `docs/ARCHITECTURE.md`. Health check of a campaign: `python -m bulk.doctor <campaign>`.
 
 ## Where it runs
 
@@ -155,6 +161,7 @@ Reader = module that reads the key. RESERVED = documented, not built: when switc
 | `version` | string | `"ucl-campaign-1"` | schema version tag | - |
 | `campaign` | string | `"_default"` | campaign folder name (set by resolve) | - |
 | `kind` | string | `"generic"` | free label of the campaign kind (e.g. facecam_screen_stream, podcast) | docs only |
+| `type` | string | `""` | campaign type preset `presets/_types/<type>/campaign.json` layered between _default and the campaign (react_facecam_screen, irl, podcast, gaming, talking_head, sports); run override `type=<t>` | spec.resolve |
 | `output.aspect` | string one of 9:16, 1:1, 16:9 | `"9:16"` | output aspect; only 9:16 is rendered (1:1, 16:9 reserved) | spec_apply -> spec_unhonoured |
 | `output.width` | number range 240..4096 | `1080` | output width px (engine renders 1080) | spec_unhonoured if != 1080 |
 | `output.height` | number range 240..4096 | `1920` | output height px (engine renders 1920) | spec_unhonoured if != 1920 |
@@ -167,6 +174,39 @@ Reader = module that reads the key. RESERVED = documented, not built: when switc
 | `discovery.max_per_hour` | number range 0..500 | `30` | mirror of discovery.json: cap per hour | bulk/discover.py reads discovery.json |
 | `discovery.floor` | number range 0..10 | `1.2` | mirror of discovery.json: score floor | bulk/discover.py reads discovery.json |
 | `discovery.extra_cues` | object | `{}` | mirror of discovery.json: extra cue words per category | bulk/discover.py reads discovery.json |
+| `moments.enabled` | bool | `false` | moment-first ingest may run for this campaign (bulk/moments; stage=moments); the discover stage does not read it | bulk.moments |
+| `moments.max_moments` | number range 1..200 | `20` | most moments kept (best score first) | moments.combine |
+| `moments.min_score` | number range 0..10 | `0.35` | fused score a peak needs (signals normalised 0-1, times their weights) | moments.combine |
+| `moments.peak_gap_s` | number range 5..600 | `30` | two peaks closer than this are one moment | moments.combine |
+| `moments.pad_before_s` | number range 0..120 | `25` | window starts this long before the peak (setup); viewer-clip edges extend it | moments.combine |
+| `moments.pad_after_s` | number range 0..120 | `12` | window ends this long after the peak (reaction) | moments.combine |
+| `moments.min_window_s` | number range 5..600 | `25` | shortest fetch window | moments.combine |
+| `moments.max_window_s` | number range 10..1200 | `150` | longest fetch window | moments.combine |
+| `moments.merge_gap_s` | number range 0..120 | `8` | fetch windows closer than this are fetched once (merged) | moments.fetch_plan |
+| `moments.max_fetch_share` | number range 0.01..1 | `0.3` | fetch budget: windows cover at most this share of the source (lowest scores dropped) | moments.combine |
+| `moments.support_bonus` | number range 0..2 | `0.15` | score bonus per extra signal that agrees at the peak | moments.combine |
+| `moments.signals.viewer_clips.enabled` | bool | `true` | viewer clips of the VOD (Twitch GQL, Kick clips API) | moments.signals viewer_clips |
+| `moments.signals.viewer_clips.weight` | number range 0..5 | `2.0` | weight | moments.combine |
+| `moments.signals.youtube_heatmap.enabled` | bool | `true` | YouTube Most replayed (yt-dlp heatmap, watch-page markers fallback) | moments.signals youtube_heatmap |
+| `moments.signals.youtube_heatmap.weight` | number range 0..5 | `1.5` | weight | moments.combine |
+| `moments.signals.youtube_heatmap.top_share` | number range 0.01..1 | `0.25` | only the hottest share of the heat segments count | moments.signals youtube_heatmap |
+| `moments.signals.chat_velocity.enabled` | bool | `true` | chat replay messages / spam / emote floods per second (Kick, Twitch, YouTube live chat) | moments.signals chat_velocity |
+| `moments.signals.chat_velocity.weight` | number range 0..5 | `1.2` | weight | moments.combine |
+| `moments.signals.chat_velocity.lag_s` | number range 0..30 | `6` | chat reacts this many s after the moment (shifted back) | moments.signals chat_velocity |
+| `moments.signals.comment_timestamps.enabled` | bool | `true` | timestamps viewers write in comments / the description (YouTube) | moments.signals comment_timestamps |
+| `moments.signals.comment_timestamps.weight` | number range 0..5 | `1.0` | weight | moments.combine |
+| `moments.signals.comment_timestamps.max_comments` | number range 0..20000 | `400` | comments read (yt-dlp getcomments) | moments.signals comment_timestamps |
+| `moments.signals.comment_timestamps.spread_s` | number range 0..60 | `8` | a timestamp marks this many s around it | moments.signals comment_timestamps |
+| `moments.signals.chapters.enabled` | bool | `true` | VOD chapters / markers (yt-dlp chapters) | moments.signals chapters |
+| `moments.signals.chapters.weight` | number range 0..5 | `0.3` | weight (weak: a chapter start is a topic, not a peak) | moments.combine |
+| `moments.signals.chapters.spread_s` | number range 0..60 | `6` | seconds after a chapter start that count | moments.signals chapters |
+| `moments.signals.transcript_keywords.enabled` | bool | `true` | cue words (bulk/discover.py lexicons) in platform captions (YouTube auto subs, no media) or a supplied transcript | moments.signals transcript_keywords |
+| `moments.signals.transcript_keywords.weight` | number range 0..5 | `0.8` | weight | moments.combine |
+| `moments.signals.transcript_keywords.lang` | string | `"en"` | caption language to read | moments.signals transcript_keywords |
+| `moments.signals.audio_energy.enabled` | bool | `false` | loudness / shout / laughter from an AUDIO-ONLY low-bitrate download | moments.signals audio_energy |
+| `moments.signals.audio_energy.weight` | number range 0..5 | `0.9` | weight | moments.combine |
+| `moments.signals.audio_energy.max_abr_kbps` | number range 8..320 | `64` | highest audio bitrate fetched | moments.signals audio_energy |
+| `moments.signals.audio_energy.allow_video_fallback` | bool | `false` | when the platform has no audio-only rendition (Kick HLS), allow the lowest video rendition (= a full low-res download; off by default) | moments.signals audio_energy |
 | `compliance` | object | `{"exact_money": true, "hashtags": [], "negative_patterns"...` | open map: exact_money, hashtags, negative_patterns, banned_patterns, render_checks, banned_screen(+_why), subject, featured, casino_words (from discovery.json); RESERVED banned_words_spoken, required_text, logo_blur | discover.py (via discovery.json), qa_output (meta), plan.py hashtags |
 | `cuts.min_len` | number range 1..600 | `10` | shortest clip (s) after length restore | bulk/plan.py |
 | `cuts.max_len` | number range 3..900 | `70` | longest clip (s) | bulk/plan.py |
@@ -271,6 +311,22 @@ Reader = module that reads the key. RESERVED = documented, not built: when switc
 | `sfx.enabled` | bool | `false` | RESERVED spec control of engine sfx | spec_unhonoured |
 | `punch_in.enabled` | bool | `false` | RESERVED peak punch-in | spec_unhonoured |
 | `framing.method` | string one of auto, facecam_screen, fallback | `"auto"` | auto / facecam_screen (router decides per shot) / fallback (reserved) | render_bridge / spec_apply |
+| `framing.layout_for` | object | `{"facecam_screen": "facecam_screen"}` | open map footage type -> layout (bulk/layouts.py); an unmapped type keeps the old route (marked engine fallback); the layout must be enabled | framing/registry.route |
+| `framing.layouts.facecam_screen.enabled` | bool | `true` | cam on top + screen window (rendered by render_bridge) | framing/registry.layout_for |
+| `framing.layouts.full_frame.enabled` | bool | `false` | 9:16 crop following the main live face (IRL, landscape talking head); geometry only, render pending | framing/methods/full_frame.py |
+| `framing.layouts.full_frame.pan_px_s` | number range 20..3000 | `350` | max pan speed source px/s | full_frame |
+| `framing.layouts.full_frame.hold_frac` | number range 0..0.5 | `0.08` | dead zone, share of the crop width | full_frame |
+| `framing.layouts.podcast_split.enabled` | bool | `false` | two speakers stacked / active speaker; geometry only, render pending | framing/methods/podcast_split.py |
+| `framing.layouts.podcast_split.mode` | string one of split, active_speaker | `"split"` | split (two 1080x960 panels) / active_speaker (needs activity data, else split) | podcast_split |
+| `framing.layouts.podcast_split.switch_min_s` | number range 0.5..30 | `2.0` | shortest time between speaker switches | podcast_split |
+| `framing.layouts.gaming_facecam.enabled` | bool | `false` | facecam panel + gameplay crop on the action; geometry only, render pending | framing/methods/gaming_facecam.py |
+| `framing.layouts.gaming_facecam.cam_frac` | number range 0.15..0.5 | `0.3` | cam panel share of the output height | gaming_facecam |
+| `framing.layouts.gaming_facecam.cam_position` | string one of top, bottom | `"top"` | cam panel position | gaming_facecam |
+| `framing.layouts.passthrough.enabled` | bool | `false` | vertical-native source scaled to 1080 wide; geometry only, render pending | framing/methods/passthrough.py |
+| `framing.layouts.passthrough.fit` | string one of blur_pad, black_pad, crop | `"blur_pad"` | pad (blurred / black) or crop when the aspect differs | passthrough |
+| `framing.layouts.sports_follow.enabled` | bool | `false` | 9:16 crop following the action; geometry only, render pending | framing/methods/sports_follow.py |
+| `framing.layouts.sports_follow.pan_px_s` | number range 20..3000 | `500` | max pan speed source px/s | sports_follow |
+| `framing.layouts.sports_follow.hold_frac` | number range 0..0.5 | `0.12` | dead zone, share of the crop width | sports_follow |
 | `framing.zoom.mode` | string one of none, fit_content | `"none"` | none (native scale) / fit_content = zoom-to-focus: per sample the focus target (framing/focus.py), per segment one crop (target + author line + margin, panel aspect), cut at a sentence end / word gap on a target change, pan on small moves | framing/focus.py, facecam_screen._focus_frame, render_bridge.segments_filter |
 | `framing.zoom.max` | number range 1.0..3.0 | `2.0` | largest scale (1.0-3.0) of every segment; verified per segment by qa_output zoom (tjr: 2.5) | focus.crop_for, qa_output.zoom_check, verdict |
 | `framing.zoom.min` | number range 1.0..3.0 | `1.0` | smallest scale | facecam_screen.py |
@@ -519,7 +575,13 @@ and the agent: `python -m bulk.titles prompt --campaign tjr`, `python -m bulk.ti
   `_default/campaign.json`; the plan edit in `spec_apply.apply`.
 - Spec key: add it with its default to `_default/campaign.json`, constraints to `CHOICES` / `RANGES` in bulk/spec.py,
   a row here (regenerate the table), and either a reader or a `NOT_IMPLEMENTED` entry.
-- Footage method: `framing/methods/<type>.py` with `frame(shot, footage_type, **ctx)` (ctx `cfg` = spec framing),
-  registered in `framing/registry.py METHODS`, corpus case + tests.
-- QA check: a function in `bulk/qa_output.py` returning `c(id, PASS|REVIEW|FAIL, ...)`, added to the main list and to
-  `_default/campaign.json qa.checks`.
+- Layout (footage method): `framing/methods/<name>.py` with `frame(shot, footage_type, **ctx)` (ctx `cfg` = spec framing;
+  its settings `cfg["layouts"][<name>]`, helpers in `framing/follow.py`), an entry in `bulk/layouts.py` LAYOUTS and
+  `framing/registry.py LAYOUT_FUNCS`, a `framing.layouts.<name>` section (with `enabled`) in `_default/campaign.json`,
+  mapped per type in `presets/_types/<type>/campaign.json` `framing.layout_for`; tests in framing/tests/test_layouts.py.
+- QA check: a function in `bulk/qa_output.py` returning `c(id, PASS|REVIEW|FAIL, ...)`, an entry in
+  `bulk/qa_registry.py` (CHECKS order), its lambda in qa_output.main's table, and `_default/campaign.json qa.checks`.
+- Overlay: an entry in `bulk/overlays.py` (switch, kind, built, QA checks), its spec section, its drawing code.
+- Moment signal: `bulk/moments/signals/<name>.py` (fetch / parse, registered), a `moments.signals.<name>` section, a
+  fixture test (docs/ARCHITECTURE.md).
+- After any switch change: `python -m bulk.switches --write` (a test fails while docs/SWITCHES.md is stale).

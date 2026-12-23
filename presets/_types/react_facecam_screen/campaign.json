@@ -1,0 +1,39 @@
+{
+ "_doc": "Creator reacts to a screen (X/Twitter page, browser, chart, video) with a facecam picture over it: cam cut out and fixed on top, screen window below with zoom-to-focus on what is being watched. Reference study (7 pro clipper shorts): hook title box for the whole clip, no speech captions.",
+ "version": "ucl-campaign-1",
+ "type": "react_facecam_screen",
+ "captions": {
+  "enabled": false
+ },
+ "cuts": {
+  "finish_thought": {
+   "enabled": true
+  }
+ },
+ "moments": {
+  "enabled": true,
+  "signals": {
+   "viewer_clips": {
+    "weight": 2.0
+   },
+   "chat_velocity": {
+    "weight": 1.4
+   },
+   "transcript_keywords": {
+    "weight": 1.0
+   }
+  }
+ },
+ "by_footage": {
+  "facecam_screen": {
+   "framing": {
+    "method": "facecam_screen",
+    "zoom": {
+     "mode": "fit_content",
+     "max": 2.5
+    },
+    "include_header": true
+   }
+  }
+ }
+}

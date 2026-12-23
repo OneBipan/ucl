@@ -3,10 +3,13 @@
 
 Layers, later wins (dicts merge key by key, lists are replaced):
   1. presets/_default/campaign.json            every key with its generic default (this file IS the schema's type source)
+  1b. presets/_types/<type>/campaign.json      campaign TYPE preset (react_facecam_screen, irl, podcast, gaming, talking_head,
+                                               sports): what every campaign of that kind shares; <type> = the campaign's
+                                               "type" key (or a run override type=<t>)
   2. legacy presets of the campaign            presets/<campaign>/discovery.json and presets/<campaign>/<footage_type>.json,
                                                mapped to spec keys (old files keep working; the new file wins where it sets a key)
   3. presets/<campaign>/campaign.json          only what differs for the campaign
-  4. <layer 1 and 3>.by_footage.<footage_type> per footage type sections (default first, then campaign)
+  4. <layer 1, 1b and 3>.by_footage.<footage_type> per footage type sections (default, type, then campaign)
   5. run overrides                             "captions.enabled=false,framing.zoom.max=1.6" or JSON
 The resolved spec also carries _registry (caption styles, emoji map, fonts) and _meta (layers, overrides, sha256).
 
@@ -15,13 +18,18 @@ usage: python -m bulk.spec resolve <campaign> <footage_type> [--overrides S | --
        python -m bulk.spec keys                        (flat key list with type and default)
        python -m bulk.spec styles [campaign]           (title + caption style ids)
        python -m bulk.spec fonts                       (font ids)
+       python -m bulk.spec types                       (campaign type presets)
+       python -m bulk.spec validate-types              (every type preset, alone on _default)
+Switches (every enabled flag, generated): docs/SWITCHES.md (python -m bulk.switches). Health check: python -m bulk.doctor.
 """
 import copy, difflib, hashlib, json, os, re, sys
 from . import fontlib as FL
+from . import overlays as OV, qa_registry as QR, layouts as LY
 
 ROOT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "presets")
+TYPES_DIR = "_types"            # presets/_types/<type>/campaign.json
 FOOTAGE_TYPES = ("facecam_screen", "talking_head", "podcast_multi", "gameplay", "irl", "vertical", "slides", "unknown")
-LOCKED_REQUIRED = ("face_in_cam", "no_black_gap", "caption_layer", "screen_text")   # never advisory (compliance / hard faults)
+LOCKED_REQUIRED = QR.LOCKED_REQUIRED     # never advisory (compliance / hard faults); one list: bulk/qa_registry.py
 
 CHOICES = {
     "output.aspect": ("9:16", "1:1", "16:9"),
@@ -52,6 +60,9 @@ CHOICES = {
     "cta.at": ("start", "end"),
     "qa.checks.*": ("required", "advisory"),
     "language.captions": ("source",),
+    "framing.layouts.podcast_split.mode": ("split", "active_speaker"),
+    "framing.layouts.passthrough.fit": ("blur_pad", "black_pad", "crop"),
+    "framing.layouts.gaming_facecam.cam_position": ("top", "bottom"),
 }
 RANGES = {
     "output.width": (240, 4096), "output.height": (240, 4096),
@@ -76,18 +87,24 @@ RANGES = {
     "framing.margin_pct": (0, 0.2), "framing.min_margin_px": (0, 100),
     "framing.follow.pan_px_s": (50, 3000), "framing.follow.hold_px": (0, 300), "framing.cam.max_frac": (0.15, 0.7),
     "discovery.floor": (0, 10), "discovery.target_per_hour": (0, 200), "discovery.max_per_hour": (0, 500),
+    "moments.max_moments": (1, 200), "moments.min_score": (0, 10), "moments.peak_gap_s": (5, 600), "moments.pad_before_s": (0, 120),
+    "moments.pad_after_s": (0, 120), "moments.min_window_s": (5, 600), "moments.max_window_s": (10, 1200), "moments.merge_gap_s": (0, 120),
+    "moments.max_fetch_share": (0.01, 1), "moments.support_bonus": (0, 2),
+    "moments.signals.youtube_heatmap.top_share": (0.01, 1), "moments.signals.chat_velocity.lag_s": (0, 30),
+    "moments.signals.comment_timestamps.max_comments": (0, 20000), "moments.signals.comment_timestamps.spread_s": (0, 60),
+    "moments.signals.chapters.spread_s": (0, 60), "moments.signals.audio_energy.max_abr_kbps": (8, 320),
+    "framing.layouts.full_frame.pan_px_s": (20, 3000), "framing.layouts.full_frame.hold_frac": (0, 0.5),
+    "framing.layouts.podcast_split.switch_min_s": (0.5, 30), "framing.layouts.gaming_facecam.cam_frac": (0.15, 0.5),
+    "framing.layouts.sports_follow.pan_px_s": (20, 3000), "framing.layouts.sports_follow.hold_frac": (0, 0.5),
 }
-OPEN = ("compliance", "discovery.extra_cues", "platform.safe_zones", "platform.length_targets", "qa.checks")
+WILD_RANGES = ((re.compile(r"moments\.signals\.[a-z_]+\.weight"), (0, 5)),)
+OPEN = ("compliance", "discovery.extra_cues", "platform.safe_zones", "platform.length_targets", "qa.checks", "framing.layout_for")
 # keys the renderer cannot do yet: enabled -> listed in spec_unhonoured (never silently pretended)
-NOT_IMPLEMENTED = {
-    "watermark.enabled": "watermark not built", "cta.enabled": "CTA overlay not built", "intro_hook.enabled": "intro hook card not built",
-    "music.enabled": "music bed not built", "sfx.enabled": "spec control of engine sfx not built", "punch_in.enabled": "punch-in not built",
-    "framing.hud_avoid.enabled": "HUD avoidance not built", "compliance.logo_blur": "logo blur not built",
-}
+NOT_IMPLEMENTED = OV.not_implemented()          # bulk/overlays.py (one list)
 
 
 # every element the renderer can draw, by spec section (spec_apply removes the plan graphic when <section>.enabled=false)
-GRAPHIC_SWITCHES = ("name_tag", "meter", "number_pop", "quote_line", "end_card", "progress_bar", "emoji_inline", "flash", "zoom_punch", "splash_insert")
+GRAPHIC_SWITCHES = OV.graphic_switches()        # bulk/overlays.py kind=graphic, historical order
 
 
 def effective_font(S, what):
@@ -177,8 +194,9 @@ def check_layer(layer, schema, where, path="", errors=None):
             errors.append(f"{where}: {p} must be {kd} (default {json.dumps(d, ensure_ascii=False)[:40]}), got {kv} {json.dumps(v, ensure_ascii=False)[:40]}")
             continue
         if kv == "object": check_layer(v, d, where, p, errors); continue
-        if kv == "number" and p in RANGES:
-            lo, hi = RANGES[p]
+        rg = RANGES.get(p) or next((r for rx, r in WILD_RANGES if rx.fullmatch(p)), None)
+        if kv == "number" and rg:
+            lo, hi = rg
             if not lo <= v <= hi: errors.append(f"{where}: {p} = {v} out of range [{lo}, {hi}]")
         if p in CHOICES and v not in CHOICES[p]: errors.append(f"{where}: {p} = {v!r}: must be one of {CHOICES[p]}")
         if kv == "list":
@@ -245,6 +263,33 @@ def check_resolved(S):
             e.append(f"platform.safe_zones.{t} needs numeric top, bottom, left, right")
     for k, v in (S.get("qa", {}).get("checks") or {}).items():
         if k in LOCKED_REQUIRED and v != "required": e.append(f"qa.checks.{k} must stay 'required' (compliance / hard fault; cannot be advisory)")
+    e += check_layouts(S) + check_moments(S)
+    return e
+
+
+def check_layouts(S):
+    """framing.layout_for (footage type -> layout) against bulk/layouts.py and framing.layouts switches."""
+    e = []; fr = S.get("framing") or {}; lays = fr.get("layouts") or {}
+    for ft, name in (fr.get("layout_for") or {}).items():
+        if ft not in FOOTAGE_TYPES:
+            e.append(f"framing.layout_for.{ft}: unknown footage type (known: {', '.join(FOOTAGE_TYPES)})"); continue
+        if name not in LY.LAYOUTS:
+            near = difflib.get_close_matches(str(name), list(LY.LAYOUTS), 1)
+            e.append(f"framing.layout_for.{ft} = {name!r}: not a layout in bulk/layouts.py" + (f" (did you mean '{near[0]}'?)" if near else "")
+                     + f" - known: {', '.join(LY.LAYOUTS)}"); continue
+        if name != "fallback" and not (lays.get(name) or {}).get("enabled"):
+            e.append(f"framing.layout_for.{ft} = {name!r} but framing.layouts.{name}.enabled is false (switch it on or map {ft} elsewhere)")
+    return e
+
+
+def check_moments(S):
+    m = S.get("moments") or {}; e = []
+    if not m: return e
+    if m.get("min_window_s", 0) > m.get("max_window_s", 1e9):
+        e.append(f"moments.min_window_s {m.get('min_window_s')} must be <= moments.max_window_s {m.get('max_window_s')}")
+    sig = {k: v for k, v in (m.get("signals") or {}).items() if isinstance(v, dict)}
+    if m.get("enabled") and not any(v.get("enabled") for v in sig.values()):
+        e.append("moments.enabled is true but every moments.signals.<name>.enabled is false (no signal to score moments with)")
     return e
 
 
@@ -402,6 +447,20 @@ def resolve(campaign, footage_type=None, overrides="", root=ROOT):
     base = default_spec(root); schema = _strip(base); errs, layers = [], [{"layer": "default", "file": "presets/_default/campaign.json"}]
     errs += check_layer(base, schema, "presets/_default/campaign.json")
     S = _strip({k: v for k, v in base.items() if k != "by_footage"})
+    camp = _load(os.path.join(root, campaign, "campaign.json")) if campaign != "_default" else None
+    ov = parse_overrides(overrides, schema) if overrides else {}
+    ctype = ov.get("type") if "type" in ov else (camp or {}).get("type", "")
+    tlay = None
+    if ctype:
+        if not _name_ok(ctype) or ctype not in campaign_types(root):
+            near = difflib.get_close_matches(str(ctype), campaign_types(root), 1)
+            errs.append(f"type {ctype!r}: no presets/{TYPES_DIR}/{ctype}/campaign.json" + (f" (did you mean '{near[0]}'?)" if near else "")
+                        + f" - known: {', '.join(campaign_types(root))}")
+        else:
+            tlay = _load(os.path.join(root, TYPES_DIR, ctype, "campaign.json")) or {}
+            errs += check_layer(tlay, schema, f"presets/{TYPES_DIR}/{ctype}/campaign.json")
+            S = merge(S, _strip({k: v for k, v in tlay.items() if k not in ("by_footage", "version", "campaign", "type")}))
+            layers.append({"layer": "type", "file": f"presets/{TYPES_DIR}/{ctype}/campaign.json"})
     if campaign != "_default":
         disc = _load(os.path.join(root, campaign, "discovery.json"))
         sty = _load(os.path.join(root, campaign, f"{ft}.json")) if ft else None
@@ -409,17 +468,17 @@ def resolve(campaign, footage_type=None, overrides="", root=ROOT):
         if leg:
             errs += check_layer(leg, schema, f"legacy presets/{campaign} (discovery.json{', ' + ft + '.json' if sty else ''})")
             S = merge(S, leg); layers.append({"layer": "legacy", "file": f"presets/{campaign}/discovery.json" + (f" + {ft}.json" if sty else "")})
-    camp = _load(os.path.join(root, campaign, "campaign.json")) if campaign != "_default" else None
     if camp is not None:
         errs += check_layer(camp, schema, f"presets/{campaign}/campaign.json")
         S = merge(S, _strip({k: v for k, v in camp.items() if k not in ("by_footage", "version", "campaign")}))
+        if "type" in ov: S["type"] = ctype
         layers.append({"layer": "campaign", "file": f"presets/{campaign}/campaign.json"})
+    S["type"] = ctype or ""
     if ft:
-        for src, lay in (("_default", base), (campaign, camp)):
+        for src, lay in (("_default", base), (f"{TYPES_DIR}/{ctype}", tlay), (campaign, camp)):
             sec = ((lay or {}).get("by_footage") or {}).get(ft)
             if sec and not (src == "_default" and campaign == "_default" and lay is camp):
                 S = merge(S, _strip(sec)); layers.append({"layer": f"by_footage.{ft}", "file": f"presets/{src}/campaign.json"})
-    ov = parse_overrides(overrides, schema) if overrides else {}
     if ov:
         errs += check_layer(ov, schema, "overrides")
         S = merge(S, ov); layers.append({"layer": "overrides", "text": overrides})
@@ -432,6 +491,12 @@ def resolve(campaign, footage_type=None, overrides="", root=ROOT):
     S["_meta"] = {"campaign": campaign, "footage_type": ft or "any", "layers": layers, "overrides": overrides or "",
                   "sha256": hashlib.sha256(body).hexdigest()}
     return S
+
+
+def campaign_types(root=ROOT):
+    """Campaign type presets: presets/_types/<type>/campaign.json."""
+    d = os.path.join(root, TYPES_DIR)
+    return sorted(x for x in (os.listdir(d) if os.path.isdir(d) else []) if os.path.exists(os.path.join(d, x, "campaign.json")))
 
 
 def sha(S): return (S.get("_meta") or {}).get("sha256") or hashlib.sha256(json.dumps({k: v for k, v in S.items() if k != "_meta"}, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
@@ -448,6 +513,10 @@ def not_implemented_enabled(S):
     if (get(S, "output.width"), get(S, "output.height")) not in ((1080, 1920), (None, None)): out.append("output.width/height: the engine renders 1080x1920")
     if get(S, "cuts.edge_pad_s") not in (None, 0.25) or get(S, "cuts.sentence_edges") is False:
         out.append("cuts.edge_pad_s / sentence_edges: the engine planner snaps edges itself (value not read)")
+    for ft, name in sorted((get(S, "framing.layout_for") or {}).items()):
+        if name in LY.LAYOUTS and not LY.rendered(name) and name != "fallback":
+            out.append(f"framing.layout_for.{ft}={name}: layout geometry is computed (framing.json) but render_bridge does not render it yet "
+                       f"(engine framing used, clip REVIEW framing_fallback)")
     return out
 
 
@@ -469,6 +538,18 @@ def main(a):
         for ft in (None,) + FOOTAGE_TYPES:
             try: resolve(a[1], ft)
             except SpecError as ex: print(f"[{ft or 'any'}] {ex}"); bad += 1
+        print("OK" if not bad else f"{bad} invalid"); return 1 if bad else 0
+    if a[:1] == ["types"]:
+        for t in campaign_types():
+            d = _load(os.path.join(ROOT, TYPES_DIR, t, "campaign.json")) or {}
+            print(f"{t:22s} {str(d.get('_doc', ''))[:110]}")
+        return 0
+    if a[:1] == ["validate-types"]:
+        bad = 0
+        for t in campaign_types():
+            for ft in (None,) + FOOTAGE_TYPES:
+                try: resolve("_default", ft, f"type={t}")
+                except SpecError as ex: print(f"[{t}/{ft or 'any'}] {ex}"); bad += 1
         print("OK" if not bad else f"{bad} invalid"); return 1 if bad else 0
     if a[:1] == ["styles"]:
         R = registry(a[1] if len(a) > 1 else "_default")

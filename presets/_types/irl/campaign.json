@@ -1,0 +1,48 @@
+{
+ "_doc": "IRL streams (walking, events, outside): one landscape camera, people move. 9:16 crop that follows the main live face; speech captions on; chat / viewer clips / laughter drive the moments.",
+ "version": "ucl-campaign-1",
+ "type": "irl",
+ "captions": {
+  "enabled": true,
+  "style": "bold_box_pop",
+  "position": "bottom"
+ },
+ "cuts": {
+  "min_len": 10,
+  "max_len": 60,
+  "finish_thought": {
+   "enabled": true
+  }
+ },
+ "moments": {
+  "enabled": true,
+  "signals": {
+   "chat_velocity": {
+    "weight": 1.6
+   },
+   "viewer_clips": {
+    "weight": 2.0
+   },
+   "audio_energy": {
+    "enabled": true,
+    "weight": 1.2
+   }
+  }
+ },
+ "framing": {
+  "layout_for": {
+   "irl": "full_frame",
+   "talking_head": "full_frame",
+   "unknown": "full_frame",
+   "vertical": "passthrough"
+  },
+  "layouts": {
+   "full_frame": {
+    "enabled": true
+   },
+   "passthrough": {
+    "enabled": true
+   }
+  }
+ }
+}

@@ -1,0 +1,45 @@
+{
+ "_doc": "One person talking to camera (commentary, vlogs, educators). Landscape: crop that follows the face; vertical source: passthrough. Captions on; transcript keywords, Most replayed and comment timestamps drive the moments.",
+ "version": "ucl-campaign-1",
+ "type": "talking_head",
+ "captions": {
+  "enabled": true,
+  "style": "clean_white"
+ },
+ "cuts": {
+  "min_len": 10,
+  "max_len": 75,
+  "finish_thought": {
+   "enabled": true
+  }
+ },
+ "moments": {
+  "enabled": true,
+  "signals": {
+   "youtube_heatmap": {
+    "weight": 1.8
+   },
+   "comment_timestamps": {
+    "weight": 1.2
+   },
+   "transcript_keywords": {
+    "weight": 1.2
+   }
+  }
+ },
+ "framing": {
+  "layout_for": {
+   "talking_head": "full_frame",
+   "vertical": "passthrough",
+   "unknown": "full_frame"
+  },
+  "layouts": {
+   "full_frame": {
+    "enabled": true
+   },
+   "passthrough": {
+    "enabled": true
+   }
+  }
+ }
+}

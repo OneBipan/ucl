@@ -1,0 +1,49 @@
+{
+ "_doc": "Podcasts / interviews: two or more seated speakers, long talk. Speakers stacked (split) or the active speaker; captions always on; YouTube Most replayed, comment timestamps and transcript keywords drive the moments; longer clips allowed.",
+ "version": "ucl-campaign-1",
+ "type": "podcast",
+ "captions": {
+  "enabled": true,
+  "style": "podcast_sub"
+ },
+ "cuts": {
+  "min_len": 15,
+  "max_len": 90,
+  "finish_thought": {
+   "enabled": true
+  }
+ },
+ "moments": {
+  "enabled": true,
+  "signals": {
+   "youtube_heatmap": {
+    "weight": 2.0
+   },
+   "comment_timestamps": {
+    "weight": 1.5
+   },
+   "transcript_keywords": {
+    "weight": 1.2
+   },
+   "chapters": {
+    "weight": 0.5
+   }
+  }
+ },
+ "framing": {
+  "layout_for": {
+   "podcast_multi": "podcast_split",
+   "talking_head": "full_frame",
+   "unknown": "full_frame"
+  },
+  "layouts": {
+   "podcast_split": {
+    "enabled": true,
+    "mode": "active_speaker"
+   },
+   "full_frame": {
+    "enabled": true
+   }
+  }
+ }
+}

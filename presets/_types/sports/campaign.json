@@ -1,0 +1,45 @@
+{
+ "_doc": "Sports / highlight footage: wide shots, the action moves. 9:16 crop that follows the action; no speech captions; Most replayed, viewer clips, chat and crowd noise drive the moments; short clips.",
+ "version": "ucl-campaign-1",
+ "type": "sports",
+ "captions": {
+  "enabled": false
+ },
+ "cuts": {
+  "min_len": 8,
+  "max_len": 45
+ },
+ "moments": {
+  "enabled": true,
+  "signals": {
+   "youtube_heatmap": {
+    "weight": 2.0
+   },
+   "viewer_clips": {
+    "weight": 2.0
+   },
+   "chat_velocity": {
+    "weight": 1.4
+   },
+   "audio_energy": {
+    "enabled": true,
+    "weight": 1.4
+   },
+   "transcript_keywords": {
+    "weight": 0.4
+   }
+  }
+ },
+ "framing": {
+  "layout_for": {
+   "unknown": "sports_follow",
+   "irl": "sports_follow",
+   "gameplay": "sports_follow"
+  },
+  "layouts": {
+   "sports_follow": {
+    "enabled": true
+   }
+  }
+ }
+}

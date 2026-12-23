@@ -41,9 +41,13 @@ usage: python -m bulk.qa_output <engine_dir> <clip.mp4> <clip.plan.json> <framin
          [--spec spec.json]
 """
 import json, os, re, subprocess, sys
+try:
+    from . import qa_registry as QR
+except ImportError:                      # loaded as a plain file: the registry sits next to it
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import qa_registry as QR
 
 RANK = {"PASS": 0, "SKIPPED": 0, "REVIEW": 1, "FAIL": 2, "UNAVAILABLE": 1}
-LOCKED_REQUIRED = ("face_in_cam", "no_black_gap", "caption_layer", "screen_text")    # same list as bulk/spec.py
+LOCKED_REQUIRED = QR.LOCKED_REQUIRED                                               # bulk/qa_registry.py (one list)
 FILLERS = {"and", "but", "so", "because", "like", "or", "the", "a", "to"}
 
 
@@ -789,12 +793,17 @@ def main(a):
     seam = int(((lay.get("cam") or {}).get("seam")) or (760 if lay.get("id") == "split" else 0))
     F, dur = frames(mp4)
     checks = []
-    for fn in (lambda: face_in_cam(F, seam), lambda: black_gap(F), lambda: window_edges(F, seam, rec, P), lambda: edge_band(F, seam, P),
-               lambda: caption_layer(P, W, meta, spec), lambda: cut_edges(P, W), lambda: ending(P, W, spec, _end_rep(fr, mp4), _end_audio(mp4, P, W, fr), meta),
-               lambda: zoom_check(P, spec), lambda: content_centered(F, seam, P, rec, _title_rows(fr, os.path.basename(mp4))),
-               lambda: screen_text(F, meta, seam), lambda: text_placement(fr, os.path.basename(mp4)),
-               lambda: title_text(P, W, meta, spec, _ocr_for_title(F, seam, fr, os.path.basename(mp4))),
-               lambda: face_in_window(F, seam, in_media=media_locator(P, rec, seam, F[0][1].shape[0] if F else 1920))):
+    # one entry per check id; the run order and the list of checks live in bulk/qa_registry.py (ORDER)
+    table = {"face_in_cam": lambda: face_in_cam(F, seam), "no_black_gap": lambda: black_gap(F),
+             "window_edges": lambda: window_edges(F, seam, rec, P), "edge_band": lambda: edge_band(F, seam, P),
+             "caption_layer": lambda: caption_layer(P, W, meta, spec), "cut_edges": lambda: cut_edges(P, W),
+             "ending": lambda: ending(P, W, spec, _end_rep(fr, mp4), _end_audio(mp4, P, W, fr), meta),
+             "zoom": lambda: zoom_check(P, spec), "content_centered": lambda: content_centered(F, seam, P, rec, _title_rows(fr, os.path.basename(mp4))),
+             "screen_text": lambda: screen_text(F, meta, seam), "text_placement": lambda: text_placement(fr, os.path.basename(mp4)),
+             "title_text": lambda: title_text(P, W, meta, spec, _ocr_for_title(F, seam, fr, os.path.basename(mp4))),
+             "face_in_window": lambda: face_in_window(F, seam, in_media=media_locator(P, rec, seam, F[0][1].shape[0] if F else 1920))}
+    assert set(table) == set(QR.ORDER), f"qa_output table != bulk/qa_registry.py ORDER: {sorted(set(table) ^ set(QR.ORDER))}"
+    for fn in (table[i] for i in QR.ORDER):
         try: checks.append(fn())
         except Exception as ex: checks.append(c("error", "REVIEW", error=f"{type(ex).__name__}: {ex}"))
     if rec and rec.get("handoff"):

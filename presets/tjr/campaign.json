@@ -1,7 +1,8 @@
 {
- "_doc": "TJR (facecam + X/Twitter page streams). Only what differs from presets/_default/campaign.json. Compliance comes from presets/tjr/discovery.json (mapped by bulk/spec.py); owner verdicts stay in facecam_screen.json history.",
+ "_doc": "TJR (facecam + X/Twitter page streams). Campaign type react_facecam_screen (presets/_types/react_facecam_screen/campaign.json: cam on top + zoom-to-focus window, finish_thought, no speech captions); this file holds only what is TJR's own. Compliance comes from presets/tjr/discovery.json (mapped by bulk/spec.py); owner verdicts stay in facecam_screen.json history. 2026-12-23: moved onto the type layer with identical resolved values (bulk/tests/test_types.py).",
  "version": "ucl-campaign-1",
  "campaign": "tjr",
+ "type": "react_facecam_screen",
  "kind": "facecam_screen_stream",
  "captions": {
   "enabled": false,
@@ -16,16 +17,7 @@
  "hashtags": {"enabled": true, "tags": ["#TJR"]},
  "cuts": {
   "min_len": 10,
-  "max_len": 70,
-  "finish_thought": {"enabled": true}
+  "max_len": 70
  },
- "by_footage": {
-  "facecam_screen": {
-   "framing": {
-    "method": "facecam_screen",
-    "zoom": {"mode": "fit_content", "max": 2.5, "_doc": "2026-12-23: video in a 575 px post column needs ~1.85x; 2.5 leaves headroom"},
-    "include_header": true
-   }
-  }
- }
+ "_by_footage_doc": "2026-12-23: zoom fit_content max 2.5 (video in a 575 px post column needs ~1.85x; 2.5 leaves headroom) + include_header now come from the type preset"
 }

@@ -1,0 +1,40 @@
+{
+ "_doc": "Gaming streams: gameplay with a facecam picture in a corner. Facecam panel on top, gameplay below centred on the action; chat explosions, viewer clips and shouts drive the moments.",
+ "version": "ucl-campaign-1",
+ "type": "gaming",
+ "captions": {
+  "enabled": true,
+  "style": "bold_box_pop"
+ },
+ "cuts": {
+  "min_len": 10,
+  "max_len": 60
+ },
+ "moments": {
+  "enabled": true,
+  "signals": {
+   "chat_velocity": {
+    "weight": 1.6
+   },
+   "viewer_clips": {
+    "weight": 2.2
+   },
+   "audio_energy": {
+    "enabled": true,
+    "weight": 1.2
+   }
+  }
+ },
+ "framing": {
+  "layout_for": {
+   "facecam_screen": "gaming_facecam",
+   "gameplay": "gaming_facecam",
+   "unknown": "gaming_facecam"
+  },
+  "layouts": {
+   "gaming_facecam": {
+    "enabled": true
+   }
+  }
+ }
+}
