@@ -50,7 +50,7 @@ spec QA policy) -> **verdict** (bulk.yml: worst of engine + output QA, explicit 
 Module map: `bulk/spec.py` schema/layers/overrides/validation/CLI; `bulk/spec_apply.py` spec -> plan (captions, title,
 graphics on/off, unhonoured list); `bulk/placement.py` free-space text placement + platform safe zones;
 `bulk/caption_styles.py` data-driven caption styles (presets/_default/caption_styles.json), title box + emoji overlays,
-graphics; `bulk/fonts.py` OFL font install (presets/_default/fonts.json); `framing/` router (classify, registry,
+graphics; title styles in presets/_default/text_styles.json; `bulk/fonts.py` installs the vendored font library (fonts/, ids in presets/_default/fonts.json, lookups `bulk/fontlib.py`); `framing/` router (classify, registry,
 methods/facecam_screen.py incl. zoom-to-focus with framing/focus.py: per-segment crops, render_bridge.segments_filter); `bulk/qa_output.py` output checks (incl. `ending`, `zoom`);
 `bulk/presets.py` legacy presets + owner feedback.
 
@@ -67,7 +67,9 @@ passes `python -m bulk.titles check "<title>" --spoken "<transcript>" --screen "
 `title_text` checks support against it + spoken words + screen OCR). The render gate (spec_apply) replaces or drops a
 generic title (`title.rules.on_reject`). Title and captions have separate looks (`title.*` vs `captions.*`; default title
 clean_card = Montserrat Bold sentence case on a dark rounded card) and may never share a font. Every on-screen element
-has an on/off switch; table with override syntax in docs/CAMPAIGN_SPEC.md "On-screen switches".
+has an on/off switch; table with override syntax in docs/CAMPAIGN_SPEC.md "On-screen switches". Style library
+(2026-12-23): 20 title styles, 22 caption styles, 42 OFL/Apache fonts; pick with title.style / captions.style / title.font /
+captions.font (docs/CAMPAIGN_SPEC.md "Fonts and text styles", previews docs/style_library/*.jpg). TJR: captions off by default.
 
 NOT built yet (reserved keys, listed in spec_unhonoured when switched on): proper framing methods for talking_head,
 podcast_multi (speaker switching), gameplay (HUD avoidance), irl, vertical, slides (all use the marked engine fallback);

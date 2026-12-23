@@ -20,8 +20,9 @@ class Fonts(unittest.TestCase):
     def test_manifest_pinned_and_open_licence(self):
         M = json.load(open(FO.MANIFEST, encoding="utf-8"))
         for f in M["fonts"]:
-            self.assertEqual(len(f["sha256"]), 64); self.assertEqual(f["licence"], "OFL-1.1")
-            self.assertTrue(f["url"].startswith("https://github.com/"))
+            self.assertEqual(len(f["sha256"]), 64); self.assertIn(f["licence"], ("OFL-1.1", "Apache-2.0"))
+            self.assertTrue(f.get("repo_file"), f["id"])                       # vendored: the runner never downloads
+            if f.get("url"): self.assertTrue(f["url"].startswith("https://"))
 
 
 class WindowFilter(unittest.TestCase):

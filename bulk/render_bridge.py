@@ -376,7 +376,7 @@ def legacy_view(S):
 def fonts_installed():
     p = os.environ.get("UCL_FONTS_STATUS")
     if not (p and os.path.exists(p)): return None
-    try: return {f["family"] for f in json.load(open(p)).get("fonts", []) if f.get("status") == "ok"}
+    try: return {x for f in json.load(open(p)).get("fonts", []) if f.get("status") == "ok" for x in (f.get("id"), f["family"]) if x}
     except Exception: return None
 
 

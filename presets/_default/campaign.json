@@ -88,7 +88,7 @@
   "enabled": true,
   "text_source": "hook",
   "style": "clean_card",
-  "_style_doc": "title has its OWN look (title_styles in caption_styles.json); every key below set to style / 0 / -1 keeps the style's value",
+  "_style_doc": "title has its OWN look (title_styles in text_styles.json; ids in docs/CAMPAIGN_SPEC.md, section Fonts and text styles); every key below set to style / 0 / -1 keeps the style's value",
   "font": "style",
   "weight": "style",
   "size": 0,

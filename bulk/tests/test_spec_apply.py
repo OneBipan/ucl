@@ -18,7 +18,7 @@ def plan(seam=614):
 
 class Apply(unittest.TestCase):
     def test_tjr_c5(self):
-        S = SP.resolve("tjr", "facecam_screen")
+        S = SP.resolve("tjr", "facecam_screen", "captions.enabled=true")      # tjr default: captions off (owner 2026-12-23)
         P, rep = SA.apply(plan(), S, c5_rec(), fonts_ok=set())
         ids = [g["id"] for g in P["graphics"]]
         self.assertNotIn("name_tag", ids); self.assertIn("progress_bar", ids); self.assertIn("title_box", ids); self.assertNotIn("headline", ids)
@@ -33,7 +33,7 @@ class Apply(unittest.TestCase):
 
     def test_tjr_focus_layout_title_cam_captions_seam(self):
         from bulk.tests.test_placement import focus_rec
-        S = SP.resolve("tjr", "facecam_screen")
+        S = SP.resolve("tjr", "facecam_screen", "captions.enabled=true")
         P, rep = SA.apply(plan(612), S, focus_rec(), fonts_ok={"Montserrat Bold"})
         pc, pt = rep["placement"]["captions"], rep["placement"]["title"]
         self.assertEqual(pt["level"], "over_seam"); self.assertLessEqual(pt["band"][0], 612)
@@ -52,14 +52,14 @@ class Apply(unittest.TestCase):
         self.assertEqual([g["id"] for g in P["graphics"]], [])
 
     def test_registry_style_and_overrides(self):
-        S = SP.resolve("tjr", "facecam_screen", "captions.style=bold_box_pop,captions.words_per_page=2,captions.case=sentence,captions.emoji.source=keywords")
+        S = SP.resolve("tjr", "facecam_screen", "captions.enabled=true,captions.style=bold_box_pop,captions.words_per_page=2,captions.case=sentence,captions.emoji.source=keywords")
         P, rep = SA.apply(plan(), S, c5_rec(), fonts_ok=set())
         c = P["captions"]; self.assertEqual(c["ucl_style"], "bold_box_pop"); self.assertEqual(c["ucl"]["words_per_page"], 2)
         self.assertEqual(c["emoji"].get("MONEY"), "💰")
-        self.assertTrue(any("Poppins Black" in u for u in rep["unhonoured"]))   # font not installed -> listed
+        self.assertTrue(any("poppins_black" in u for u in rep["unhonoured"]))   # font not installed -> listed
 
     def test_engine_style_lists_unhonoured(self):
-        S = SP.resolve("tjr", "facecam_screen", "captions.words_per_page=5,captions.animation=bounce")
+        S = SP.resolve("tjr", "facecam_screen", "captions.enabled=true,captions.words_per_page=5,captions.animation=bounce")
         _, rep = SA.apply(plan(), S, c5_rec())
         self.assertTrue(any("words_per_page" in u for u in rep["unhonoured"])); self.assertTrue(any("animation" in u for u in rep["unhonoured"]))
 
@@ -69,7 +69,7 @@ class Apply(unittest.TestCase):
         self.assertTrue(any(u.startswith("watermark") for u in rep["unhonoured"])); self.assertTrue(any(u.startswith("number_pop") for u in rep["unhonoured"]))
 
     def test_no_geometry_keeps_seam_rule(self):
-        S = SP.resolve("tjr", "facecam_screen")
+        S = SP.resolve("tjr", "facecam_screen", "captions.enabled=true")
         P, rep = SA.apply(plan(840), S, None)
         self.assertEqual(P["captions"]["y"], 840)
         t = next(g for g in P["graphics"] if g["id"] == "title_box"); self.assertNotIn("yc", t); self.assertEqual(t["y"], 1050)
@@ -115,8 +115,8 @@ class Styles(unittest.TestCase):
 
     def test_font_tag_only_when_installed(self):
         cap = {"ucl_style": "clean_white", "words": WORDS}
-        self.assertNotIn("\\fnMontserrat", CS.draw(cap, 5)[0][0]); self.assertIn("Montserrat ExtraBold", CS.MISSING_FONTS)
-        CS.configure(None, {"Montserrat ExtraBold"}); self.assertIn("\\fnMontserrat ExtraBold", CS.draw(cap, 5)[0][0])
+        self.assertNotIn("\\fnPlus Jakarta", CS.draw(cap, 5)[0][0]); self.assertIn("plus_jakarta_sans_extrabold", CS.MISSING_FONTS)
+        CS.configure(None, {"Plus Jakarta Sans ExtraBold"}); self.assertIn("\\fnPlus Jakarta Sans ExtraBold\\b800", CS.draw(cap, 5)[0][0])   # family spelling = id
 
     def test_box_highlight_and_bounce(self):
         l, _ = CS.draw({"ucl_style": "bold_box_pop", "words": WORDS}, 5); self.assertIn("\\3c&H3CF55A&\\bord", l[0])

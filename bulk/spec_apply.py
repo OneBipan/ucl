@@ -19,6 +19,7 @@ import copy, re
 from . import placement as PL
 from . import spec as SP
 from . import titles as TT
+from . import fontlib as FL
 
 FEATURE_GRAPHICS = SP.GRAPHIC_SWITCHES
 
@@ -151,7 +152,7 @@ def apply(plan, S, rec=None, fonts_ok=None):
                           "emoji": C.get("emoji") or {}, "weight": C.get("weight"), "size": C.get("size"), "colour": C.get("colour"),
                           "stroke_px": C.get("stroke_px"), "background": C.get("background")}
             font = st.get("font") if C.get("font") in (None, "style") else C.get("font")
-            if font and font != "engine" and fonts_ok is not None and font not in fonts_ok:
+            if font and font != "engine" and fonts_ok is not None and not FL.installed(font, fonts_ok, R.get("fonts")):
                 un.append(f"captions font {font!r} not installed on this runner: engine font used")
         if cap.get("red") is not None: cap["red"] = list(cap["red"])[:int(C.get("red_cap", 2))]
         em = C.get("emoji") or {}
@@ -205,7 +206,7 @@ def apply(plan, S, rec=None, fonts_ok=None):
         out.append(tg)
     P["graphics"] = out
     tf = SP.effective_font(S, "title")
-    if any(g.get("id") == "title_box" for g in out) and tf not in (None, "engine") and fonts_ok is not None and tf not in fonts_ok:
+    if any(g.get("id") == "title_box" for g in out) and tf not in (None, "engine") and fonts_ok is not None and not FL.installed(tf, fonts_ok, R.get("fonts")):
         un.append(f"title font {tf!r} not installed on this runner: DejaVu Sans bold used (still not the caption font)")
     # ---- framing keys the router could not honour for this clip
     F = S.get("framing") or {}

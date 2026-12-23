@@ -1,0 +1,532 @@
+{
+ "_doc": "Title style library (bulk/caption_styles.title_box). Pick per campaign (presets/<campaign>/campaign.json title.style) or per run (overrides title.style=<id>); swap the font of any style with title.font=<font id from fonts.json>; size / colours with title.size, title.colour.text|box|stroke, title.highlight.words|colour, title.case, title.background, title.stroke_px. Title and captions may not resolve to the same typeface family (title.distinct_from_captions=false lifts it). background: card (rounded box, optional border_px + colours.border) | shadow (soft drop shadow, thin outline) | outline (stroke, no shadow) | none. highlight_words: none | numbers | concrete (names + numbers) | longest (the longest non-stopword, 1 word) | last_word. line_colours: per-line text colours (two-tone). Sizes are em px on the 1080x1920 frame; libass size is corrected per font (win ascent + descent). Preview: docs/style_library/title_styles_sheet.jpg.",
+ "version": "ucl-text-styles-1",
+ "title_styles": {
+  "clean_card": {
+   "_doc": "default 2026-12-23: clean bold sans, sentence case, white on a dark rounded card",
+   "font": "montserrat_bold",
+   "size": 52,
+   "size_3_lines": 45,
+   "case": "sentence",
+   "max_width_px": 880,
+   "colours": {
+    "text": "white",
+    "box": "ink",
+    "stroke": "black",
+    "highlight": "yellow"
+   },
+   "background": "card",
+   "box_alpha": "&H1A&",
+   "radius": 24,
+   "pad_x": 30,
+   "pad_y": 18,
+   "stroke_px": 0,
+   "shadow": {
+    "y": 0,
+    "blur": 0,
+    "alpha": "&H80&"
+   },
+   "highlight_words": "none"
+  },
+  "soft_shadow": {
+   "_doc": "white bold sans, no box, soft dark shadow + thin outline",
+   "font": "montserrat_bold",
+   "size": 56,
+   "size_3_lines": 49,
+   "case": "sentence",
+   "max_width_px": 900,
+   "colours": {
+    "text": "white",
+    "box": "black",
+    "stroke": "black",
+    "highlight": "yellow"
+   },
+   "background": "shadow",
+   "box_alpha": "&H00&",
+   "radius": 0,
+   "pad_x": 0,
+   "pad_y": 0,
+   "stroke_px": 3,
+   "shadow": {
+    "y": 4,
+    "blur": 6,
+    "alpha": "&H50&"
+   },
+   "highlight_words": "none"
+  },
+  "white_box": {
+   "_doc": "reference look (observed 7/7): white rounded box, black sentence-case text",
+   "font": "montserrat_bold",
+   "size": 54,
+   "size_3_lines": 47,
+   "case": "sentence",
+   "max_width_px": 880,
+   "colours": {
+    "text": "black",
+    "box": "white",
+    "stroke": "white",
+    "highlight": "red"
+   },
+   "background": "card",
+   "box_alpha": "&H00&",
+   "radius": 22,
+   "pad_x": 28,
+   "pad_y": 16,
+   "stroke_px": 0,
+   "shadow": {
+    "y": 0,
+    "blur": 0,
+    "alpha": "&H80&"
+   },
+   "highlight_words": "none"
+  },
+  "tiktok_stroke": {
+   "_doc": "TikTok look: white, thick black stroke, no box",
+   "font": "poppins_extrabold",
+   "size": 58,
+   "size_3_lines": 51,
+   "case": "sentence",
+   "max_width_px": 920,
+   "colours": {
+    "text": "white",
+    "box": "black",
+    "stroke": "black",
+    "highlight": "yellow"
+   },
+   "background": "outline",
+   "box_alpha": "&H00&",
+   "radius": 0,
+   "pad_x": 0,
+   "pad_y": 0,
+   "stroke_px": 9,
+   "shadow": {
+    "y": 0,
+    "blur": 0,
+    "alpha": "&H80&"
+   },
+   "highlight_words": "none"
+  },
+  "punchy_caps": {
+   "_doc": "uppercase condensed impact, black stroke, the longest word in yellow",
+   "font": "anton",
+   "size": 74,
+   "size_3_lines": 65,
+   "case": "upper",
+   "max_width_px": 920,
+   "colours": {
+    "text": "white",
+    "box": "black",
+    "stroke": "black",
+    "highlight": "yellow"
+   },
+   "background": "shadow",
+   "box_alpha": "&H00&",
+   "radius": 0,
+   "pad_x": 0,
+   "pad_y": 0,
+   "stroke_px": 8,
+   "shadow": {
+    "y": 5,
+    "blur": 3,
+    "alpha": "&H40&"
+   },
+   "highlight_words": "longest"
+  },
+  "mrbeast": {
+   "_doc": "MrBeast-style: heavy caps, very thick black stroke, hard shadow, names / numbers in yellow",
+   "font": "archivo_black",
+   "size": 56,
+   "size_3_lines": 49,
+   "case": "upper",
+   "max_width_px": 920,
+   "colours": {
+    "text": "white",
+    "box": "black",
+    "stroke": "black",
+    "highlight": "yellow"
+   },
+   "background": "shadow",
+   "box_alpha": "&H00&",
+   "radius": 0,
+   "pad_x": 0,
+   "pad_y": 0,
+   "stroke_px": 12,
+   "shadow": {
+    "y": 7,
+    "blur": 2,
+    "alpha": "&H20&"
+   },
+   "highlight_words": "concrete"
+  },
+  "yellow_keyword": {
+   "_doc": "clean sentence case, one keyword pops in yellow",
+   "font": "inter_black",
+   "size": 58,
+   "size_3_lines": 51,
+   "case": "sentence",
+   "max_width_px": 920,
+   "colours": {
+    "text": "white",
+    "box": "black",
+    "stroke": "black",
+    "highlight": "yellow"
+   },
+   "background": "shadow",
+   "box_alpha": "&H00&",
+   "radius": 0,
+   "pad_x": 0,
+   "pad_y": 0,
+   "stroke_px": 6,
+   "shadow": {
+    "y": 4,
+    "blur": 5,
+    "alpha": "&H50&"
+   },
+   "highlight_words": "longest"
+  },
+  "two_tone": {
+   "_doc": "gradient-ish two-tone: tall caps, line 1 white, line 2 yellow",
+   "font": "bebas_neue",
+   "size": 86,
+   "size_3_lines": 75,
+   "case": "upper",
+   "max_width_px": 900,
+   "colours": {
+    "text": "white",
+    "box": "black",
+    "stroke": "black",
+    "highlight": "yellow"
+   },
+   "background": "shadow",
+   "box_alpha": "&H00&",
+   "radius": 0,
+   "pad_x": 0,
+   "pad_y": 0,
+   "stroke_px": 6,
+   "shadow": {
+    "y": 4,
+    "blur": 4,
+    "alpha": "&H50&"
+   },
+   "highlight_words": "none",
+   "line_colours": [
+    "white",
+    "yellow"
+   ]
+  },
+  "lowercase_clean": {
+   "_doc": "all lowercase, no stroke, soft shadow (calm, modern)",
+   "font": "outfit_bold",
+   "size": 58,
+   "size_3_lines": 51,
+   "case": "lower",
+   "max_width_px": 920,
+   "colours": {
+    "text": "white",
+    "box": "black",
+    "stroke": "black",
+    "highlight": "yellow"
+   },
+   "background": "shadow",
+   "box_alpha": "&H00&",
+   "radius": 0,
+   "pad_x": 0,
+   "pad_y": 0,
+   "stroke_px": 0,
+   "shadow": {
+    "y": 3,
+    "blur": 8,
+    "alpha": "&H40&"
+   },
+   "highlight_words": "none"
+  },
+  "minimal": {
+   "_doc": "minimal: small sentence case, hairline shadow, no box",
+   "font": "dm_sans_bold",
+   "size": 48,
+   "size_3_lines": 42,
+   "case": "sentence",
+   "max_width_px": 860,
+   "colours": {
+    "text": "white",
+    "box": "black",
+    "stroke": "black",
+    "highlight": "yellow"
+   },
+   "background": "shadow",
+   "box_alpha": "&H00&",
+   "radius": 0,
+   "pad_x": 0,
+   "pad_y": 0,
+   "stroke_px": 2,
+   "shadow": {
+    "y": 2,
+    "blur": 6,
+    "alpha": "&H60&"
+   },
+   "highlight_words": "none"
+  },
+  "editorial_serif": {
+   "_doc": "editorial serif on a dark card (news / story clips)",
+   "font": "dm_serif_display",
+   "size": 60,
+   "size_3_lines": 52,
+   "case": "sentence",
+   "max_width_px": 880,
+   "colours": {
+    "text": "cream",
+    "box": "ink",
+    "stroke": "black",
+    "highlight": "yellow"
+   },
+   "background": "card",
+   "box_alpha": "&H10&",
+   "radius": 20,
+   "pad_x": 32,
+   "pad_y": 16,
+   "stroke_px": 0,
+   "shadow": {
+    "y": 0,
+    "blur": 0,
+    "alpha": "&H80&"
+   },
+   "highlight_words": "none"
+  },
+  "serif_light": {
+   "_doc": "tall editorial serif on a cream card, names in coral",
+   "font": "instrument_serif",
+   "size": 70,
+   "size_3_lines": 61,
+   "case": "sentence",
+   "max_width_px": 880,
+   "colours": {
+    "text": "ink",
+    "box": "cream",
+    "stroke": "black",
+    "highlight": "coral"
+   },
+   "background": "card",
+   "box_alpha": "&H00&",
+   "radius": 18,
+   "pad_x": 32,
+   "pad_y": 12,
+   "stroke_px": 0,
+   "shadow": {
+    "y": 0,
+    "blur": 0,
+    "alpha": "&H80&"
+   },
+   "highlight_words": "concrete"
+  },
+  "fraunces_bold": {
+   "_doc": "soft heavy serif, white with shadow, names in yellow",
+   "font": "fraunces_black",
+   "size": 60,
+   "size_3_lines": 52,
+   "case": "sentence",
+   "max_width_px": 920,
+   "colours": {
+    "text": "white",
+    "box": "black",
+    "stroke": "black",
+    "highlight": "yellow"
+   },
+   "background": "shadow",
+   "box_alpha": "&H00&",
+   "radius": 0,
+   "pad_x": 0,
+   "pad_y": 0,
+   "stroke_px": 4,
+   "shadow": {
+    "y": 4,
+    "blur": 6,
+    "alpha": "&H40&"
+   },
+   "highlight_words": "concrete"
+  },
+  "marker_note": {
+   "_doc": "hand-written marker on a yellow sticky-note card",
+   "font": "permanent_marker",
+   "size": 54,
+   "size_3_lines": 47,
+   "case": "sentence",
+   "max_width_px": 880,
+   "colours": {
+    "text": "ink",
+    "box": "yellow",
+    "stroke": "black",
+    "highlight": "yellow"
+   },
+   "background": "card",
+   "box_alpha": "&H00&",
+   "radius": 10,
+   "pad_x": 30,
+   "pad_y": 16,
+   "stroke_px": 0,
+   "shadow": {
+    "y": 0,
+    "blur": 0,
+    "alpha": "&H80&"
+   },
+   "highlight_words": "none"
+  },
+  "comic_burst": {
+   "_doc": "comic caps: yellow with thick black outline, names in white",
+   "font": "bangers",
+   "size": 72,
+   "size_3_lines": 63,
+   "case": "upper",
+   "max_width_px": 920,
+   "colours": {
+    "text": "yellow",
+    "box": "black",
+    "stroke": "black",
+    "highlight": "white"
+   },
+   "background": "outline",
+   "box_alpha": "&H00&",
+   "radius": 0,
+   "pad_x": 0,
+   "pad_y": 0,
+   "stroke_px": 10,
+   "shadow": {
+    "y": 4,
+    "blur": 6,
+    "alpha": "&H50&"
+   },
+   "highlight_words": "concrete"
+  },
+  "outline_card": {
+   "_doc": "white card with a thick black border, black text (sticker look)",
+   "font": "sora_extrabold",
+   "size": 50,
+   "size_3_lines": 44,
+   "case": "sentence",
+   "max_width_px": 880,
+   "colours": {
+    "text": "black",
+    "box": "white",
+    "stroke": "black",
+    "highlight": "yellow",
+    "border": "black"
+   },
+   "background": "card",
+   "box_alpha": "&H00&",
+   "radius": 20,
+   "pad_x": 28,
+   "pad_y": 16,
+   "stroke_px": 0,
+   "shadow": {
+    "y": 0,
+    "blur": 0,
+    "alpha": "&H80&"
+   },
+   "highlight_words": "none",
+   "border_px": 6
+  },
+  "news_bar": {
+   "_doc": "breaking-news bar: condensed caps, white on red, square corners",
+   "font": "barlow_condensed_black",
+   "size": 64,
+   "size_3_lines": 56,
+   "case": "upper",
+   "max_width_px": 880,
+   "colours": {
+    "text": "white",
+    "box": "red",
+    "stroke": "black",
+    "highlight": "yellow"
+   },
+   "background": "card",
+   "box_alpha": "&H00&",
+   "radius": 4,
+   "pad_x": 26,
+   "pad_y": 10,
+   "stroke_px": 0,
+   "shadow": {
+    "y": 0,
+    "blur": 0,
+    "alpha": "&H80&"
+   },
+   "highlight_words": "none"
+  },
+  "podcast_lower": {
+   "_doc": "podcast / interview: sentence case on a translucent dark card",
+   "font": "manrope_extrabold",
+   "size": 46,
+   "size_3_lines": 40,
+   "case": "sentence",
+   "max_width_px": 860,
+   "colours": {
+    "text": "white",
+    "box": "black",
+    "stroke": "black",
+    "highlight": "yellow"
+   },
+   "background": "card",
+   "box_alpha": "&H50&",
+   "radius": 16,
+   "pad_x": 26,
+   "pad_y": 14,
+   "stroke_px": 0,
+   "shadow": {
+    "y": 0,
+    "blur": 0,
+    "alpha": "&H80&"
+   },
+   "highlight_words": "none"
+  },
+  "terminal": {
+   "_doc": "mono terminal: lime lowercase on black (tech / coding clips)",
+   "font": "jetbrains_mono_extrabold",
+   "size": 44,
+   "size_3_lines": 38,
+   "case": "lower",
+   "max_width_px": 900,
+   "colours": {
+    "text": "lime",
+    "box": "black",
+    "stroke": "black",
+    "highlight": "yellow"
+   },
+   "background": "card",
+   "box_alpha": "&H10&",
+   "radius": 8,
+   "pad_x": 26,
+   "pad_y": 16,
+   "stroke_px": 0,
+   "shadow": {
+    "y": 0,
+    "blur": 0,
+    "alpha": "&H80&"
+   },
+   "highlight_words": "none"
+  },
+  "rounded_pop": {
+   "_doc": "rounded friendly font on a purple pill card, names in yellow",
+   "font": "fredoka_bold",
+   "size": 56,
+   "size_3_lines": 49,
+   "case": "sentence",
+   "max_width_px": 880,
+   "colours": {
+    "text": "white",
+    "box": "purple",
+    "stroke": "black",
+    "highlight": "yellow"
+   },
+   "background": "card",
+   "box_alpha": "&H00&",
+   "radius": 36,
+   "pad_x": 32,
+   "pad_y": 16,
+   "stroke_px": 0,
+   "shadow": {
+    "y": 0,
+    "blur": 0,
+    "alpha": "&H80&"
+   },
+   "highlight_words": "concrete"
+  }
+ }
+}

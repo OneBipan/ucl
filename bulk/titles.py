@@ -210,6 +210,7 @@ def recase(text, case, keep=()):
             if w.isupper() and len(w) > 3 and " " not in str(k): continue     # shouted screen text (MOCAP) is not a name; AI / BTC are kept
             keep_map.setdefault(_norm(w), w)
     if case == "upper": return text.upper()
+    if case == "lower": return text.lower()          # lowercase look (names lose their capitals on purpose)
     if case in ("as_is", "asis", "style", None): return text
     ws = text.split(" ")
     base = text.lower() if text.isupper() or case in ("sentence", "title") else text

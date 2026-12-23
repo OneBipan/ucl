@@ -13,8 +13,11 @@ The resolved spec also carries _registry (caption styles, emoji map, fonts) and 
 usage: python -m bulk.spec resolve <campaign> <footage_type> [--overrides S | --overrides-env VAR] [--out spec.json]
        python -m bulk.spec validate <campaign>          (every layer and every by_footage type)
        python -m bulk.spec keys                        (flat key list with type and default)
+       python -m bulk.spec styles [campaign]           (title + caption style ids)
+       python -m bulk.spec fonts                       (font ids)
 """
 import copy, difflib, hashlib, json, os, re, sys
+from . import fontlib as FL
 
 ROOT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "presets")
 FOOTAGE_TYPES = ("facecam_screen", "talking_head", "podcast_multi", "gameplay", "irl", "vertical", "slides", "unknown")
@@ -27,12 +30,12 @@ CHOICES = {
     "captions.emoji.source": ("keywords", "llm_tag", "none"),
     "captions.animation": ("style", "none", "pop", "bounce", "fade", "karaoke"),
     "title.text_source": ("hook", "none"),
-    "title.case": ("style", "as_is", "upper", "sentence", "title"),
+    "title.case": ("style", "as_is", "upper", "lower", "sentence", "title"),
     "title.weight": ("style", "regular", "medium", "semibold", "bold", "extrabold", "black"),
     "captions.weight": ("style", "regular", "medium", "semibold", "bold", "extrabold", "black"),
     "title.background": ("style", "card", "shadow", "outline", "none"),
     "captions.background": ("style", "none", "box"),
-    "title.highlight.words": ("style", "none", "numbers", "concrete"),
+    "title.highlight.words": ("style", "none", "numbers", "concrete", "longest", "last_word"),
     "title.rules.on_reject": ("replace", "drop", "keep"),
     "title.emoji.source": ("keywords", "none"),
     "title.placement": ("auto_free_space", "seam", "fixed"),
@@ -89,6 +92,13 @@ def effective_font(S, what):
     st = ((R.get("title_styles") if what == "title" else R.get("caption_styles")) or {}).get(sec.get("style")) or {}
     f = sec.get("font")
     return f if f not in (None, "", "style") else st.get("font")
+
+
+def effective_family(S, what):
+    """Typeface family of the title / captions font (fonts.json typo_family; 'engine' for the engine font): the unit of
+    the 'title and captions never share a font' rule (Montserrat Bold vs Montserrat ExtraBold = same family)."""
+    f = effective_font(S, what)
+    return FL.typo_family(f, (S.get("_registry") or {}).get("fonts")) if f else f
 
 
 class SpecError(ValueError):
@@ -189,6 +199,17 @@ def check_resolved(S):
     if ts and S.get("title", {}).get("style") not in ts:
         e.append(f"title.style '{S['title'].get('style')}' is not a registered title style (known: {', '.join(sorted(ts))})")
     pal = R.get("palette") or {}
+    fonts = R.get("fonts")
+    for what in ("title", "captions"):
+        f = (S.get(what) or {}).get("font")
+        if fonts and f not in (None, "", "style") and not FL.known(f, fonts):
+            near = difflib.get_close_matches(str(f).lower(), FL.ids(fonts), 3)
+            e.append(f"{what}.font {f!r} is not a font id in presets/_default/fonts.json" + (f" (did you mean {', '.join(near)}?)" if near else "")
+                     + " - ids: python -m bulk.spec fonts")
+    if fonts:
+        for kind, reg in (("caption style", st), ("title style", ts)):
+            for n, t in (reg or {}).items():
+                if t.get("font") and not FL.known(t["font"], fonts): e.append(f"{kind} '{n}': font {t['font']!r} not in fonts.json")
     if ts:
         for n, t in ts.items():
             for k in ("font", "size", "case", "colours", "background"):
@@ -201,9 +222,10 @@ def check_resolved(S):
         if pal and v not in pal and v != "style": e.append(f"{p} = {v!r}: must be 'style' or a palette colour ({', '.join(sorted(pal))})")
     T, Cp = S.get("title") or {}, S.get("captions") or {}
     if T.get("distinct_from_captions", True) and T.get("enabled", True) and Cp.get("enabled", True) and (S.get("overlays") or {}).get("enabled", True):
-        tf, cf = effective_font(S, "title"), effective_font(S, "captions")
+        tf, cf = effective_family(S, "title"), effective_family(S, "captions")
         if tf and cf and tf == cf:
-            e.append(f"title and captions share the font {tf!r}: set title.font or captions.font to another family "
+            e.append(f"title and captions share the font family {tf!r} (title {effective_font(S, 'title')!r}, captions {effective_font(S, 'captions')!r}): "
+                     f"set title.font / captions.font or another title.style / captions.style "
                      f"(owner rule 2026-12-23: title and captions never share a font/style; title.distinct_from_captions=false lifts it)")
     zones = S.get("platform", {}).get("safe_zones", {})
     for t in S.get("platform", {}).get("targets", []):
@@ -333,11 +355,16 @@ def registry(campaign, root=ROOT):
     R = {}
     cs = merge(_load(os.path.join(root, "_default", "caption_styles.json")) or {}, _load(os.path.join(root, campaign, "caption_styles.json")) or {}) if campaign != "_default" \
         else (_load(os.path.join(root, "_default", "caption_styles.json")) or {})
-    R["caption_styles"] = _strip(cs.get("styles") or {}); R["title_styles"] = _strip(cs.get("title_styles") or {}); R["palette"] = cs.get("palette") or {}
+    R["caption_styles"] = _strip(cs.get("styles") or {}); R["palette"] = cs.get("palette") or {}
+    ts = cs.get("title_styles") or {}                     # legacy place of title styles (before 2026-12-23); text_styles.json wins
+    for c in ("_default",) + ((campaign,) if campaign != "_default" else ()):
+        ts = merge(ts, (_load(os.path.join(root, c, "text_styles.json")) or {}).get("title_styles") or {})
+    R["title_styles"] = _strip(ts)
     em = (_load(os.path.join(root, "_default", "emoji_map.json")) or {}).get("keywords", {})
     if campaign != "_default": em = dict(em, **((_load(os.path.join(root, campaign, "emoji_map.json")) or {}).get("keywords", {})))
     R["emoji_map"] = em
-    R["fonts"] = [{k: f[k] for k in ("family", "file", "licence", "ass_family", "weight", "repo_file") if k in f} for f in (_load(os.path.join(root, "_default", "fonts.json")) or {}).get("fonts", [])]
+    R["fonts"] = [{k: f[k] for k in ("id", "family", "typo_family", "aliases", "file", "licence", "ass_family", "weight", "repo_file") if k in f}
+                  for f in (_load(os.path.join(root, "_default", "fonts.json")) or {}).get("fonts", [])]
     try:
         from . import titles as TT
         R["titles"] = TT.lexicon(campaign, root)
@@ -346,7 +373,7 @@ def registry(campaign, root=ROOT):
         for k in ("font", "size", "case", "max_words", "highlight", "colours", "animation"):
             if k not in s: raise SpecError(f"caption style '{n}': missing '{k}'")
         if s["case"] not in ("upper", "lower", "sentence", "asis"): raise SpecError(f"caption style '{n}': case {s['case']!r}")
-        if s["highlight"] not in ("word", "fill", "box", "none"): raise SpecError(f"caption style '{n}': highlight {s['highlight']!r}")
+        if s["highlight"] not in ("word", "fill", "box", "wordbox", "none"): raise SpecError(f"caption style '{n}': highlight {s['highlight']!r}")
         if s["animation"] not in ("none", "pop", "bounce", "fade", "karaoke"): raise SpecError(f"caption style '{n}': animation {s['animation']!r}")
         for ck, cv in s["colours"].items():
             if cv not in R["palette"]: raise SpecError(f"caption style '{n}': colour {ck}={cv!r} not in the palette")
@@ -433,6 +460,12 @@ def main(a):
             try: resolve(a[1], ft)
             except SpecError as ex: print(f"[{ft or 'any'}] {ex}"); bad += 1
         print("OK" if not bad else f"{bad} invalid"); return 1 if bad else 0
+    if a[:1] == ["styles"]:
+        R = registry(a[1] if len(a) > 1 else "_default")
+        print("title styles:   " + " ".join(sorted(R["title_styles"]))); print("caption styles: " + " ".join(sorted(R["caption_styles"]))); return 0
+    if a[:1] == ["fonts"]:
+        for f in FL.load(): print(f"{f['id']:30s} {f.get('category', ''):12s} {f['family']:30s} {f['licence']}")
+        return 0
     if a[:1] == ["keys"]:
         for p, v in flat_keys(_strip(default_spec())): print(f"{p}\t{_kind(v)}\t{json.dumps(v, ensure_ascii=False)}")
         return 0

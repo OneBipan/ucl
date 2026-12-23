@@ -61,6 +61,7 @@ jobs:
             framing
             bulk
             presets
+            fonts
       - name: Regression tests (framing corpus + router + bulk units, stdlib only)
         run: |
           python3 -m unittest discover -s framing/tests -t . -v 2>&1 | tail -25
@@ -344,10 +345,10 @@ jobs:
           mkdir -p ~/sp-weights; [ -s ~/sp-weights/screenparser.pt ] || curl -fsSL --retry 3 -o ~/sp-weights/screenparser.pt "https://huggingface.co/docling-project/ScreenParser/resolve/$SP_REV/best.pt"
           echo "$SP_SHA256  $HOME/sp-weights/screenparser.pt" | sha256sum -c -
           echo "screenparser_install $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"
-      - name: Install caption fonts (open licence, sha256-pinned; a failure falls back to the engine font with a warning)
+      - name: Install title + caption fonts from the checkout (fonts/, OFL/Apache, sha256-pinned; no download; a failure falls back with a warning)
         run: |
           t0=$(date +%s)
-          python3 -m bulk.fonts "$RUNNER_TEMP/engine/fonts" "$OUT/logs/fonts.json" --cache ~/ucl-fonts || echo "::warning::caption font install step failed; engine font only"
+          python3 -m bulk.fonts "$RUNNER_TEMP/engine/fonts" "$OUT/logs/fonts.json" || echo "::warning::font install step failed; engine font / DejaVu fallback only"
           echo "fonts $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"
       - name: Resolve campaign spec (once per job; sha256 logged)
         env:

@@ -20,9 +20,10 @@ sources, slides). Code: `bulk/spec.py` (resolve + validate), `bulk/spec_apply.py
    `captions.enabled=false,captions.style=boxed,framing.zoom.max=1.6`. Lists: `a|b|c` or JSON `["a","b"]`. Whole JSON
    also works: `{"captions": {"enabled": false}}` or `{"framing.zoom.max": 1.6}`. `by_footage` cannot be overridden per run.
 
-Registries resolved with the spec (in `_registry`): caption styles + title styles + palette
-(`presets/_default/caption_styles.json` + `presets/<campaign>/caption_styles.json`), keyword emoji map
-(`presets/_default/emoji_map.json` + campaign file), fonts (`presets/_default/fonts.json`).
+Registries resolved with the spec (in `_registry`): caption styles + palette (`presets/_default/caption_styles.json` +
+`presets/<campaign>/caption_styles.json`), title styles (`presets/_default/text_styles.json` + `presets/<campaign>/text_styles.json`),
+keyword emoji map (`presets/_default/emoji_map.json` + campaign file), fonts (`presets/_default/fonts.json`, files in `fonts/`).
+See "Fonts and text styles" below for every id.
 
 `python -m bulk.spec resolve <campaign> <footage_type|any> [--overrides S | --overrides-env VAR] [--out spec.json]` prints
 (or writes) the resolved spec; `_meta` holds the layers used, the overrides and `sha256` (of everything but `_meta`).
@@ -111,8 +112,8 @@ Reader = module that reads the key. RESERVED = documented, not built: when switc
 | `captions.emoji.source` | string one of keywords, llm_tag, none | `"keywords"` | keywords (emoji_map.json) / llm_tag (planner's tags only) / none | spec_apply |
 | `captions.highlight.word` | string | `"style"` | spoken-word colour: style / palette name (registry styles) | caption_styles |
 | `captions.highlight.key` | string | `"red"` | key-word (red) colour | caption_styles |
-| `captions.font` | string | `"style"` | style / font family from fonts.json (falls back to engine font if not installed) | caption_styles._font_tag |
-| `captions.weight` | string one of style, regular, medium, semibold, bold, extrabold, black | `"style"` | font weight (\\b) for registry styles | caption_styles._font_tag |
+| `captions.font` | string | `"style"` | style / font id from fonts.json (unknown id = validation error; not installed on the runner -> engine font, listed unhonoured) | caption_styles._cap_font |
+| `captions.weight` | string one of style, regular, medium, semibold, bold, extrabold, black | `"style"` | picks the sibling weight file of the same family when the library has it (else the named file, no faux bold) | caption_styles.font_info |
 | `captions.size` | number range 0..250 | `0` | caption size in px (0 = style) | caption_styles._style |
 | `captions.colour.text` | string | `"style"` | text colour: style / palette name | caption_styles._style |
 | `captions.colour.stroke` | string | `"style"` | stroke (outline) colour: style / palette name | caption_styles._style |
@@ -122,17 +123,17 @@ Reader = module that reads the key. RESERVED = documented, not built: when switc
 | `captions.red_cap` | number range 0..10 | `2` | max red key words per clip | spec_apply |
 | `title.enabled` | bool | `true` | hook title on/off | spec_apply |
 | `title.text_source` | string one of hook, none | `"hook"` | hook (planner headline text) / none | spec_apply |
-| `title.style` | string | `"clean_card"` | title style from title_styles: clean_card (Montserrat Bold, sentence case, white on a dark rounded card), soft_shadow (white, soft shadow, no box), white_box (reference look, black on white card) | spec validation; caption_styles.title_box |
-| `title.font` | string | `"style"` | style / font family from fonts.json; missing on the runner -> DejaVu Sans bold (never the caption font) | caption_styles._title_font |
-| `title.weight` | string one of style, regular, medium, semibold, bold, extrabold, black | `"style"` | font weight | caption_styles._title_font |
+| `title.style` | string | `"clean_card"` | title style id from text_styles.json (list: "Fonts and text styles") | spec validation; caption_styles.title_box |
+| `title.font` | string | `"style"` | style / font id from fonts.json (unknown id = validation error); missing on the runner -> DejaVu Sans bold (never the caption font) | caption_styles._title_font |
+| `title.weight` | string one of style, regular, medium, semibold, bold, extrabold, black | `"style"` | picks the sibling weight file of the same family when the library has it | caption_styles.font_info |
 | `title.size` | number range 0..200 | `0` | title size px (0 = style; shrinks for 3 lines / long text, never overflows) | caption_styles._title_lines |
-| `title.case` | string one of style, as_is, upper, sentence, title | `"style"` | style / as_is / upper / sentence / title; sentence and title keep known names (titles.json entities, screen words) | spec_apply -> titles.recase |
+| `title.case` | string one of style, as_is, upper, lower, sentence, title | `"style"` | style / as_is / upper / sentence / title; sentence and title keep known names (titles.json entities, screen words) | spec_apply -> titles.recase |
 | `title.colour.text` | string | `"style"` | text colour: style / palette name | caption_styles.title_style |
 | `title.colour.box` | string | `"style"` | card colour: style / palette name | caption_styles.title_style |
 | `title.colour.stroke` | string | `"style"` | stroke colour: style / palette name | caption_styles.title_style |
 | `title.stroke_px` | number range -1..20 | `-1` | stroke px (-1 = style) | caption_styles.title_box |
 | `title.background` | string one of style, card, shadow, outline, none | `"style"` | card (solid rounded box) / shadow (soft drop shadow) / outline / none | caption_styles.title_box |
-| `title.highlight.words` | string one of style, none, numbers, concrete | `"style"` | words drawn in the highlight colour: none / numbers / concrete (names + numbers) | caption_styles.title_box |
+| `title.highlight.words` | string one of style, none, numbers, concrete, longest, last_word | `"style"` | words drawn in the highlight colour: none / numbers / concrete (names + numbers; caps text: numbers else longest) / longest (longest non-stopword) / last_word | caption_styles.title_box |
 | `title.highlight.colour` | string | `"style"` | highlight colour: style / palette name | caption_styles.title_style |
 | `title.distinct_from_captions` | bool | `true` | validation error when title and captions resolve to the same font (owner rule 2026-12-23) | spec.check_resolved |
 | `title.rules.max_chars` | number range 10..120 | `60` | title gate: max characters | titles.evaluate |
@@ -212,15 +213,149 @@ Reader = module that reads the key. RESERVED = documented, not built: when switc
 
 ### Caption style entry (`caption_styles.json` -> `styles.<name>`)
 
-`font` (engine or a fonts.json family), `size` (css px), `case` (upper/lower/sentence/asis), `max_words`, `max_chars`,
-`highlight` (word/fill/box/none), `colours` {text, highlight, key, outline} as palette names, `outline_px`, `shadow_y`,
-`shadow_blur`, `box` (null or {colour, alpha, pad}: opaque box behind the page), `animation` (none/pop/bounce/fade/karaoke),
+`font` (engine or a fonts.json id), `size` (css px; the page shrinks to `max_width_px`, default 940, measured with the
+real font), `case` (upper/lower/sentence/asis), `max_words`, `max_chars`, `highlight` (word/fill/box/wordbox/none),
+`colours` {text, highlight, key, outline, box_text} as palette names, `outline_px`, `shadow_y`, `shadow_blur` (only with
+an outline; libass would blur the fill), `box` (null or {colour, alpha, pad}: opaque box behind the page), `plate`
+({colour, alpha, radius, pad_x, pad_y}: rounded plate behind the page), `animation` (none/pop/bounce/fade/karaoke),
 `pop` [start%, peak%, ms], `emoji` (inline_png/none), `position` (hint), `engine: true` = drawn by the engine's gfx_ass
-(seam_highlight; only y, red words and the emoji map are honoured). Built in: seam_highlight, karaoke_pop, boxed,
-clean_white, bold_box_pop, minimal_lower, comic_bangers. Fonts: Montserrat Bold (title, vendored in fonts/), Montserrat ExtraBold, Poppins Black, Anton, Bangers,
-Inter (SIL OFL 1.1, sha256-pinned, installed by `python -m bulk.fonts` into the engine fonts dir = libass fontsdir).
+(seam_highlight; only y, red words and the emoji map are honoured). Ids: see "Fonts and text styles".
 Emoji: libass has no colour emoji, so caption and title emoji are PNG overlays (engine `emoji.png`), title emoji sit in
 spaces reserved at the end of the title's last line.
+
+
+## Fonts and text styles (2026-12-23)
+
+The owner picks the look per campaign (`presets/<campaign>/campaign.json`) or per run (bulk.yml input `overrides`).
+Previews (real render path, c5 zoom-to-focus stand-in frame): `docs/style_library/title_styles_sheet.jpg`,
+`docs/style_library/caption_styles_sheet.jpg`, `docs/style_library/fonts_sheet.jpg`.
+
+### Override syntax
+
+| what | per run (`overrides`) | campaign.json |
+|---|---|---|
+| title style | `title.style=mrbeast` | `"title": {"style": "mrbeast"}` |
+| caption style | `captions.style=word_box` (tjr: also `captions.enabled=true`) | `"captions": {"enabled": true, "style": "word_box"}` |
+| font on any style | `title.font=anton`, `captions.font=bebas_neue` | `"title": {"font": "anton"}` |
+| weight (sibling file) | `title.weight=black` | `"title": {"weight": "black"}` |
+| size (em px, 0 = style) | `title.size=60`, `captions.size=90` | `"captions": {"size": 90}` |
+| colours (palette names) | `title.colour.text=yellow`, `title.colour.box=navy`, `title.colour.stroke=black`, `title.highlight.colour=red`, `captions.colour.text=white`, `captions.colour.stroke=black`, `captions.highlight.word=green` | same keys nested |
+| highlight words (title) | `title.highlight.words=longest` | |
+| case | `title.case=upper`, `captions.case=lower` | |
+| background | `title.background=card` (or shadow, outline, none), `captions.background=none` (or box) | |
+| allow same family | `title.distinct_from_captions=false` | |
+
+Example: `overrides = title.style=punchy_caps,title.font=bebas_neue,captions.enabled=true,captions.style=word_box,captions.highlight.word=yellow`.
+Unknown style or font id -> validation error before the render (with a did-you-mean). Font ids also accept the family
+spelling (`Inter Black`) and a bare family id (`inter` = its default weight). Swapping a condensed font (anton,
+bebas_neue, barlow_condensed_*, instrument_serif) onto a style sized for a wide font keeps the style size: raise `title.size`.
+CLI: `python -m bulk.spec styles [campaign]`, `python -m bulk.spec fonts`.
+
+Palette: yellow, green, red, white, black, cyan, pink, orange, purple, ink, grey, lime, blue, cream, navy, mint, coral.
+
+### Title styles (20, `presets/_default/text_styles.json`)
+
+| id | font | look |
+|---|---|---|
+| `clean_card` | `montserrat_bold` | default 2026-12-23: clean bold sans, sentence case, white on a dark rounded card |
+| `soft_shadow` | `montserrat_bold` | white bold sans, no box, soft dark shadow + thin outline |
+| `white_box` | `montserrat_bold` | reference look (observed 7/7): white rounded box, black sentence-case text |
+| `tiktok_stroke` | `poppins_extrabold` | TikTok look: white, thick black stroke, no box |
+| `punchy_caps` | `anton` | uppercase condensed impact, black stroke, the longest word in yellow |
+| `mrbeast` | `archivo_black` | MrBeast-style: heavy caps, very thick black stroke, hard shadow, names / numbers in yellow |
+| `yellow_keyword` | `inter_black` | clean sentence case, one keyword pops in yellow |
+| `two_tone` | `bebas_neue` | gradient-ish two-tone: tall caps, line 1 white, line 2 yellow |
+| `lowercase_clean` | `outfit_bold` | all lowercase, no stroke, soft shadow (calm, modern) |
+| `minimal` | `dm_sans_bold` | minimal: small sentence case, hairline shadow, no box |
+| `editorial_serif` | `dm_serif_display` | editorial serif on a dark card (news / story clips) |
+| `serif_light` | `instrument_serif` | tall editorial serif on a cream card, names in coral |
+| `fraunces_bold` | `fraunces_black` | soft heavy serif, white with shadow, names in yellow |
+| `marker_note` | `permanent_marker` | hand-written marker on a yellow sticky-note card |
+| `comic_burst` | `bangers` | comic caps: yellow with thick black outline, names in white |
+| `outline_card` | `sora_extrabold` | white card with a thick black border, black text (sticker look) |
+| `news_bar` | `barlow_condensed_black` | breaking-news bar: condensed caps, white on red, square corners |
+| `podcast_lower` | `manrope_extrabold` | podcast / interview: sentence case on a translucent dark card |
+| `terminal` | `jetbrains_mono_extrabold` | mono terminal: lime lowercase on black (tech / coding clips) |
+| `rounded_pop` | `fredoka_bold` | rounded friendly font on a purple pill card, names in yellow |
+
+### Caption styles (22, `presets/_default/caption_styles.json`)
+
+| id | font | look |
+|---|---|---|
+| `seam_highlight` | `engine` | engine default, drawn by gfx_ass itself (pages of 3, spoken word yellow, red key words, one inline emoji, dark plate). Honoured from the spec: position (y), red words, emoji map. Not honoured: font, case, words_per_page, animation, highlight colour. |
+| `karaoke_pop` | `engine` |  |
+| `boxed` | `engine` |  |
+| `clean_white` | `plus_jakarta_sans_extrabold` | sentence case, white text, black outline, soft shadow; no highlight |
+| `bold_box_pop` | `poppins_black` | upper case, the spoken word sits in a thick coloured outline box and pops |
+| `minimal_lower` | `inter_bold` | small sentence-case lower third on a translucent dark plate |
+| `comic_bangers` | `bangers` | playful gameplay / IRL look: Bangers, yellow spoken word, bounce |
+| `tiktok_white` | `poppins_extrabold` | TikTok classic: sentence case, white, thick black stroke, no highlight |
+| `yellow_pop` | `archivo_black` | uppercase, spoken word yellow and pops (keyword pop) |
+| `word_box` | `outfit_black` | box per word: the spoken word sits on a green rounded box, white caps |
+| `karaoke_fill` | `nunito_black` | karaoke fill: words turn cyan as they are spoken |
+| `reveal_two_tone` | `inter_extrabold` | two-tone reveal: upcoming words grey, spoken words white (sentence case) |
+| `mrbeast_caps` | `luckiest_guy` | MrBeast-style: chunky caps, very thick black stroke, spoken word green, bounce |
+| `podcast_sub` | `plus_jakarta_sans_bold` | podcast subtitle: small sentence case on a dark translucent rounded plate, no highlight |
+| `lowercase_soft` | `fredoka_semibold` | lowercase, hairline dark stroke, soft blurred shadow (calm vlog look) |
+| `minimal_clean` | `sora_bold` | minimal: sentence case, hairline stroke, no box, no highlight |
+| `impact_yellow` | `anton` | tall condensed impact caps, spoken word yellow |
+| `bebas_cyan` | `bebas_neue` | Bebas tall caps, spoken word cyan |
+| `marker_pop` | `permanent_marker` | hand-written marker caps, spoken word yellow |
+| `serif_quote` | `dm_serif_display` | editorial serif sentence case, cream text, soft shadow, spoken word yellow |
+| `plate_highlight` | `inter_black` | modern seam_highlight: heavy caps on a dark rounded plate, spoken word yellow |
+| `terminal_type` | `jetbrains_mono_bold` | mono lowercase, lime spoken word on a black plate (tech clips) |
+
+### Fonts (42 files, 26 families, 6.6 MB, `presets/_default/fonts.json`, files `fonts/`, licences `fonts/licenses/`)
+
+| id | family | category | licence |
+|---|---|---|---|
+| `montserrat_bold` | Montserrat Bold | clean_sans | OFL-1.1 |
+| `montserrat_extrabold` | Montserrat ExtraBold | clean_sans | OFL-1.1 |
+| `montserrat_black` | Montserrat Black | clean_sans | OFL-1.1 |
+| `inter_bold` | Inter Bold | clean_sans | OFL-1.1 |
+| `inter_extrabold` | Inter ExtraBold | clean_sans | OFL-1.1 |
+| `inter_black` | Inter Black | clean_sans | OFL-1.1 |
+| `poppins_bold` | Poppins Bold | clean_sans | OFL-1.1 |
+| `poppins_extrabold` | Poppins ExtraBold | clean_sans | OFL-1.1 |
+| `poppins_black` | Poppins Black | clean_sans | OFL-1.1 |
+| `dm_sans_bold` | DM Sans Bold | clean_sans | OFL-1.1 |
+| `dm_sans_black` | DM Sans Black | clean_sans | OFL-1.1 |
+| `manrope_bold` | Manrope Bold | clean_sans | OFL-1.1 |
+| `manrope_extrabold` | Manrope ExtraBold | clean_sans | OFL-1.1 |
+| `plus_jakarta_sans_bold` | Plus Jakarta Sans Bold | clean_sans | OFL-1.1 |
+| `plus_jakarta_sans_extrabold` | Plus Jakarta Sans ExtraBold | clean_sans | OFL-1.1 |
+| `outfit_bold` | Outfit Bold | clean_sans | OFL-1.1 |
+| `outfit_black` | Outfit Black | clean_sans | OFL-1.1 |
+| `sora_bold` | Sora Bold | clean_sans | OFL-1.1 |
+| `sora_extrabold` | Sora ExtraBold | clean_sans | OFL-1.1 |
+| `anton` | Anton | display | OFL-1.1 |
+| `bebas_neue` | Bebas Neue | display | OFL-1.1 |
+| `oswald` | Oswald | display | OFL-1.1 |
+| `archivo_black` | Archivo Black | display | OFL-1.1 |
+| `bricolage_grotesque` | Bricolage Grotesque | display | OFL-1.1 |
+| `barlow_condensed_bold` | Barlow Condensed Bold | display | OFL-1.1 |
+| `barlow_condensed_black` | Barlow Condensed Black | display | OFL-1.1 |
+| `nunito_extrabold` | Nunito ExtraBold | rounded | OFL-1.1 |
+| `nunito_black` | Nunito Black | rounded | OFL-1.1 |
+| `fredoka_semibold` | Fredoka SemiBold | rounded | OFL-1.1 |
+| `fredoka_bold` | Fredoka Bold | rounded | OFL-1.1 |
+| `baloo_2` | Baloo 2 | rounded | OFL-1.1 |
+| `instrument_serif` | Instrument Serif | serif | OFL-1.1 |
+| `dm_serif_display` | DM Serif Display | serif | OFL-1.1 |
+| `fraunces_bold` | Fraunces Bold | serif | OFL-1.1 |
+| `fraunces_black` | Fraunces Black | serif | OFL-1.1 |
+| `permanent_marker` | Permanent Marker | handwritten | Apache-2.0 |
+| `caveat_brush` | Caveat Brush | handwritten | OFL-1.1 |
+| `kalam` | Kalam | handwritten | OFL-1.1 |
+| `bangers` | Bangers | comic | OFL-1.1 |
+| `luckiest_guy` | Luckiest Guy | comic | Apache-2.0 |
+| `jetbrains_mono_bold` | JetBrains Mono Bold | mono | OFL-1.1 |
+| `jetbrains_mono_extrabold` | JetBrains Mono ExtraBold | mono | OFL-1.1 |
+
+Variable Google fonts were cut to static weights with fontTools (`fonts/tools/build_fonts.py`; each entry's `made`
+names the axes). OFL fonts that reserve their name are used only unmodified (Playfair Display was left out for that
+reason; Instrument Serif instead). libass selects each file by `\fn<ass_family>\b<weight>`; checked 2026-12-23 with
+the libass fontselect log for every font and every style (no fallback).
 
 ## On-screen switches (2026-12-23: nothing is permanent)
 
@@ -255,10 +390,11 @@ means "shown captions must be exact" and does not require captions).
 
 ## Title vs captions style (2026-12-23)
 
-Title and captions never share a font: validation fails when they resolve to the same family
-(`title.distinct_from_captions`). Defaults: title = `clean_card` (Montserrat Bold, sentence case, white on a dark rounded
-card, ASS vector card + text on its own layers); captions = the campaign's caption style (tjr: engine `seam_highlight`,
-heavy caps karaoke in The Bold Font). Montserrat Bold is vendored in the repo (`fonts/Montserrat-Bold.ttf` + OFL text) and
+Title and captions never share a typeface family: validation fails when they resolve to the same family (Montserrat
+Bold vs Montserrat Black counts as the same; `title.distinct_from_captions=false` lifts it). Defaults: title = `clean_card`
+(montserrat_bold, sentence case, white on a dark rounded card, ASS vector card + text on its own layers); captions = the
+campaign's caption style (tjr: captions OFF by default since 2026-12-23; when switched on, engine `seam_highlight`, heavy
+caps karaoke in The Bold Font, unless `captions.style` says otherwise). Every font is vendored in the repo (`fonts/`) and
 installed by `bulk.fonts` from the checkout (no download); a missing title font falls back to DejaVu Sans bold (system),
 listed in spec_unhonoured, never the caption font. Every look key (`font`, `weight`, `size`, `case`, `colour.*`,
 `stroke_px`, `background`, `highlight.*`) exists for both `title.` and `captions.` (engine caption style: listed unhonoured).
@@ -284,8 +420,10 @@ and the agent: `python -m bulk.titles prompt --campaign tjr`, `python -m bulk.ti
 
 ## How to add a new feature or style
 
-- Caption style: add an entry to `presets/_default/caption_styles.json` (generic) or the campaign file; colours from the
-  palette; a new font also needs a fonts.json entry (OFL, sha256). Test: `bulk/tests/test_spec_apply.py` Styles.
+- Caption style: add an entry to `presets/_default/caption_styles.json` (generic) or the campaign file; title style:
+  `presets/_default/text_styles.json` or `presets/<campaign>/text_styles.json`; colours from the palette; a new font =
+  the TTF + licence in `fonts/` and a fonts.json entry (OFL/Apache, sha256, id, ass_family, weight; see fonts/README.md).
+  Tests: `bulk/tests/test_style_library.py` (every id resolves, every font file + licence present).
 - Graphic: a function `fn(g, G, W) -> [ass lines]` in `bulk/caption_styles.py` `GRAPHICS` (+ `GRAPHIC_OVERLAYS` for
   PNGs), registered with the engine by render_bridge; a spec section `<feature>: {enabled, ...}` in
   `_default/campaign.json`; the plan edit in `spec_apply.apply`.

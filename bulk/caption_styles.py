@@ -13,6 +13,7 @@ quote line under it, and a big coloured number pop at the payoff. So:
   caption  karaoke_pop common clipper speech style, kept as an option (NOT observed in this set)
 """
 import json, os, re
+from . import fontlib as FL
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _REG = {}            # registry in use: caption_styles, title_styles, palette, emoji_map (configure() or presets/_default)
@@ -22,13 +23,16 @@ MISSING_FONTS = set()
 
 def _default_registry():
     with open(os.path.join(REPO, "presets", "_default", "caption_styles.json"), encoding="utf-8") as f: cs = json.load(f)
+    try:
+        with open(os.path.join(REPO, "presets", "_default", "text_styles.json"), encoding="utf-8") as f: ts = json.load(f).get("title_styles", {})
+    except FileNotFoundError: ts = {}
     with open(os.path.join(REPO, "presets", "_default", "emoji_map.json"), encoding="utf-8") as f: em = json.load(f)
     strip = lambda d: {k: v for k, v in d.items() if not k.startswith("_")}
     try:
         with open(os.path.join(REPO, "presets", "_default", "fonts.json"), encoding="utf-8") as f: fo = json.load(f).get("fonts", [])
     except Exception: fo = []
     return {"caption_styles": {k: strip(v) for k, v in cs["styles"].items() if not k.startswith("_")},
-            "title_styles": {k: strip(v) for k, v in cs.get("title_styles", {}).items() if not k.startswith("_")},
+            "title_styles": {k: strip(v) for k, v in dict(cs.get("title_styles", {}), **ts).items() if not k.startswith("_")},
             "palette": cs["palette"], "emoji_map": em["keywords"], "fonts": fo}
 
 
@@ -132,14 +136,27 @@ WEIGHTS = {"regular": 400, "medium": 500, "semibold": 600, "bold": 700, "extrabo
 FALLBACK_FAMILY = "DejaVu Sans"      # system font on ubuntu runners (fontconfig dependency); used when a title font is missing
 
 
-def font_info(family):
-    """Manifest entry of a family (presets/_default/fonts.json) or {}."""
-    return next((f for f in (_REG.get("fonts") or []) if f.get("family") == family), {})
+def font_info(name, weight=None):
+    """Registry entry (presets/_default/fonts.json) of a font id / alias / family, or {}. weight (css name or number) picks
+    the sibling file of the same typeface family with that weight when the library has it (title.weight=black on
+    montserrat_bold -> montserrat_black); otherwise the named file stays (no faux bold)."""
+    fi = FL.resolve(name, _REG.get("fonts")) or {}
+    w = WEIGHTS.get(weight) if isinstance(weight, str) else weight
+    if fi and w and int(w) != int(fi.get("weight") or 0):
+        sib = next((f for f in (_REG.get("fonts") or []) if f.get("typo_family") and f.get("typo_family") == fi.get("typo_family")
+                    and int(f.get("weight") or 0) == int(w)), None)
+        if sib: return sib
+    return fi
+
+
+def font_ok(name):
+    """Installed on this runner (FONTS_OK holds ids or families, any spelling)."""
+    return bool(FONTS_OK) and FL.installed(name, FONTS_OK, _REG.get("fonts"))
 
 
 def font_file(G, family):
-    """Path of the font file of a family (engine fonts dir where bulk.fonts installs, else the repo's vendored copy)."""
-    fi = font_info(family)
+    """Path of the font file of a font id / family (engine fonts dir where bulk.fonts installs, else the repo's copy)."""
+    fi = family if isinstance(family, dict) else font_info(family)
     if not fi: return None
     dirs = [os.path.join(os.path.dirname(getattr(G, "FONT", "") or ""), ""), os.path.join(REPO, "fonts")]
     for d in dirs:
@@ -154,12 +171,60 @@ def _wtag(weight):
 
 
 def _font_tag(G, sp):
-    f = sp.get("font") or "engine"
-    if f == "engine": return _wtag(sp.get("weight")) if sp.get("weight") not in (None, "style") else ""
-    if f in FONTS_OK:
-        fi = font_info(f); w = sp.get("weight") if sp.get("weight") not in (None, "style") else fi.get("weight")
-        return f"\\fn{fi.get('ass_family', f)}" + _wtag(w)
-    MISSING_FONTS.add(f); return ""
+    return _cap_font(G, sp)[0]
+
+
+def _cap_font(G, sp):
+    """-> (ass tag for font + weight, font file, libass size ratio or None = engine G.fs). A caption font that is not
+    installed falls back to the engine font (listed in spec_unhonoured)."""
+    f = sp.get("font") or "engine"; w = sp.get("weight") if sp.get("weight") not in (None, "style", "font") else None
+    if f != "engine":
+        fi = font_info(f, w)
+        if fi and font_ok(fi.get("id") or f):
+            path = font_file(G, fi)
+            return f"\\fn{fi.get('ass_family', f)}" + _wtag(fi.get("weight")), path, (_metric_ratio(path) if path else None)
+        MISSING_FONTS.add(f)
+    return (_wtag(w) if w else ""), getattr(G, "FONT", None), None
+
+
+def _fs(G, size, ratio):
+    return round(size * ratio, 1) if ratio else G.fs(size)
+
+
+def _vmetrics(path):
+    """(winAscent, winDescent, capHeight, unitsPerEm) of a TrueType file (struct, no fontTools) or None."""
+    import struct
+    if not path: return None
+    if path in _VM: return _VM[path]
+    try:
+        with open(path, "rb") as f: b = f.read()
+        n = struct.unpack(">H", b[4:6])[0]; tab = {}
+        for i in range(n):
+            tag, _, off, ln = struct.unpack(">4sIII", b[12 + 16 * i: 28 + 16 * i]); tab[tag] = off
+        upm = struct.unpack(">H", b[tab[b"head"] + 18: tab[b"head"] + 20])[0]; o = tab[b"OS/2"]
+        ver = struct.unpack(">H", b[o: o + 2])[0]; wa, wd = struct.unpack(">HH", b[o + 74: o + 78])
+        cap = struct.unpack(">h", b[o + 88: o + 90])[0] if ver >= 2 else int(upm * 0.7)
+        _VM[path] = (wa, wd, cap or int(upm * 0.7), upm)
+    except Exception: _VM[path] = None
+    return _VM[path]
+
+
+_VM = {}
+
+
+def _ink(path, size, lower=False):
+    """Vertical ink band of a line drawn with \\an5 at y=0, in px: (top, bottom) of caps (+ descenders when lower).
+    libass centres the win ascent + descent box on y, so the baseline sits at -h/2 + winAscent (scaled)."""
+    m = _vmetrics(path)
+    if not m: return (-size * 0.36, size * (0.36 if not lower else 0.52))
+    wa, wd, cap, upm = m; h = (wa + wd) / upm * size; base = -h / 2 + wa / upm * size
+    return (base - cap / upm * size, base + (0.21 * size if lower else 0))
+
+
+def vshift(path, size, lower=False):
+    """y offset that puts the ink centre (caps, or caps + descenders) on the requested y (0 when the metrics are unknown)."""
+    if not _vmetrics(path): return 0
+    t, b = _ink(path, size, lower); return -round((t + b) / 2)
 
 
 def _text_w(G, txt, size):
@@ -167,56 +232,89 @@ def _text_w(G, txt, size):
     except Exception: return len(txt) * size * 0.55
 
 
+def _fit_size(G, sp, txt, path, ratio, room):
+    """Caption css size for one page: the style size, shrunk until the measured line (real font, + stroke, + 8 % pop
+    headroom) fits `room` px. Engine font (ratio None): the legacy character rule, unchanged."""
+    size = int(sp["size"])
+    if not ratio:
+        up = sp["case"] == "upper"; return min(size, int(1150 * (1.0 if up else 1.25)) // max(1, len(txt)))
+    pop = 1.08 if sp.get("animation") in ("pop", "karaoke", "bounce") else 1.0
+    while size > 24 and (_measure(G, path, txt, size) * pop + sp.get("outline_px", 0)) > room: size -= 2
+    return size
+
+
 def draw(cap, dur, hide=(), W=1080, emoji_png=None, style=None):
     G = _g(); name = style or cap.get("ucl_style"); sp = _style(name, cap); col = sp["colours"]
-    y = cap.get("y", 760); hl = PALETTE.get(col.get("highlight") or "yellow", PALETTE["yellow"])
+    y0 = cap.get("y", 760); hl = PALETTE.get(col.get("highlight") or "yellow", PALETTE["yellow"])
     keyc = PALETTE.get(col.get("key") or "red", PALETTE["red"]); txtc = PALETTE.get(col.get("text") or "white", PALETTE["white"])
-    outc = PALETTE.get(col.get("outline") or "black", PALETTE["black"])
+    outc = PALETTE.get(col.get("outline") or "black", PALETTE["black"]); boxtc = PALETTE.get(col.get("box_text") or col.get("text") or "white", PALETTE["white"])
     key = {x.upper() for x in (cap.get("red") or [])}; lines, ems = [], []
-    up = sp["case"] == "upper"; anim = sp["animation"]; mode = sp["highlight"]; fn = _font_tag(G, sp)
+    anim = sp["animation"]; mode = sp["highlight"]; fn, path, ratio = _cap_font(G, sp)
+    lower = sp["case"] != "upper"
     emo_on = ((cap.get("ucl") or {}).get("emoji") or {}).get("enabled", False) and sp.get("emoji") != "none"
     emo_map = {str(k).upper(): v for k, v in (cap.get("emoji") or {}).items()}
+    pl = sp.get("plate")
     for p in _pages(cap, dur, sp):
-        ks = _case([_clean(w["w"]) for w in p["ws"]], sp["case"])
-        chars = len(" ".join(ks)); size = min(sp["size"], int(1150 * (1.0 if up else 1.25)) // max(1, chars))
+        ks = _case([_clean(w["w"]) for w in p["ws"]], sp["case"]); line = " ".join(ks)
         emo = None
         if emo_on and emoji_png:
             emo = next((emo_map[k.upper()] for k in ks if k.upper() in emo_map), None) or (pick_emoji(ks, limit=1) or [None])[0]
+        room = int(sp.get("max_width_px", 940)) - (2 * int((pl or {}).get("pad_x", 0))) - (int(sp["size"] * 1.2) if emo else 0)
+        size = _fit_size(G, sp, line, path, ratio, room); fsz = _fs(G, size, ratio)
+        y = y0 + (vshift(path, size, lower) if ratio else 0)
+        tw = _measure(G, path, line, size) if ratio else _text_w(G, line, size)
         if sp.get("box"):
             s, e = _clip_hide(p["s"] - 0.04, p["e"] - 0.04, hide)
             if e - s < 0.01: continue
             bx = sp["box"]; bc = PALETTE.get(bx.get("colour", "white"), PALETTE["white"]); al = bx.get("alpha", "&H00&")
             fad = "\\fad(60,0)" if anim == "fade" else ""
-            lines.append(f"Dialogue: 2,{G.T(s)},{G.T(e)},CapBox,,0,0,0,,{{\\an5\\pos({W // 2},{y})\\fs{G.fs(size)}{fn}\\c{txtc}\\3c{bc}\\3a{al}\\bord{bx.get('pad', 16)}{fad}}}"
-                         + G.esc(" ".join(ks)))
+            lines.append(f"Dialogue: 2,{G.T(s)},{G.T(e)},CapBox,,0,0,0,,{{\\an5\\pos({W // 2},{y})\\fs{fsz}{fn}\\c{txtc}\\3c{bc}\\3a{al}\\bord{bx.get('pad', 16)}{fad}}}"
+                         + G.esc(line))
             if emo:
-                eb = int(size * 1.1); tw = _text_w(G, " ".join(ks), size)
-                ems.append({"png": emoji_png(emo), "x": int(W / 2 + tw / 2 + 24), "y": int(y - eb / 2), "size": eb, "t0": round(s, 3), "t1": round(e, 3)})
+                eb = int(size * 1.1)
+                ems.append({"png": emoji_png(emo), "x": int(W / 2 + tw / 2 + 24), "y": int(y0 - eb / 2), "size": eb, "t0": round(s, 3), "t1": round(e, 3)})
             continue
+        ink = _ink(path if ratio else None, size, lower)            # ink band around y0 (after vshift the ink is centred on y0)
+        ih = ink[1] - ink[0]
+        if pl:                                                       # rounded plate behind the whole page
+            s, e = _clip_hide(p["s"] - 0.04, p["e"] - 0.04, hide)
+            if e - s >= 0.01:
+                px, py = int(pl.get("pad_x", 24)), int(pl.get("pad_y", 12)); ew = (int(size * 1.15) + 8) if emo else 0
+                bw, bh = int(tw + ew + 2 * px), int(ih + 2 * py)
+                lines.append(f"Dialogue: 1,{G.T(s)},{G.T(e)},Cap,,0,0,0,,{{\\an7\\pos({int(W / 2 - tw / 2 - px)},{int(y0 - bh / 2)})\\p1\\bord0\\shad0"
+                             f"\\c{PALETTE.get(pl.get('colour', 'black'), PALETTE['black'])}\\1a{pl.get('alpha', '&H40&')}}}" + _rounded(bw, bh, pl.get("radius", 20)) + "{\\p0}")
+        x_line = W / 2 - tw / 2
         for i, w in enumerate(p["ws"]):
             s = (p["s"] if i == 0 else w["s"]) - 0.04
             e = (p["ws"][i + 1]["s"] if i + 1 < len(p["ws"]) else p["e"]) - 0.04
             s, e = _clip_hide(s, e, hide)
             if e - s < 0.01: continue
+            if mode == "wordbox":                                    # coloured rounded box behind the spoken word
+                pre = _measure(G, path, " ".join(ks[:i]) + " ", size) if i else 0.0; ww = _measure(G, path, ks[i], size)
+                bpx, bpy = int(size * 0.16), int(size * 0.12)
+                bw, bh = int(ww + 2 * bpx), int(ih + 2 * bpy)
+                lines.append(f"Dialogue: 1,{G.T(s)},{G.T(e)},Cap,,0,0,0,,{{\\an7\\pos({int(x_line + pre - bpx)},{int(y0 - bh / 2)})\\p1\\bord0\\shad0\\c{hl}\\1a&H00&}}"
+                             + _rounded(bw, bh, int(size * 0.18)) + "{\\p0}")
             parts = []
             for j, k in enumerate(ks):
                 on = (j <= i) if (mode == "fill" or anim == "karaoke") else (j == i and mode != "none")
                 c = keyc if k.upper() in key else (hl if on and mode in ("word", "fill") else txtc)
                 tag = f"{{\\c{c}}}"
                 if mode == "box" and j == i: tag = f"{{\\c{txtc}\\3c{hl}\\bord{max(6, int(size * 0.16))}}}"
-                if anim in ("pop", "karaoke") and sp.get("pop") and j == i:
+                if mode == "wordbox" and j == i: tag = f"{{\\c{boxtc}\\bord0}}"
+                if anim in ("pop", "karaoke") and sp.get("pop") and j == i and mode != "wordbox":
                     a, b, ms = sp["pop"]
                     tag = tag[:-1] + f"\\fscx{a}\\fscy{a}\\t(0,{ms // 2},\\fscx{b}\\fscy{b})\\t({ms // 2},{ms},\\fscx100\\fscy100)}}"
                 elif anim == "bounce" and j == i:
                     tag = tag[:-1] + "\\fscy100\\t(0,70,\\fscy124)\\t(70,150,\\fscy100)}"
                 parts.append(tag + G.esc(k) + f"{{\\fscx100\\fscy100\\bord{sp['outline_px'] / 2:g}\\3c{outc}}}")
             fad = "\\fad(80,0)" if anim == "fade" and i == 0 else ""
-            blur = f"\\blur{sp['shadow_blur']}" if sp.get("shadow_blur") else ""
-            lines.append(f"Dialogue: 2,{G.T(s)},{G.T(e)},Cap,,0,0,0,,{{\\an5\\pos({W // 2},{y})\\fs{G.fs(size)}{fn}\\bord{sp['outline_px'] / 2:g}\\3c{outc}"
+            blur = f"\\blur{sp['shadow_blur']}" if sp.get("shadow_blur") and sp.get("outline_px", 0) > 0 else ""   # libass blurs the fill when there is no border
+            lines.append(f"Dialogue: 2,{G.T(s)},{G.T(e)},Cap,,0,0,0,,{{\\an5\\pos({W // 2},{y})\\fs{fsz}{fn}\\bord{sp['outline_px'] / 2:g}\\3c{outc}"
                          f"\\shad0\\yshad{sp.get('shadow_y', 0)}\\4c&H000000&\\4a&H40&{blur}{fad}}}{' '.join(parts)}")
             if emo:
-                eb = int(size * 1.1); tw = _text_w(G, " ".join(ks), size)
-                ems.append({"png": emoji_png(emo), "x": int(W / 2 + tw / 2 + 16), "y": int(y - eb / 2), "size": eb, "t0": round(s, 3), "t1": round(e, 3)})
+                eb = int(size * 1.1)
+                ems.append({"png": emoji_png(emo), "x": int(W / 2 + tw / 2 + 16), "y": int(y0 - eb / 2), "size": eb, "t0": round(s, 3), "t1": round(e, 3)})
     return lines, ems
 
 
@@ -233,7 +331,7 @@ BOX_STYLE = "Style: CapBox,{fam},60,&H00000000,&H00000000,&H00FFFFFF,&H00000000,
 
 EMOJI_RX = re.compile(r"[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F\u200D]")
 TITLE_EMOJI_SPACES = 5          # \\h per emoji reserved at the end of the last line, so the card also holds the emoji
-DEFAULT_TITLE_STYLE = {"font": "Montserrat Bold", "weight": "bold", "size": 52, "size_3_lines": 46, "case": "sentence", "max_width_px": 880,
+DEFAULT_TITLE_STYLE = {"font": "montserrat_bold", "weight": None, "size": 52, "size_3_lines": 46, "case": "sentence", "max_width_px": 880,
                        "colours": {"text": "white", "box": "ink", "stroke": "black", "highlight": "yellow"}, "background": "card",
                        "box_alpha": "&H1A&", "radius": 24, "pad_x": 30, "pad_y": 18, "stroke_px": 0,
                        "shadow": {"y": 0, "blur": 0, "alpha": "&H80&"}, "highlight_words": "none"}
@@ -290,11 +388,11 @@ def _measure(G, path, txt, size):
 def _title_font(G, st):
     """-> (ass override tag for font + weight, font file for measuring, family used). A title font that is not installed
     falls back to DejaVu Sans bold (system), never to the caption font; the miss is reported (spec_unhonoured)."""
-    f = st.get("font") or "engine"; w = st.get("weight")
+    f = st.get("font") or "engine"; w = st.get("weight") if st.get("weight") not in (None, "style", "font") else None
     if f == "engine": return _wtag(w), getattr(G, "FONT", None), getattr(G, "FAM", "engine")
-    if f in FONTS_OK:
-        fi = font_info(f); fam = fi.get("ass_family", f)
-        return f"\\fn{fam}" + _wtag(w if w not in (None, "style") else fi.get("weight")), font_file(G, f), f
+    fi = font_info(f, w)
+    if fi and font_ok(fi.get("id") or f):
+        return f"\\fn{fi.get('ass_family', f)}" + _wtag(fi.get("weight")), font_file(G, fi), fi.get("id") or f
     MISSING_FONTS.add(f)
     return f"\\fn{FALLBACK_FAMILY}\\b1", None, FALLBACK_FAMILY
 
@@ -321,7 +419,21 @@ def _title_lines(g, G=None, st=None, path=None):
     return ln, size, emo[:2]
 
 
+STOP = set("a an the and or but of to in on at for with from by is are was were be been it its this that these those my your his her "
+           "their our you he she they we i me him them as so if then than just like into over out up down about after before "
+           "made makes make has have had do does did can will would could should not no yes".split())
+
+
 def _hl_words(txt, mode):
+    if mode == "concrete" and txt.replace("\\h", "").isupper():     # caps text: capitals no longer mark names -> numbers, else the longest word
+        nums = {w for w in txt.split() if re.search(r"\d", w)}
+        return nums or _hl_words(txt, "longest")
+    if mode == "longest":
+        ws = [w for w in txt.split() if re.sub(r"\W", "", w).lower() not in STOP and not w.startswith("\\h")]
+        return {max(ws, key=lambda w: len(re.sub(r"\W", "", w)))} if ws else set()
+    if mode == "last_word":
+        ws = [w for w in txt.replace("\\h", " ").split() if re.sub(r"\W", "", w)]
+        return {ws[-1]} if ws else set()
     if mode == "numbers": return {w for w in txt.split() if re.search(r"\d", w)}
     if mode == "concrete": return {w for w in txt.split() if re.search(r"\d", w) or (w[:1].isupper() and txt.split().index(w) > 0) or re.match(r"^[a-z]+[A-Z]", w)}
     return set()
@@ -365,6 +477,11 @@ def title_box(g, G, W=1080):
     t0, t1 = G.T(g["t0"]), G.T(g["t1"]); out = []
     x0, y0, bw, bh = m["box"]
     if bg == "card":
+        bp = int(st.get("border_px", 0) or 0)
+        if bp:                                            # border = a larger rounded rect under the card (layer 2)
+            bc = P.get(col.get("border") or "black", P["black"])
+            out.append(f"Dialogue: 2,{t0},{t1},Cap,,0,0,0,,{{\\an7\\pos({x0 - bp},{y0 - bp})\\p1\\bord0\\shad0\\c{bc}\\1a&H00&}}"
+                       + _rounded(bw + 2 * bp, bh + 2 * bp, int(st.get("radius", 20)) + bp) + "{\\p0}")
         out.append(f"Dialogue: 3,{t0},{t1},Cap,,0,0,0,,{{\\an7\\pos({x0},{y0})\\p1\\bord0\\shad0\\c{boxc}\\1a{st.get('box_alpha', '&H00&')}}}"
                    + _rounded(bw, bh, st.get("radius", 20)) + "{\\p0}")
     sh = st.get("shadow") or {}
@@ -373,17 +490,19 @@ def title_box(g, G, W=1080):
     elif bg == "outline": fx = f"\\bord{max(2, stroke) / 2:g}\\3c{strokec}\\shad0"
     else: fx = (f"\\bord{stroke / 2:g}\\3c{strokec}" if stroke else "\\bord0") + "\\shad0"
     hw = _hl_words(" ".join(m["lines"]), st.get("highlight_words", "none"))
-    def esc_line(x):
+    def esc_line(x, base):
         parts = []
         for w in x.split(" "):
             e = G.esc(w).replace("\\\\h", "\\h")
-            parts.append(f"{{\\c{hlc}}}{e}{{\\c{txtc}}}" if w in hw else e)
+            parts.append(f"{{\\c{hlc}}}{e}{{\\c{base}}}" if w in hw else e)
         return " ".join(parts)
-    n = len(m["lines"])
+    n = len(m["lines"]); lc = st.get("line_colours") or []
+    dy = vshift(m["path"], m["size"], st.get("case") != "upper") if m["path"] else 0
     for i, x in enumerate(m["lines"]):                    # one event per line at a fixed pitch (lh), centred on the card
-        y = int(round(m["cy"] + (i - (n - 1) / 2) * m["lh"]))
-        out.append(f"Dialogue: 4,{t0},{t1},Cap,,0,0,0,,{{\\an5\\pos({m['cx']},{y})\\fs{round(m['size'] * m['ratio'], 1)}{m['tag']}\\c{txtc}{fx}\\q2}}"
-                   + esc_line(x))
+        y = int(round(m["cy"] + (i - (n - 1) / 2) * m["lh"])) + dy
+        tc = P.get(lc[i % len(lc)], txtc) if lc else txtc
+        out.append(f"Dialogue: 4,{t0},{t1},Cap,,0,0,0,,{{\\an5\\pos({m['cx']},{y})\\fs{round(m['size'] * m['ratio'], 1)}{m['tag']}\\c{tc}{fx}\\q2}}"
+                   + esc_line(x, tc))
     return out
 
 

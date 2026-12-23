@@ -92,7 +92,7 @@ class Overrides(unittest.TestCase):
         self.assertEqual(SP.parse_overrides('{"title": {"placement": "seam"}}', sch), {"title": {"placement": "seam"}})
 
     def test_sha_changes_with_override(self):
-        a = SP.resolve("tjr", "facecam_screen"); b = SP.resolve("tjr", "facecam_screen", "captions.enabled=false")
+        a = SP.resolve("tjr", "facecam_screen"); b = SP.resolve("tjr", "facecam_screen", "captions.enabled=true")
         self.assertNotEqual(a["_meta"]["sha256"], b["_meta"]["sha256"])
         self.assertEqual(a["_meta"]["sha256"], SP.resolve("tjr", "facecam_screen")["_meta"]["sha256"])
 

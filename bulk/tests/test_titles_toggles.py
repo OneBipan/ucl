@@ -72,10 +72,10 @@ class Styles(unittest.TestCase):
 
     def test_title_and_caption_fonts_differ(self):
         S = SP.resolve("tjr", "facecam_screen")
-        self.assertEqual(SP.effective_font(S, "title"), "Montserrat Bold"); self.assertEqual(SP.effective_font(S, "captions"), "engine")
-        with self.assertRaises(SP.SpecError) as e: SP.resolve("tjr", "facecam_screen", "title.font=engine")
+        self.assertEqual(SP.effective_font(S, "title"), "montserrat_bold"); self.assertEqual(SP.effective_font(S, "captions"), "engine")
+        with self.assertRaises(SP.SpecError) as e: SP.resolve("tjr", "facecam_screen", "captions.enabled=true,title.font=engine")
         self.assertIn("share the font", str(e.exception))
-        SP.resolve("tjr", "facecam_screen", "title.font=engine,title.distinct_from_captions=false")     # explicit opt-out works
+        SP.resolve("tjr", "facecam_screen", "captions.enabled=true,title.font=engine,title.distinct_from_captions=false")     # explicit opt-out works
         SP.resolve("tjr", "facecam_screen", "title.font=engine,captions.enabled=false")                 # no captions: no clash
         with self.assertRaises(SP.SpecError): SP.resolve("_default", None, "captions.style=clean_white,captions.font=Montserrat Bold")
 
@@ -97,10 +97,10 @@ class Styles(unittest.TestCase):
         self.assertTrue(m["box"][0] >= 20 and m["box"][0] + m["box"][2] <= 1060)
 
     def test_caption_look_keys(self):
-        S = SP.resolve("tjr", "facecam_screen", "captions.style=clean_white,captions.size=70,captions.colour.text=yellow,captions.background=box")
+        S = SP.resolve("tjr", "facecam_screen", "captions.enabled=true,captions.style=clean_white,captions.size=70,captions.colour.text=yellow,captions.background=box")
         P, rep = SA.apply(plan(), S, c5_rec(), fonts_ok={"Montserrat Bold", "Montserrat ExtraBold"})
         sp = CS._style("clean_white", P["captions"]); self.assertEqual(sp["size"], 70); self.assertEqual(sp["colours"]["text"], "yellow"); self.assertTrue(sp["box"])
-        S = SP.resolve("tjr", "facecam_screen", "captions.size=70")
+        S = SP.resolve("tjr", "facecam_screen", "captions.enabled=true,captions.size=70")
         _, rep = SA.apply(plan(), S, c5_rec()); self.assertTrue(any("captions.size" in u for u in rep["unhonoured"]))   # engine style
 
 
@@ -123,7 +123,7 @@ def full_plan():
 
 class Toggles(unittest.TestCase):
     def ids(self, ov):
-        S = SP.resolve("tjr", "facecam_screen", ov)
+        S = SP.resolve("tjr", "facecam_screen", "captions.enabled=true," + ov)       # tjr default captions off; switches tested from on
         P, rep = SA.apply(full_plan(), S, c5_rec(), fonts_ok={"Montserrat Bold"}); return P, rep
 
     def test_each_switch_removes_its_element(self):

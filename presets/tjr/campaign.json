@@ -4,6 +4,8 @@
  "campaign": "tjr",
  "kind": "facecam_screen_stream",
  "captions": {
+  "enabled": false,
+  "_enabled_doc": "2026-12-23 owner: TJR speech captions off by default (title stays on). Per run: overrides captions.enabled=true (+ captions.style=<id>)",
   "style": "seam_highlight",
   "red_cap": 2,
   "words_per_page": 3,

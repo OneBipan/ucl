@@ -1,6 +1,6 @@
 {
- "_doc": "Caption style registry (bulk/caption_styles.py). A campaign adds or replaces styles in presets/<campaign>/caption_styles.json. Colours are palette names. font 'engine' = the engine caption font; any other font must be in presets/_default/fonts.json (installed on the runner) or the engine font is used and the run lists it in spec_unhonoured. highlight: word (spoken word coloured) | fill (spoken and earlier words coloured, karaoke) | box (spoken word in a thick coloured outline box) | none. animation: none | pop | bounce | fade | karaoke. case: upper | lower | sentence | asis. Title styles live in title_styles (own font/case/colours; never the caption font).",
- "version": "ucl-caption-styles-1",
+ "_doc": "Caption style registry (bulk/caption_styles.py). Pick per campaign (captions.style) or per run (overrides captions.style=<id>); swap the font of any style with captions.font=<font id from fonts.json>; size / colours with captions.size, captions.colour.text|stroke, captions.highlight.word|key, captions.case, captions.animation, captions.background, captions.stroke_px, captions.words_per_page. A campaign adds or replaces styles in presets/<campaign>/caption_styles.json. Colours are palette names. font 'engine' = the engine caption font (The Bold Font); any other font is a fonts.json id (installed from fonts/ on the runner). highlight: word (spoken word coloured) | fill (spoken and earlier words coloured, karaoke) | box (spoken word inside a thick coloured outline blob) | wordbox (spoken word on a coloured rounded rectangle; colours.box_text = its text colour) | none. animation: none | pop | bounce | fade | karaoke. case: upper | lower | sentence | asis. plate: rounded plate behind the whole line {colour, alpha, radius, pad}. Sizes are em px; the line shrinks to max_width_px measured with the real font; libass size corrected per font. Title styles: presets/_default/text_styles.json (title and captions never share a typeface family). Preview: docs/style_library/caption_styles_sheet.jpg.",
+ "version": "ucl-caption-styles-2",
  "palette": {
   "yellow": "&H00E6FF&",
   "green": "&H3CF55A&",
@@ -11,7 +11,14 @@
   "pink": "&HD84FFF&",
   "orange": "&H0080FF&",
   "purple": "&HF0207A&",
-  "ink": "&H1E1A18&"
+  "ink": "&H1E1A18&",
+  "grey": "&HBEBEBE&",
+  "lime": "&H12FFA3&",
+  "blue": "&HFF7828&",
+  "cream": "&HE0F6FF&",
+  "navy": "&H3C1E14&",
+  "mint": "&HAAE650&",
+  "coral": "&H505FFF&"
  },
  "styles": {
   "seam_highlight": {
@@ -83,7 +90,7 @@
   },
   "clean_white": {
    "_doc": "sentence case, white text, black outline, soft shadow; no highlight",
-   "font": "Montserrat ExtraBold",
+   "font": "plus_jakarta_sans_extrabold",
    "size": 84,
    "case": "sentence",
    "max_words": 4,
@@ -104,7 +111,7 @@
   },
   "bold_box_pop": {
    "_doc": "upper case, the spoken word sits in a thick coloured outline box and pops",
-   "font": "Poppins Black",
+   "font": "poppins_black",
    "size": 96,
    "case": "upper",
    "max_words": 3,
@@ -129,7 +136,7 @@
   },
   "minimal_lower": {
    "_doc": "small sentence-case lower third on a translucent dark plate",
-   "font": "Inter",
+   "font": "inter_bold",
    "size": 52,
    "case": "sentence",
    "max_words": 6,
@@ -154,7 +161,7 @@
   },
   "comic_bangers": {
    "_doc": "playful gameplay / IRL look: Bangers, yellow spoken word, bounce",
-   "font": "Bangers",
+   "font": "bangers",
    "size": 110,
    "case": "upper",
    "max_words": 3,
@@ -171,90 +178,351 @@
    "box": null,
    "animation": "bounce",
    "emoji": "inline_png"
+  },
+  "tiktok_white": {
+   "_doc": "TikTok classic: sentence case, white, thick black stroke, no highlight",
+   "font": "poppins_extrabold",
+   "size": 80,
+   "case": "sentence",
+   "max_words": 4,
+   "max_chars": 22,
+   "highlight": "none",
+   "colours": {
+    "text": "white",
+    "highlight": "yellow",
+    "key": "red",
+    "outline": "black"
+   },
+   "outline_px": 12,
+   "shadow_y": 0,
+   "box": null,
+   "animation": "fade",
+   "emoji": "inline_png"
+  },
+  "yellow_pop": {
+   "_doc": "uppercase, spoken word yellow and pops (keyword pop)",
+   "font": "archivo_black",
+   "size": 84,
+   "case": "upper",
+   "max_words": 3,
+   "max_chars": 16,
+   "highlight": "word",
+   "colours": {
+    "text": "white",
+    "highlight": "yellow",
+    "key": "red",
+    "outline": "black"
+   },
+   "outline_px": 12,
+   "shadow_y": 5,
+   "box": null,
+   "animation": "pop",
+   "emoji": "inline_png",
+   "pop": [
+    80,
+    112,
+    120
+   ]
+  },
+  "word_box": {
+   "_doc": "box per word: the spoken word sits on a green rounded box, white caps",
+   "font": "outfit_black",
+   "size": 84,
+   "case": "upper",
+   "max_words": 3,
+   "max_chars": 16,
+   "highlight": "wordbox",
+   "colours": {
+    "text": "white",
+    "highlight": "green",
+    "key": "red",
+    "outline": "black",
+    "box_text": "white"
+   },
+   "outline_px": 10,
+   "shadow_y": 0,
+   "box": null,
+   "animation": "pop",
+   "emoji": "inline_png",
+   "pop": [
+    80,
+    112,
+    120
+   ]
+  },
+  "karaoke_fill": {
+   "_doc": "karaoke fill: words turn cyan as they are spoken",
+   "font": "nunito_black",
+   "size": 84,
+   "case": "upper",
+   "max_words": 3,
+   "max_chars": 16,
+   "highlight": "fill",
+   "colours": {
+    "text": "white",
+    "highlight": "cyan",
+    "key": "red",
+    "outline": "black"
+   },
+   "outline_px": 12,
+   "shadow_y": 4,
+   "box": null,
+   "animation": "none",
+   "emoji": "inline_png"
+  },
+  "reveal_two_tone": {
+   "_doc": "two-tone reveal: upcoming words grey, spoken words white (sentence case)",
+   "font": "inter_extrabold",
+   "size": 76,
+   "case": "sentence",
+   "max_words": 4,
+   "max_chars": 22,
+   "highlight": "fill",
+   "colours": {
+    "text": "grey",
+    "highlight": "white",
+    "key": "red",
+    "outline": "black"
+   },
+   "outline_px": 8,
+   "shadow_y": 4,
+   "box": null,
+   "animation": "none",
+   "emoji": "inline_png"
+  },
+  "mrbeast_caps": {
+   "_doc": "MrBeast-style: chunky caps, very thick black stroke, spoken word green, bounce",
+   "font": "luckiest_guy",
+   "size": 88,
+   "case": "upper",
+   "max_words": 3,
+   "max_chars": 14,
+   "highlight": "word",
+   "colours": {
+    "text": "white",
+    "highlight": "green",
+    "key": "red",
+    "outline": "black"
+   },
+   "outline_px": 16,
+   "shadow_y": 8,
+   "box": null,
+   "animation": "bounce",
+   "emoji": "inline_png"
+  },
+  "podcast_sub": {
+   "_doc": "podcast subtitle: small sentence case on a dark translucent rounded plate, no highlight",
+   "font": "plus_jakarta_sans_bold",
+   "size": 54,
+   "case": "sentence",
+   "max_words": 6,
+   "max_chars": 34,
+   "highlight": "none",
+   "colours": {
+    "text": "white",
+    "highlight": "yellow",
+    "key": "red",
+    "outline": "black"
+   },
+   "outline_px": 0,
+   "shadow_y": 0,
+   "box": null,
+   "animation": "none",
+   "emoji": "none",
+   "plate": {
+    "colour": "black",
+    "alpha": "&H50&",
+    "radius": 18,
+    "pad_x": 26,
+    "pad_y": 12
+   }
+  },
+  "lowercase_soft": {
+   "_doc": "lowercase, hairline dark stroke, soft blurred shadow (calm vlog look)",
+   "font": "fredoka_semibold",
+   "size": 76,
+   "case": "lower",
+   "max_words": 4,
+   "max_chars": 22,
+   "highlight": "none",
+   "colours": {
+    "text": "white",
+    "highlight": "yellow",
+    "key": "red",
+    "outline": "black"
+   },
+   "outline_px": 3,
+   "shadow_y": 4,
+   "box": null,
+   "animation": "fade",
+   "emoji": "inline_png",
+   "shadow_blur": 6
+  },
+  "minimal_clean": {
+   "_doc": "minimal: sentence case, hairline stroke, no box, no highlight",
+   "font": "sora_bold",
+   "size": 62,
+   "case": "sentence",
+   "max_words": 5,
+   "max_chars": 28,
+   "highlight": "none",
+   "colours": {
+    "text": "white",
+    "highlight": "yellow",
+    "key": "red",
+    "outline": "black"
+   },
+   "outline_px": 4,
+   "shadow_y": 2,
+   "box": null,
+   "animation": "none",
+   "emoji": "none"
+  },
+  "impact_yellow": {
+   "_doc": "tall condensed impact caps, spoken word yellow",
+   "font": "anton",
+   "size": 104,
+   "case": "upper",
+   "max_words": 3,
+   "max_chars": 16,
+   "highlight": "word",
+   "colours": {
+    "text": "white",
+    "highlight": "yellow",
+    "key": "red",
+    "outline": "black"
+   },
+   "outline_px": 12,
+   "shadow_y": 5,
+   "box": null,
+   "animation": "pop",
+   "emoji": "inline_png",
+   "pop": [
+    80,
+    112,
+    120
+   ]
+  },
+  "bebas_cyan": {
+   "_doc": "Bebas tall caps, spoken word cyan",
+   "font": "bebas_neue",
+   "size": 118,
+   "case": "upper",
+   "max_words": 3,
+   "max_chars": 16,
+   "highlight": "word",
+   "colours": {
+    "text": "white",
+    "highlight": "cyan",
+    "key": "red",
+    "outline": "black"
+   },
+   "outline_px": 10,
+   "shadow_y": 4,
+   "box": null,
+   "animation": "none",
+   "emoji": "inline_png"
+  },
+  "marker_pop": {
+   "_doc": "hand-written marker caps, spoken word yellow",
+   "font": "permanent_marker",
+   "size": 80,
+   "case": "upper",
+   "max_words": 3,
+   "max_chars": 16,
+   "highlight": "word",
+   "colours": {
+    "text": "white",
+    "highlight": "yellow",
+    "key": "red",
+    "outline": "black"
+   },
+   "outline_px": 10,
+   "shadow_y": 4,
+   "box": null,
+   "animation": "pop",
+   "emoji": "inline_png",
+   "pop": [
+    80,
+    112,
+    120
+   ]
+  },
+  "serif_quote": {
+   "_doc": "editorial serif sentence case, cream text, soft shadow, spoken word yellow",
+   "font": "dm_serif_display",
+   "size": 78,
+   "case": "sentence",
+   "max_words": 4,
+   "max_chars": 22,
+   "highlight": "word",
+   "colours": {
+    "text": "cream",
+    "highlight": "yellow",
+    "key": "red",
+    "outline": "black"
+   },
+   "outline_px": 4,
+   "shadow_y": 4,
+   "box": null,
+   "animation": "none",
+   "emoji": "inline_png",
+   "shadow_blur": 4
+  },
+  "plate_highlight": {
+   "_doc": "modern seam_highlight: heavy caps on a dark rounded plate, spoken word yellow",
+   "font": "inter_black",
+   "size": 80,
+   "case": "upper",
+   "max_words": 3,
+   "max_chars": 16,
+   "highlight": "word",
+   "colours": {
+    "text": "white",
+    "highlight": "yellow",
+    "key": "red",
+    "outline": "black"
+   },
+   "outline_px": 6,
+   "shadow_y": 0,
+   "box": null,
+   "animation": "none",
+   "emoji": "inline_png",
+   "plate": {
+    "colour": "black",
+    "alpha": "&H38&",
+    "radius": 24,
+    "pad_x": 30,
+    "pad_y": 10
+   }
+  },
+  "terminal_type": {
+   "_doc": "mono lowercase, lime spoken word on a black plate (tech clips)",
+   "font": "jetbrains_mono_bold",
+   "size": 60,
+   "case": "lower",
+   "max_words": 4,
+   "max_chars": 24,
+   "highlight": "word",
+   "colours": {
+    "text": "white",
+    "highlight": "lime",
+    "key": "red",
+    "outline": "black"
+   },
+   "outline_px": 0,
+   "shadow_y": 0,
+   "box": null,
+   "animation": "none",
+   "emoji": "none",
+   "plate": {
+    "colour": "black",
+    "alpha": "&H18&",
+    "radius": 8,
+    "pad_x": 22,
+    "pad_y": 10
+   }
   }
  },
- "title_styles": {
-  "_doc": "Title styles (bulk/caption_styles.title_box). Title and captions must not share a font (spec validation, title.distinct_from_captions). background: card (solid rounded box) | shadow (soft drop shadow, no box) | outline | none. weight: regular|medium|semibold|bold|extrabold|black. highlight_words: none | numbers | concrete (names + numbers in the highlight colour). box_alpha: ASS alpha (00 opaque .. FF clear).",
-  "clean_card": {
-   "_doc": "default 2026-12-23: clean bold sans, sentence case, white on a dark rounded card",
-   "font": "Montserrat Bold",
-   "weight": "bold",
-   "size": 52,
-   "size_3_lines": 46,
-   "case": "sentence",
-   "max_width_px": 880,
-   "colours": {
-    "text": "white",
-    "box": "ink",
-    "stroke": "black",
-    "highlight": "yellow"
-   },
-   "background": "card",
-   "box_alpha": "&H1A&",
-   "radius": 24,
-   "pad_x": 30,
-   "pad_y": 18,
-   "stroke_px": 0,
-   "shadow": {
-    "y": 0,
-    "blur": 0,
-    "alpha": "&H80&"
-   },
-   "highlight_words": "none"
-  },
-  "soft_shadow": {
-   "_doc": "white bold sans, no box, soft dark shadow + thin outline (for busy but light-free areas)",
-   "font": "Montserrat Bold",
-   "weight": "bold",
-   "size": 56,
-   "size_3_lines": 48,
-   "case": "sentence",
-   "max_width_px": 900,
-   "colours": {
-    "text": "white",
-    "box": "black",
-    "stroke": "black",
-    "highlight": "yellow"
-   },
-   "background": "shadow",
-   "box_alpha": "&H00&",
-   "radius": 0,
-   "pad_x": 0,
-   "pad_y": 0,
-   "stroke_px": 3,
-   "shadow": {
-    "y": 4,
-    "blur": 6,
-    "alpha": "&H50&"
-   },
-   "highlight_words": "none"
-  },
-  "white_box": {
-   "_doc": "reference look (observed 7/7): white rounded box, black sentence-case text",
-   "font": "Montserrat Bold",
-   "weight": "bold",
-   "size": 54,
-   "size_3_lines": 46,
-   "case": "sentence",
-   "max_width_px": 880,
-   "colours": {
-    "text": "black",
-    "box": "white",
-    "stroke": "white",
-    "highlight": "red"
-   },
-   "background": "card",
-   "box_alpha": "&H00&",
-   "radius": 22,
-   "pad_x": 28,
-   "pad_y": 16,
-   "stroke_px": 0,
-   "shadow": {
-    "y": 0,
-    "blur": 0,
-    "alpha": "&H80&"
-   },
-   "highlight_words": "none"
-  }
- }
+ "_title_styles": "moved to presets/_default/text_styles.json (2026-12-23); a title_styles block here or in a campaign caption_styles.json is still read (text_styles.json wins)"
 }
