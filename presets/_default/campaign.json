@@ -75,14 +75,40 @@
    "key": "red"
   },
   "font": "style",
+  "weight": "style",
+  "size": 0,
+  "colour": {"text": "style", "stroke": "style"},
+  "stroke_px": -1,
+  "background": "style",
   "animation": "style",
-  "red_cap": 2
+  "red_cap": 2,
+  "_style_doc": "font / weight / size (0 = style) / colour / stroke_px (-1 = style) / background (style|none|box) are honoured by registry styles; the engine style seam_highlight draws its own and lists any change in spec_unhonoured"
  },
  "title": {
   "enabled": true,
   "text_source": "hook",
-  "style": "white_box",
-  "case": "as_is",
+  "style": "clean_card",
+  "_style_doc": "title has its OWN look (title_styles in caption_styles.json); every key below set to style / 0 / -1 keeps the style's value",
+  "font": "style",
+  "weight": "style",
+  "size": 0,
+  "case": "style",
+  "colour": {"text": "style", "box": "style", "stroke": "style"},
+  "stroke_px": -1,
+  "background": "style",
+  "highlight": {"words": "style", "colour": "style"},
+  "distinct_from_captions": true,
+  "rules": {
+   "_doc": "hook-title gate (bulk/titles.py; lexicon presets/_default/titles.json + presets/<campaign>/titles.json)",
+   "max_chars": 60,
+   "min_words": 4,
+   "max_words": 12,
+   "min_score": 3.0,
+   "require_concrete": true,
+   "support_min": 0.6,
+   "reject_generic": true,
+   "on_reject": "replace"
+  },
   "emoji": {
    "enabled": false,
    "max": 1,
@@ -93,7 +119,13 @@
   "max_lines": 2,
   "duration": "whole_clip"
  },
+ "overlays": {"enabled": true, "_doc": "master switch: false removes every on-screen element (captions, title, all graphics, emoji); each element also has its own enabled"},
  "name_tag": {"enabled": false},
+ "meter": {"enabled": true, "_doc": "engine meter graphic (label + % bar), when the planner makes one"},
+ "emoji_inline": {"enabled": true, "_doc": "engine stand-alone emoji graphic (not the caption / title emoji)"},
+ "flash": {"enabled": true, "_doc": "engine white flash at a cut"},
+ "zoom_punch": {"enabled": true, "_doc": "engine whole-frame punch zoom at a beat"},
+ "splash_insert": {"enabled": true, "_doc": "engine Remotion splash overlay"},
  "number_pop": {"enabled": false, "hold_s": 1.5},
  "quote_line": {"enabled": false, "max_words": 6},
  "end_card": {"enabled": false},
@@ -158,7 +190,8 @@
    "framing_handoff": "required",
    "framing_fallback": "required",
    "zoom": "required",
-   "text_placement": "required"
+   "text_placement": "required",
+   "title_text": "required"
   }
  },
  "by_footage": {

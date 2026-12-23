@@ -59,6 +59,16 @@ Extension points: new footage method -> `framing/methods/<type>.py` + `framing/r
 `GRAPHIC_OVERLAYS`) + spec section + `spec_apply`; new QA check -> `bulk/qa_output.py` + `qa.checks`; new spec key ->
 `_default/campaign.json` + `CHOICES/RANGES` + docs/CAMPAIGN_SPEC.md + a reader or `NOT_IMPLEMENTED`.
 
+Hook titles (2026-12-23 owner: "THIS IS CRAZY" is not a title): write them with `python -m bulk.titles prompt --campaign
+<c>`: the specific who / what / surprising detail of THIS clip, names and exact numbers from the transcript or the screen,
+no hype words, no claim that is not said or shown, 4-12 words, <= 60 chars. Write 3 candidates and keep the best that
+passes `python -m bulk.titles check "<title>" --spoken "<transcript>" --screen "<post text>" --campaign <c>`; none passes
+-> no title. Put the screen text you used in the plan clip's `title_evidence` (plan.py moves it to meta; qa_output
+`title_text` checks support against it + spoken words + screen OCR). The render gate (spec_apply) replaces or drops a
+generic title (`title.rules.on_reject`). Title and captions have separate looks (`title.*` vs `captions.*`; default title
+clean_card = Montserrat Bold sentence case on a dark rounded card) and may never share a font. Every on-screen element
+has an on/off switch; table with override syntax in docs/CAMPAIGN_SPEC.md "On-screen switches".
+
 NOT built yet (reserved keys, listed in spec_unhonoured when switched on): proper framing methods for talking_head,
 podcast_multi (speaker switching), gameplay (HUD avoidance), irl, vertical, slides (all use the marked engine fallback);
 per-shot spec by footage type inside one clip (render resolves facecam_screen); output aspects 1:1 / 16:9; watermark,

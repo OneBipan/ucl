@@ -10,7 +10,7 @@ def plan(seam=614):
     return {"output": {"w": 1080, "h": 1920, "fps": 60}, "duration": 22.08, "sources": {"main": {"path": "/x/tjr_s1_1304.mp4"}},
             "video": [{"layout": {"id": "split", "cam": {"seam": seam}, "panel": {"win": {"x": 602, "y": 34, "w": 606, "h": 732, "pad": False}}}}],
             "captions": {"plate": True, "style": "seam_highlight", "words": WORDS, "y": seam, "red": ["MONEY", "CRAZY", "TODAY"]},
-            "graphics": [{"id": "headline", "t0": 0, "t1": 3.8, "params": {"lines": ["THIS SETUP IS", "HONESTLY CRAZY"]}},
+            "graphics": [{"id": "headline", "t0": 0, "t1": 3.8, "params": {"lines": ["CHAT WATCHED HIM TURN $500", "INTO $40,000 ON ONE NVIDIA TRADE"]}},
                          {"id": "progress_bar", "t0": 0, "t1": 22.08, "params": {"y": 608}},
                          {"id": "name_tag", "t0": 0, "t1": 22.08, "params": {"name": "X"}}],
             "director": {"beats": [{"s": 0, "e": 4.4, "at": 0}]}}
@@ -34,7 +34,7 @@ class Apply(unittest.TestCase):
     def test_tjr_focus_layout_title_cam_captions_seam(self):
         from bulk.tests.test_placement import focus_rec
         S = SP.resolve("tjr", "facecam_screen")
-        P, rep = SA.apply(plan(612), S, focus_rec(), fonts_ok=set())
+        P, rep = SA.apply(plan(612), S, focus_rec(), fonts_ok={"Montserrat Bold"})
         pc, pt = rep["placement"]["captions"], rep["placement"]["title"]
         self.assertEqual(pt["level"], "over_seam"); self.assertLessEqual(pt["band"][0], 612)
         for r in (pc, pt): self.assertFalse(set(r["over"]) & {"face_cam", "focus", "face_window"}, r)
@@ -78,7 +78,7 @@ class Apply(unittest.TestCase):
         S = SP.resolve("tjr", "facecam_screen", "title.emoji.enabled=true,title.case=sentence")
         P, _ = SA.apply(plan(), S, c5_rec())
         t = next(g for g in P["graphics"] if g["id"] == "title_box")
-        self.assertEqual(t["text"], "This setup is honestly crazy"); self.assertEqual(t["emoji"], ["🤯"]); self.assertTrue(t["emoji_on"])
+        self.assertEqual(t["text"], "Chat watched him turn $500 into $40,000 on one Nvidia trade"); self.assertEqual(t["emoji"], ["📈"]); self.assertTrue(t["emoji_on"])
 
     def test_input_plan_untouched(self):
         p = plan(); q = copy.deepcopy(p); SA.apply(p, SP.resolve("tjr", "facecam_screen"), c5_rec()); self.assertEqual(p, q)
@@ -127,8 +127,9 @@ class Styles(unittest.TestCase):
         self.assertIn("We", l[0]); self.assertNotIn("MADE", l[0])
 
     def test_title_emoji_overlay(self):
-        g = {"id": "title_box", "text": "This setup is honestly crazy", "t0": 0, "t1": 20, "yc": 1200, "emoji": ["🤯"], "emoji_on": True}
-        line = CS.title_box(g, self.G)[0]; self.assertIn("\\an5\\pos(540,1200)", line); self.assertIn("\\h\\h\\h\\h\\h", line)
+        g = {"id": "title_box", "text": "He turned $500 into $40k", "t0": 0, "t1": 20, "yc": 1200, "emoji": ["🤯"], "emoji_on": True}
+        box, line = CS.title_box(g, self.G); self.assertIn("\\an5\\pos(540,1200)", line); self.assertIn("\\h\\h\\h\\h\\h", line)
+        self.assertIn("\\p1", box); x0, y0, w, h = CS.title_geometry(g, self.G)["box"]; self.assertTrue(x0 >= 20 and x0 + w <= 1060, (x0, w))
         ov = CS.title_emoji(g, self.G, 1080, lambda e: "/tmp/e.png")
         self.assertEqual(len(ov), 1); self.assertTrue(540 < ov[0]["x"] < 1080 and 1100 < ov[0]["y"] < 1300)
         g2 = dict(g, text="Big win 💰 today", emoji_on=False); g2.pop("emoji")

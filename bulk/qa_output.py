@@ -17,6 +17,12 @@ Checks (each PASS / REVIEW / FAIL with evidence):
                   target cut at an edge, or the sidebar inside the window while the target ends before it -> REVIEW
   text_placement  captions / title placement report (bulk/spec_apply.py): a band over a face or the focus target,
                   or the title over the captions -> REVIEW
+  title_text      the drawn hook title vs the title gate (bulk/titles.py, spec title.rules): generic / empty / too long /
+                  emoji / a name or number not said or shown / content words not supported by the spoken words + the
+                  screen OCR (title band masked) + meta title_evidence -> REVIEW. No title drawn -> SKIPPED (with why)
+Switched-off elements (spec captions.enabled / title.enabled / overlays.enabled false) make their checks SKIPPED with
+the reason, never PASS: caption_layer, title_text, text_placement parts; the verdict step marks the engine OCR caption
+check SKIPPED the same way (not_applicable()).
 Overall = worst of these and the engine verification (verify.py). Also writes <clip>.phone.jpg (one still, 540 px wide).
 QA policy (spec qa.checks): "required" (default) or "advisory". Advisory turns a FAIL into REVIEW (never PASS) and the
 check is listed under "advisory"; face_in_cam, no_black_gap, caption_layer, screen_text are always required.
@@ -202,11 +208,21 @@ def window_edges(F, seam, rec):
 def _n(w): return re.sub(r"[^a-z0-9$%]", "", w.lower())
 
 
+def captions_off(spec):
+    """-> reason text when the spec switched speech captions off, else ''."""
+    if not spec: return ""
+    if not ((spec.get("overlays") or {}).get("enabled", True)): return "overlays.enabled=false (spec): no captions drawn"
+    if not ((spec.get("captions") or {}).get("enabled", True)): return "captions.enabled=false (spec): no captions drawn"
+    return ""
+
+
 def caption_layer(P, words, meta, spec=None):
-    if not P.get("captions") and spec and not ((spec.get("captions") or {}).get("enabled", True)):
-        need = "captions_exact" in ((meta.get("compliance") or {}).get("render_checks") or [])
-        return c("caption_layer", "REVIEW" if need else "SKIPPED", why="speech captions disabled by the campaign spec" +
-                 ("; campaign compliance asks for exact captions" if need else ""))
+    off = captions_off(spec)
+    if not P.get("captions") and off:
+        # 'captions_exact' = shown captions must match the speech: not applicable when none are shown. Only a campaign that
+        # REQUIRES captions ('captions_required' in compliance render_checks) turns captions-off into REVIEW.
+        need = "captions_required" in ((meta.get("compliance") or {}).get("render_checks") or [])
+        return c("caption_layer", "REVIEW" if need else "SKIPPED", why=off + ("; campaign compliance requires captions" if need else "; not applicable"))
     cap = [w["w"] for w in ((P.get("captions") or {}).get("words") or []) if isinstance(w, dict)]
     beats = (P.get("director") or {}).get("beats") or []
     said = [w["w"] for b in beats for w in words if b["s"] - 0.05 <= w["s"] and w["e"] <= b["e"] + 0.05]
@@ -291,6 +307,54 @@ def text_placement(fr, clip_name):
     return c("text_placement", "REVIEW" if issues else "PASS", issues=issues, **ev)
 
 
+def title_text(P, words, meta, spec, screen_txt=""):
+    """Hook title drawn on the clip vs the title gate, with support from what is said and shown."""
+    from . import titles as TT
+    tg = next((g for g in P.get("graphics", []) if g.get("id") == "title_box"), None)
+    if not tg:
+        T = (spec or {}).get("title") or {}
+        if spec and not ((spec.get("overlays") or {}).get("enabled", True)): why = "overlays.enabled=false (spec)"
+        elif spec and (not T.get("enabled", True) or T.get("text_source") == "none"): why = "title.enabled=false (spec)"
+        else: why = "no title drawn (title gate found no passing title, or the planner gave none)"
+        return c("title_text", "SKIPPED", why=why + "; not applicable")
+    beats = (P.get("director") or {}).get("beats") or []
+    said = " ".join(w["w"] for b in beats for w in words if b["s"] - 0.05 <= w["s"] and w["e"] <= b["e"] + 0.05)
+    if not said: said = " ".join(str(w.get("w", "")) for w in ((P.get("captions") or {}).get("words") or []) if isinstance(w, dict))
+    ev = {"spoken": said, "screen": " ".join(x for x in (screen_txt, str((meta or {}).get("title_evidence") or "")) if x)}
+    camp = (spec or {}).get("campaign") or "_default"
+    lex = ((spec or {}).get("_registry") or {}).get("titles") or TT.lexicon(camp)
+    v = TT.evaluate(tg.get("text", ""), ev if any(ev.values()) else None, TT.rules_of(spec), lex)
+    st = "PASS" if v["ok"] and v["support"] != "unchecked" else "REVIEW"
+    why = "; ".join(v["reasons"]) or ("no spoken words / screen text to check the title against" if v["support"] == "unchecked" else "")
+    return c("title_text", st, title=tg.get("text"), score=v["score"], support=v["support"], concrete=v["concrete"], generic=v["generic"],
+             why=why, evidence_chars={"spoken": len(ev["spoken"]), "screen": len(ev["screen"])})
+
+
+def screen_ocr(F, seam, mask=()):
+    """OCR text of the screen panel on every 2nd sampled frame; rows in `mask` ([y0, y1] bands, e.g. our own title) blanked
+    first so the title can never support itself."""
+    try:
+        from ucl import verify as V
+    except Exception:
+        import verify as V
+    out = []
+    for t, im in F[::2]:
+        im = im.copy()
+        for y0, y1 in mask: im[max(0, int(y0)):max(0, int(y1))] = 127
+        out.append(" ".join(x["text"] for x in V.ocr(im[seam:] if seam else im)))
+    return " ".join(out)
+
+
+def not_applicable(checks, spec, plan=None):
+    """Verdict step (bulk.yml): engine checks of a switched-off element -> SKIPPED with the reason (never PASS). The engine
+    reports 'captions' PASS ('no captions planned') when captions are off; that is not a pass, it is not applicable."""
+    off = captions_off(spec)
+    for ch in checks:
+        if ch.get("id") == "captions" and off and not (plan or {}).get("captions"):
+            ch["status"] = "SKIPPED"; ch["settled_by"] = f"not applicable: {off}"
+    return checks
+
+
 def apply_policy(checks, spec):
     """Spec qa.checks policy. Advisory: FAIL -> REVIEW (never PASS), listed separately. Locked checks stay required."""
     pol = ((spec or {}).get("qa") or {}).get("checks") or {}; adv = []
@@ -319,6 +383,13 @@ def screen_text(F, meta, seam):
             m = re.search(p, txt)
             if m: hits.append(f"t={t}: '{m.group(0)}'")
     return c("screen_text", "FAIL" if hits else "PASS", hits=hits[:8], why=(meta.get("compliance") or {}).get("banned_screen_why", ""))
+
+
+def _ocr_for_title(F, seam, fr, clip_name):
+    rep = next((r for r in (fr.get("spec_applied") or []) if r.get("clip") == clip_name), None) or {}
+    band = ((rep.get("placement") or {}).get("title") or {}).get("band")
+    try: return screen_ocr(F, seam, [band] if band else [])
+    except Exception: return ""
 
 
 def _module():
@@ -424,6 +495,7 @@ def main(a):
     for fn in (lambda: face_in_cam(F, seam), lambda: black_gap(F), lambda: window_edges(F, seam, rec),
                lambda: caption_layer(P, W, meta, spec), lambda: cut_edges(P, W), lambda: ending(P, W), lambda: zoom_check(P, spec),
                lambda: screen_text(F, meta, seam), lambda: text_placement(fr, os.path.basename(mp4)),
+               lambda: title_text(P, W, meta, spec, _ocr_for_title(F, seam, fr, os.path.basename(mp4))),
                lambda: face_in_window(F, seam, in_media=media_locator(P, rec, seam, F[0][1].shape[0] if F else 1920))):
         try: checks.append(fn())
         except Exception as ex: checks.append(c("error", "REVIEW", error=f"{type(ex).__name__}: {ex}"))

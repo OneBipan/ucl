@@ -36,7 +36,7 @@ class T(unittest.TestCase):
         self.G.build({"duration": 4, "captions": {"style": "seam_highlight", "words": WORDS}, "graphics": [
             {"id": "title_box", "text": "He bet everything on one trade", "t0": 0, "t1": 4},
             {"id": "number_pop", "text": "-$987,000", "t0": 2.5}]}, p)
-        t = open(p).read(); self.assertIn(",CapBox,", t); self.assertIn(CS.PALETTE["red"], t); self.assertIn("SEAM", t)
+        t = open(p).read(); self.assertIn("\\p1", t); self.assertIn("He bet everything", t); self.assertIn(CS.PALETTE["red"], t); self.assertIn("SEAM", t)
 
     def test_pop_animation_tags(self):
         l, _ = CS.draw({"words": WORDS}, 4, style="karaoke_pop")

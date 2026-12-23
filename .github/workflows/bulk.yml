@@ -413,6 +413,12 @@ jobs:
           # caption_layer check compares the caption layer itself with the spoken words. Caption layer PASS settles a REVIEW
           # (never an engine FAIL).
           checks = [dict(c) for c in (eng.get("verification") or {}).get("checks", [])]
+          # switched-off elements (spec captions.enabled / overlays.enabled false): the engine's caption OCR check reports PASS
+          # "no captions planned"; mark it SKIPPED (not applicable), never PASS (bulk/qa_output.not_applicable)
+          sys.path.insert(0, os.getcwd())
+          from bulk.qa_output import not_applicable
+          pp = os.path.join(C, f"{fid}_c{n}.plan.json")
+          not_applicable(checks, spec, json.load(open(pp)) if os.path.exists(pp) else {})
           lay = next((c for c in qa.get("checks", []) if c.get("id") == "caption_layer"), {})
           for c in checks:
               if c.get("id") == "captions" and c.get("status") == "REVIEW" and lay.get("status") == "PASS": c["status"] = "PASS"; c["settled_by"] = "caption_layer"
@@ -454,7 +460,7 @@ jobs:
                "spec_unhonoured": fr.get("spec_unhonoured"), "output_advisory": qa.get("advisory"),
                "output_checks": [dict(id=c.get("id"), status=c.get("status"), evidence=cut(c.get("evidence"))) for c in qa.get("checks", [])],
                "engine_checks": [dict(id=c.get("id"), status=c.get("status"), settled_by=c.get("settled_by"), evidence=cut(c.get("evidence")))
-                                 for c in checks if c.get("status") not in ("SKIPPED", None)],
+                                 for c in checks if c.get("status") not in ("SKIPPED", None) or (c.get("status") == "SKIPPED" and c.get("settled_by"))],
                "diag": cut(qa.get("diag"), 6000)}
           json.dump(v, open(out, "w"), indent=1); print(json.dumps({k: v[k] for k in ("clip", "final", "engine", "output_qa", "reasons")}))
           PY

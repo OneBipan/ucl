@@ -1,0 +1,22 @@
+{
+ "_doc": "Hook-title lexicon + writing prompt (bulk/titles.py). Generic for every campaign; a campaign adds its own names / vocabulary in presets/<campaign>/titles.json (entities, extra_generic_words, extra_empty_phrases, prompt_extra). Rules (lengths, thresholds) are spec keys title.rules.* in campaign.json so a run can override them.",
+ "version": "ucl-titles-1",
+ "generic_words": ["crazy", "insane", "insanely", "honestly", "wild", "unbelievable", "shocking", "shocked", "omg", "epic", "literally", "actually",
+  "amazing", "incredible", "craziest", "bro", "bruh", "legendary", "unreal", "mindblowing", "mind-blowing", "nuts", "bonkers", "hilarious",
+  "funniest", "best", "worst", "ever", "moment", "moments", "reaction", "reacts", "situation", "thing", "things", "stuff", "setup", "content",
+  "video", "clip", "lol", "lmao", "wow", "whoa", "dude", "guys", "yo", "so", "very", "really", "totally", "absolutely", "cool", "awesome", "lit"],
+ "empty_phrases": ["this is crazy", "this is insane", "this is wild", "this setup is", "honestly crazy", "you know what's insane", "you won't believe",
+  "you wont believe", "wait for it", "watch till the end", "watch until the end", "no way", "oh my god", "let's go", "lets go", "i can't believe",
+  "what just happened", "this is so cool", "it's so cool", "so cool", "the craziest", "must see", "must watch", "gone wrong", "he did what",
+  "the best moment", "insane moment", "crazy moment", "look at this", "check this out"],
+ "stopwords": ["a", "an", "the", "and", "or", "but", "so", "to", "of", "in", "on", "at", "for", "with", "by", "from", "into", "onto", "is", "are",
+  "was", "were", "be", "been", "being", "it", "its", "it's", "this", "that", "these", "those", "he", "she", "they", "we", "i", "you", "his", "her",
+  "their", "our", "my", "your", "him", "them", "me", "us", "has", "have", "had", "do", "does", "did", "just", "now", "then", "than", "as", "if",
+  "while", "when", "what", "who", "how", "why", "all", "some", "any", "one", "own", "up", "out", "about", "after", "before", "over", "still",
+  "not", "no", "can", "could", "would", "should", "will", "get", "got", "gets", "says", "said", "say", "make", "made", "makes", "go", "goes",
+  "going", "went", "there", "here", "only", "also", "too", "even", "again", "back", "off", "let", "lets", "let's", "s", "t", "re", "ll", "ve", "d"],
+ "fillers": ["like", "you know", "i mean", "bro", "honestly", "literally", "basically", "um", "uh", "okay", "ok", "yo", "dude", "guys"],
+ "entities": [],
+ "prompt": "Write the hook title for this clip. Inputs: what is said in the clip (transcript), what is on screen (post text, captions of the video he watches, names, numbers), and the moment's category.\nRules:\n1. Name the specific who / what / surprising detail that actually happens in THIS clip: a person or account, an object, a number, an action. Prefer concrete nouns, names and exact numbers taken from the transcript or the screen.\n2. Curiosity: state the surprising fact, leave the payoff to the clip. One idea, one sentence.\n3. Never generic hype: no 'crazy', 'insane', 'honestly', 'wild', 'this is', 'you won't believe', 'wait for it'. If the title would still fit any other clip, rewrite it.\n4. No lies: every name, number and claim must be visible on screen or said in the clip. Exact amounts as said/shown ($12,000,000 may be written $12M). No invented outcomes.\n5. Length: {min_words}-{max_words} words, at most {max_chars} characters, {max_lines} lines. Sentence case (the title style sets the case). No emoji unless the spec turns title emoji on (then at most {emoji_max}).\n6. Write 3 candidates, run `python -m bulk.titles check` on each with the transcript + screen text as evidence, keep the best that passes. If none passes, write none (no title beats a generic title).",
+ "templates": ["{who} {did} {what}", "{who} {did} {number} {what}", "{what} {number}: {who} {did}"]
+}

@@ -1,7 +1,11 @@
 {
- "_doc": "Open-licence caption fonts (SIL OFL 1.1) installed on the render runner by python -m bulk.fonts into the engine fonts dir (the libass fontsdir of the engine's ass filter). sha256 pinned (measured 2026-12-22 from these URLs); a download or hash failure skips that font with a warning and the style falls back to the engine font (listed in spec_unhonoured).",
+ "_doc": "Open-licence caption + title fonts (SIL OFL 1.1) installed on the render runner by python -m bulk.fonts into the engine fonts dir (the libass fontsdir of the engine's ass filter). sha256 pinned (measured 2026-12-22 from these URLs); a download or hash failure skips that font with a warning and the style falls back to the engine font (listed in spec_unhonoured). repo_file = the font is vendored in the repo (fonts/, OFL text beside it): installed from the checkout, no network; url is only the fallback. ass_family / weight = how libass selects it (\\fn family + \\b weight).",
  "version": "ucl-fonts-1",
  "fonts": [
+  {"family": "Montserrat Bold", "file": "Montserrat-Bold.ttf", "ass_family": "Montserrat", "weight": 700, "licence": "OFL-1.1", "licence_url": "https://github.com/JulietaUla/Montserrat/blob/master/OFL.txt",
+   "repo_file": "fonts/Montserrat-Bold.ttf", "_why": "title font (2026-12-23 owner: title and captions must not share a font); vendored so the runner never depends on a download",
+   "url": "https://github.com/JulietaUla/Montserrat/raw/master/fonts/ttf/Montserrat-Bold.ttf",
+   "sha256": "bc6e854971cea46b463be6f9eef4d9cd52f51cfc1fc0dd90c9d3e6483dc0ec61"},
   {"family": "Montserrat ExtraBold", "file": "Montserrat-ExtraBold.ttf", "licence": "OFL-1.1", "licence_url": "https://github.com/JulietaUla/Montserrat/blob/master/OFL.txt",
    "url": "https://github.com/JulietaUla/Montserrat/raw/master/fonts/ttf/Montserrat-ExtraBold.ttf",
    "sha256": "d3ac6a843d3ba6d5cafd44cf39e437055c8aed7e261010f595f57d3c7b3e2c1b"},

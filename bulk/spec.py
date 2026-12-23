@@ -27,7 +27,13 @@ CHOICES = {
     "captions.emoji.source": ("keywords", "llm_tag", "none"),
     "captions.animation": ("style", "none", "pop", "bounce", "fade", "karaoke"),
     "title.text_source": ("hook", "none"),
-    "title.case": ("as_is", "upper", "sentence"),
+    "title.case": ("style", "as_is", "upper", "sentence", "title"),
+    "title.weight": ("style", "regular", "medium", "semibold", "bold", "extrabold", "black"),
+    "captions.weight": ("style", "regular", "medium", "semibold", "bold", "extrabold", "black"),
+    "title.background": ("style", "card", "shadow", "outline", "none"),
+    "captions.background": ("style", "none", "box"),
+    "title.highlight.words": ("style", "none", "numbers", "concrete"),
+    "title.rules.on_reject": ("replace", "drop", "keep"),
     "title.emoji.source": ("keywords", "none"),
     "title.placement": ("auto_free_space", "seam", "fixed"),
     "title.duration": ("whole_clip", "intro"),
@@ -49,6 +55,9 @@ RANGES = {
     "cuts.finish_thought.max_extend_s": (0, 60), "cuts.finish_thought.continue_gap_s": (0, 5), "cuts.finish_thought.stop_gap_s": (0.1, 10),
     "captions.words_per_page": (1, 12), "captions.red_cap": (0, 10), "captions.emoji.per_page_max": (0, 3),
     "title.max_lines": (1, 4), "title.emoji.max": (0, 3), "title.fixed_y": (0, 1920),
+    "title.size": (0, 200), "captions.size": (0, 250), "title.stroke_px": (-1, 20), "captions.stroke_px": (-1, 30),
+    "title.rules.max_chars": (10, 120), "title.rules.min_words": (1, 10), "title.rules.max_words": (2, 25),
+    "title.rules.min_score": (-20, 50), "title.rules.support_min": (0, 1),
     "number_pop.hold_s": (0.3, 10), "quote_line.max_words": (1, 20), "watermark.opacity": (0, 1), "hashtags.max": (0, 30),
     "music.volume_db": (-60, 0),
     "framing.zoom.max": (1.0, 3.0), "framing.zoom.min": (1.0, 3.0), "framing.zoom.margin_px": (0, 200),
@@ -67,6 +76,19 @@ NOT_IMPLEMENTED = {
     "music.enabled": "music bed not built", "sfx.enabled": "spec control of engine sfx not built", "punch_in.enabled": "punch-in not built",
     "framing.hud_avoid.enabled": "HUD avoidance not built", "compliance.logo_blur": "logo blur not built",
 }
+
+
+# every element the renderer can draw, by spec section (spec_apply removes the plan graphic when <section>.enabled=false)
+GRAPHIC_SWITCHES = ("name_tag", "meter", "number_pop", "quote_line", "end_card", "progress_bar", "emoji_inline", "flash", "zoom_punch", "splash_insert")
+
+
+def effective_font(S, what):
+    """Font family the title / captions will be drawn in: spec key unless 'style', else the registry style's font
+    ('engine' = the engine caption font)."""
+    sec = S.get(what) or {}; R = S.get("_registry") or {}
+    st = ((R.get("title_styles") if what == "title" else R.get("caption_styles")) or {}).get(sec.get("style")) or {}
+    f = sec.get("font")
+    return f if f not in (None, "", "style") else st.get("font")
 
 
 class SpecError(ValueError):
@@ -167,9 +189,22 @@ def check_resolved(S):
     if ts and S.get("title", {}).get("style") not in ts:
         e.append(f"title.style '{S['title'].get('style')}' is not a registered title style (known: {', '.join(sorted(ts))})")
     pal = R.get("palette") or {}
-    for p in ("captions.highlight.word", "captions.highlight.key"):
+    if ts:
+        for n, t in ts.items():
+            for k in ("font", "size", "case", "colours", "background"):
+                if k not in t: e.append(f"title style '{n}': missing '{k}'")
+            for ck, cv in (t.get("colours") or {}).items():
+                if pal and cv not in pal: e.append(f"title style '{n}': colour {ck}={cv!r} not in the palette")
+    for p in ("captions.highlight.word", "captions.highlight.key", "captions.colour.text", "captions.colour.stroke",
+              "title.colour.text", "title.colour.box", "title.colour.stroke", "title.highlight.colour"):
         v = get(S, p)
         if pal and v not in pal and v != "style": e.append(f"{p} = {v!r}: must be 'style' or a palette colour ({', '.join(sorted(pal))})")
+    T, Cp = S.get("title") or {}, S.get("captions") or {}
+    if T.get("distinct_from_captions", True) and T.get("enabled", True) and Cp.get("enabled", True) and (S.get("overlays") or {}).get("enabled", True):
+        tf, cf = effective_font(S, "title"), effective_font(S, "captions")
+        if tf and cf and tf == cf:
+            e.append(f"title and captions share the font {tf!r}: set title.font or captions.font to another family "
+                     f"(owner rule 2026-12-23: title and captions never share a font/style; title.distinct_from_captions=false lifts it)")
     zones = S.get("platform", {}).get("safe_zones", {})
     for t in S.get("platform", {}).get("targets", []):
         if t not in zones: e.append(f"platform.targets '{t}' has no platform.safe_zones entry")
@@ -204,7 +239,7 @@ def from_legacy(style=None, discovery=None):
         cu = {k: v for k, v in (style.get("cuts") or {}).items() if k in ("min_len", "max_len", "edge_pad_s", "sentence_edges")}
         if cu: out["cuts"] = merge(out.get("cuts", {}), cu)
         for g in style.get("graphics_off") or []:
-            if g in ("name_tag", "number_pop", "quote_line", "end_card", "progress_bar"): out[g] = {"enabled": False}
+            if g in GRAPHIC_SWITCHES: out[g] = {"enabled": False}
             elif g in ("title_box", "headline"): out["title"] = {"enabled": False}
         if (style.get("hook") or {}).get("whole_clip") is False: out.setdefault("title", {})["duration"] = "intro"
     return out
@@ -302,7 +337,11 @@ def registry(campaign, root=ROOT):
     em = (_load(os.path.join(root, "_default", "emoji_map.json")) or {}).get("keywords", {})
     if campaign != "_default": em = dict(em, **((_load(os.path.join(root, campaign, "emoji_map.json")) or {}).get("keywords", {})))
     R["emoji_map"] = em
-    R["fonts"] = [{k: f[k] for k in ("family", "file", "licence")} for f in (_load(os.path.join(root, "_default", "fonts.json")) or {}).get("fonts", [])]
+    R["fonts"] = [{k: f[k] for k in ("family", "file", "licence", "ass_family", "weight", "repo_file") if k in f} for f in (_load(os.path.join(root, "_default", "fonts.json")) or {}).get("fonts", [])]
+    try:
+        from . import titles as TT
+        R["titles"] = TT.lexicon(campaign, root)
+    except Exception as ex: raise SpecError(f"titles lexicon: {ex}")
     for n, s in R["caption_styles"].items():
         for k in ("font", "size", "case", "max_words", "highlight", "colours", "animation"):
             if k not in s: raise SpecError(f"caption style '{n}': missing '{k}'")

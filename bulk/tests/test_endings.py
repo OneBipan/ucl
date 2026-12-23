@@ -117,7 +117,9 @@ class ZoomAndPolicy(unittest.TestCase):
     def test_caption_layer_skipped_when_spec_disables(self):
         S = {"captions": {"enabled": False}}
         self.assertEqual(Q.caption_layer({"director": {"beats": []}}, [], {}, S)["status"], "SKIPPED")
-        self.assertEqual(Q.caption_layer({"director": {"beats": []}}, [], {"compliance": {"render_checks": ["captions_exact"]}}, S)["status"], "REVIEW")
+        # 2026-12-23 owner: captions off -> caption checks not applicable; captions_exact (shown captions exact) does not require them
+        self.assertEqual(Q.caption_layer({"director": {"beats": []}}, [], {"compliance": {"render_checks": ["captions_exact"]}}, S)["status"], "SKIPPED")
+        self.assertEqual(Q.caption_layer({"director": {"beats": []}}, [], {"compliance": {"render_checks": ["captions_required"]}}, S)["status"], "REVIEW")
         self.assertEqual(Q.caption_layer({"director": {"beats": []}}, [], {}, None)["status"], "FAIL")     # no spec: unchanged
 
 

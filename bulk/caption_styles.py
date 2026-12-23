@@ -24,15 +24,19 @@ def _default_registry():
     with open(os.path.join(REPO, "presets", "_default", "caption_styles.json"), encoding="utf-8") as f: cs = json.load(f)
     with open(os.path.join(REPO, "presets", "_default", "emoji_map.json"), encoding="utf-8") as f: em = json.load(f)
     strip = lambda d: {k: v for k, v in d.items() if not k.startswith("_")}
-    return {"caption_styles": {k: strip(v) for k, v in cs["styles"].items()}, "title_styles": {k: strip(v) for k, v in cs.get("title_styles", {}).items()},
-            "palette": cs["palette"], "emoji_map": em["keywords"]}
+    try:
+        with open(os.path.join(REPO, "presets", "_default", "fonts.json"), encoding="utf-8") as f: fo = json.load(f).get("fonts", [])
+    except Exception: fo = []
+    return {"caption_styles": {k: strip(v) for k, v in cs["styles"].items() if not k.startswith("_")},
+            "title_styles": {k: strip(v) for k, v in cs.get("title_styles", {}).items() if not k.startswith("_")},
+            "palette": cs["palette"], "emoji_map": em["keywords"], "fonts": fo}
 
 
 def configure(registry=None, fonts_ok=None):
     """Use the resolved spec's registry (styles, palette, emoji map) and the installed font list."""
     global SPEC, STYLES, PALETTE
     _REG.clear(); _REG.update(_default_registry())
-    if registry: _REG.update({k: v for k, v in registry.items() if k in ("caption_styles", "title_styles", "palette", "emoji_map") and v})
+    if registry: _REG.update({k: v for k, v in registry.items() if k in ("caption_styles", "title_styles", "palette", "emoji_map", "fonts") and v})
     if fonts_ok is not None: FONTS_OK.clear(); FONTS_OK.update(fonts_ok)
     PALETTE = dict(_REG["palette"])
     SPEC = {k: v for k, v in _REG["caption_styles"].items() if not v.get("engine")}
@@ -90,7 +94,15 @@ def _style(name, cap=None):
     if o.get("case") not in (None, "style"): sp["case"] = o["case"]
     if o.get("animation") not in (None, "style"): sp["animation"] = o["animation"]
     if o.get("font") not in (None, "style"): sp["font"] = o["font"]
+    if o.get("weight") not in (None, "style"): sp["weight"] = o["weight"]
+    if o.get("size"): sp["size"] = o["size"]
+    if o.get("stroke_px") not in (None, -1): sp["outline_px"] = o["stroke_px"]
+    if o.get("background") == "none": sp["box"] = None
+    elif o.get("background") == "box" and not sp.get("box"): sp["box"] = {"colour": "black", "alpha": "&H40&", "pad": 14}
     cols = dict(sp.get("colours") or {})
+    for ck, sk in (("text", "text"), ("stroke", "outline")):
+        v = (o.get("colour") or {}).get(ck)
+        if v not in (None, "style"): cols[sk] = v
     if o.get("highlight") not in (None, "style"): cols["highlight"] = o["highlight"]
     if o.get("key"): cols["key"] = o["key"]
     sp["colours"] = cols
@@ -116,10 +128,37 @@ def cues(cap, dur, hide=(), style=None):
     return out
 
 
+WEIGHTS = {"regular": 400, "medium": 500, "semibold": 600, "bold": 700, "extrabold": 800, "black": 900}
+FALLBACK_FAMILY = "DejaVu Sans"      # system font on ubuntu runners (fontconfig dependency); used when a title font is missing
+
+
+def font_info(family):
+    """Manifest entry of a family (presets/_default/fonts.json) or {}."""
+    return next((f for f in (_REG.get("fonts") or []) if f.get("family") == family), {})
+
+
+def font_file(G, family):
+    """Path of the font file of a family (engine fonts dir where bulk.fonts installs, else the repo's vendored copy)."""
+    fi = font_info(family)
+    if not fi: return None
+    dirs = [os.path.join(os.path.dirname(getattr(G, "FONT", "") or ""), ""), os.path.join(REPO, "fonts")]
+    for d in dirs:
+        p = os.path.join(d, fi["file"])
+        if d and os.path.exists(p): return p
+    return None
+
+
+def _wtag(weight):
+    w = WEIGHTS.get(weight) if isinstance(weight, str) else weight
+    return f"\\b{int(w)}" if w else ""
+
+
 def _font_tag(G, sp):
     f = sp.get("font") or "engine"
-    if f == "engine": return ""
-    if f in FONTS_OK: return f"\\fn{f}"
+    if f == "engine": return _wtag(sp.get("weight")) if sp.get("weight") not in (None, "style") else ""
+    if f in FONTS_OK:
+        fi = font_info(f); w = sp.get("weight") if sp.get("weight") not in (None, "style") else fi.get("weight")
+        return f"\\fn{fi.get('ass_family', f)}" + _wtag(w)
     MISSING_FONTS.add(f); return ""
 
 
@@ -193,43 +232,171 @@ BOX_STYLE = "Style: CapBox,{fam},60,&H00000000,&H00000000,&H00FFFFFF,&H00000000,
 
 
 EMOJI_RX = re.compile(r"[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F\u200D]")
-TITLE_EMOJI_SPACES = 5          # \h per emoji reserved at the end of the last line, so the white box also holds the emoji
+TITLE_EMOJI_SPACES = 5          # \\h per emoji reserved at the end of the last line, so the card also holds the emoji
+DEFAULT_TITLE_STYLE = {"font": "Montserrat Bold", "weight": "bold", "size": 52, "size_3_lines": 46, "case": "sentence", "max_width_px": 880,
+                       "colours": {"text": "white", "box": "ink", "stroke": "black", "highlight": "yellow"}, "background": "card",
+                       "box_alpha": "&H1A&", "radius": 24, "pad_x": 30, "pad_y": 18, "stroke_px": 0,
+                       "shadow": {"y": 0, "blur": 0, "alpha": "&H80&"}, "highlight_words": "none"}
 
 
-def _title_lines(g):
-    """-> (lines, css size, emoji list). Emoji leave the text (libass has no colour-emoji font) and go to g['emoji']."""
+def title_style(g):
+    """Registry title style (g['style'], spec title.style) merged with the spec's title overrides (g['ucl'], set by
+    bulk/spec_apply.py). Old plans without a style get the default clean card (never the caption font)."""
+    ts = _REG.get("title_styles") or {}
+    st = dict(DEFAULT_TITLE_STYLE, **(ts.get(g.get("style") or "") or ts.get("clean_card") or {}))
+    st["colours"] = dict(DEFAULT_TITLE_STYLE["colours"], **(st.get("colours") or {}))
+    o = g.get("ucl") or {}
+    for k in ("font", "weight", "background", "case"):
+        if o.get(k) not in (None, "", "style"): st[k] = o[k]
+    if o.get("size"): st["size"] = o["size"]; st["size_3_lines"] = int(o["size"] * 0.88)
+    if o.get("stroke_px") not in (None, -1): st["stroke_px"] = o["stroke_px"]
+    for ck, v in (o.get("colour") or {}).items():
+        if v not in (None, "style"): st["colours"][ck] = v
+    hl = o.get("highlight") or {}
+    if hl.get("words") not in (None, "style"): st["highlight_words"] = hl["words"]
+    if hl.get("colour") not in (None, "style"): st["colours"]["highlight"] = hl["colour"]
+    return st
+
+
+def _metric_ratio(path):
+    """(usWinAscent + usWinDescent) / unitsPerEm of a TrueType file: libass sizes a font by its OS/2 win ascent + descent
+    (same as gfx_ass._metrics), our sizes are em (css) px. Read with struct (no fontTools on the path). Montserrat Bold: 1.562
+    (checked 2026-12-23: \\fs100 renders 967 px of ink where the em-100 width is 1517 px)."""
+    import struct
+    try:
+        with open(path, "rb") as f: b = f.read()
+        n = struct.unpack(">H", b[4:6])[0]; tab = {}
+        for i in range(n):
+            tag, _, off, ln = struct.unpack(">4sIII", b[12 + 16 * i: 28 + 16 * i]); tab[tag] = off
+        upm = struct.unpack(">H", b[tab[b"head"] + 18: tab[b"head"] + 20])[0]
+        wa, wd = struct.unpack(">HH", b[tab[b"OS/2"] + 74: tab[b"OS/2"] + 78])
+        return (wa + wd) / float(upm)
+    except Exception:
+        try:
+            from PIL import ImageFont
+            a, d = ImageFont.truetype(path, 100).getmetrics(); return (a + d) / 100.0
+        except Exception: return 1.2
+
+
+def _measure(G, path, txt, size):
+    if path:
+        try:
+            from PIL import ImageFont
+            return float(ImageFont.truetype(path, int(size)).getlength(txt))
+        except Exception: pass
+    return len(txt) * size * 0.56
+
+
+def _title_font(G, st):
+    """-> (ass override tag for font + weight, font file for measuring, family used). A title font that is not installed
+    falls back to DejaVu Sans bold (system), never to the caption font; the miss is reported (spec_unhonoured)."""
+    f = st.get("font") or "engine"; w = st.get("weight")
+    if f == "engine": return _wtag(w), getattr(G, "FONT", None), getattr(G, "FAM", "engine")
+    if f in FONTS_OK:
+        fi = font_info(f); fam = fi.get("ass_family", f)
+        return f"\\fn{fam}" + _wtag(w if w not in (None, "style") else fi.get("weight")), font_file(G, f), f
+    MISSING_FONTS.add(f)
+    return f"\\fn{FALLBACK_FAMILY}\\b1", None, FALLBACK_FAMILY
+
+
+def _title_lines(g, G=None, st=None, path=None):
+    """-> (lines, css size, emoji list). Lines wrap by measured width (style max_width_px minus padding); emoji leave the
+    text (libass has no colour-emoji font) and go to g['emoji']."""
+    st = st or title_style(g)
     found = [m.group(0) for m in re.finditer(r"[\U0001F000-\U0001FAFF\u2600-\u27BF]\uFE0F?", g["text"])]
     txt = EMOJI_RX.sub("", g["text"]).strip(); emo = list(g.get("emoji") or []) or found
-    words, ln, cur = txt.split(), [], ""
-    for w in words:
-        if len(cur) + len(w) + 1 > 26 and cur: ln.append(cur); cur = w
-        else: cur = (cur + " " + w).strip()
-    ln.append(cur); ln = ln[:g.get("max_lines", 3)]; size = 58 if len(ln) <= 2 else 50
+    maxl = int(g.get("max_lines", 2)); maxw = int(st.get("max_width_px", 880)) - 2 * int(st.get("pad_x", 0))
+    for size in (int(st["size"]), int(st.get("size_3_lines", st["size"] * 0.88)), int(st["size"] * 0.78)):
+        words, ln, cur = txt.split(), [], ""
+        for w in words:
+            nxt = (cur + " " + w).strip()
+            if cur and _measure(G, path, nxt, size) > maxw: ln.append(cur); cur = w
+            else: cur = nxt
+        ln.append(cur)
+        if len(ln) <= maxl: break
+    if len(ln) > maxl:                                       # still too long: last line ends with an ellipsis, never overflows
+        ln = ln[:maxl]; last = ln[-1]
+        while last and _measure(G, path, last + "\u2026", size) > maxw: last = last.rsplit(" ", 1)[0] if " " in last else last[:-1]
+        ln[-1] = last + "\u2026"
     return ln, size, emo[:2]
 
 
-def title_box(g, G, W=1080):
-    """{id:title_box, text, t0, t1, y | yc, emoji?, max_lines?}: persistent hook title (white box, black text), lines of ~26
-    chars. yc = centre y from bulk/placement.py; else the old rule (box bottom at y - 8). Emoji (g['emoji_on']) are drawn as
-    PNG overlays by title_emoji() over spaces reserved at the end of the last line."""
-    ln, size, emo = _title_lines(g)
+def _hl_words(txt, mode):
+    if mode == "numbers": return {w for w in txt.split() if re.search(r"\d", w)}
+    if mode == "concrete": return {w for w in txt.split() if re.search(r"\d", w) or (w[:1].isupper() and txt.split().index(w) > 0) or re.match(r"^[a-z]+[A-Z]", w)}
+    return set()
+
+
+def _rounded(w, h, r):
+    r = max(0, min(int(r), int(h // 2), int(w // 2))); w, h = int(w), int(h)
+    if not r: return f"m 0 0 l {w} 0 l {w} {h} l 0 {h}"
+    return (f"m {r} 0 l {w - r} 0 b {w} 0 {w} 0 {w} {r} l {w} {h - r} b {w} {h} {w} {h} {w - r} {h} "
+            f"l {r} {h} b 0 {h} 0 {h} 0 {h - r} l 0 {r} b 0 0 0 0 {r} 0")
+
+
+LINE_SPACING = 1.22     # title line pitch in em: each line is its own ASS event (libass would use the font's full win height)
+
+
+def title_geometry(g, G, W=1080):
+    """-> dict(lines, size, emoji, box [x0, y0, w, h], cx, cy, style, font tag, path) of one title graphic."""
+    st = title_style(g); tag, path, fam = _title_font(G, st)
+    emo_on = bool(g.get("emoji") and g.get("emoji_on"))
+    if emo_on: st = dict(st, max_width_px=int(st.get("max_width_px", 880)) - int(st["size"] * 1.2 * len(g["emoji"][:2])))   # room for the emoji
+    ln, size, emo = _title_lines(g, G, st, path)
     if emo and g.get("emoji_on"): ln[-1] = ln[-1] + "\\h" * (TITLE_EMOJI_SPACES * len(emo))
-    pos = f"\\an5\\pos({W // 2},{int(g['yc'])})" if g.get("yc") is not None else f"\\an2\\pos({W // 2},{g.get('y', 760) - 8})"
-    return [f"Dialogue: 3,{G.T(g['t0'])},{G.T(g['t1'])},CapBox,,0,0,0,,{{{pos}\\fs{G.fs(size)}}}" + "\\N".join(G.esc(x).replace("\\\\h", "\\h") for x in ln)]
+    ratio = _metric_ratio(path) if path else 1.2
+    lh = size * LINE_SPACING; tw = max(_measure(G, path, x.replace("\\h", " "), size) for x in ln)
+    tw = min(tw, W - 40 - 2 * int(st.get("pad_x", 0)))
+    bw = tw + 2 * int(st.get("pad_x", 0)); bh = len(ln) * lh + 2 * int(st.get("pad_y", 0))
+    if g.get("yc") is not None: cy = int(g["yc"])
+    else: cy = int(g.get("y", 760) - 8 - bh / 2)                # old rule: box bottom at y - 8
+    return {"lines": ln, "size": size, "emoji": emo, "box": [int(W / 2 - bw / 2), int(cy - bh / 2), int(bw), int(bh)], "cx": W // 2, "cy": cy,
+            "style": st, "tag": tag, "path": path, "family": fam, "lh": lh, "ratio": ratio}
+
+
+def title_box(g, G, W=1080):
+    """{id:title_box, text, t0, t1, y | yc, style?, ucl?, emoji?, max_lines?}: whole-clip hook title in its OWN style
+    (title_styles; default clean_card = Montserrat Bold, sentence case, white on a dark rounded card), never the caption
+    font. yc = centre y from bulk/placement.py; else the old rule (box bottom at y - 8). Card = ASS vector drawing
+    (rounded rect) on layer 3, text on layer 4; shadow / outline backgrounds draw no card."""
+    m = title_geometry(g, G, W); st = m["style"]; col = st["colours"]; P = PALETTE
+    txtc = P.get(col.get("text"), P["white"]); boxc = P.get(col.get("box"), P.get("black")); strokec = P.get(col.get("stroke"), P["black"])
+    hlc = P.get(col.get("highlight"), P["yellow"]); bg = st.get("background", "card")
+    t0, t1 = G.T(g["t0"]), G.T(g["t1"]); out = []
+    x0, y0, bw, bh = m["box"]
+    if bg == "card":
+        out.append(f"Dialogue: 3,{t0},{t1},Cap,,0,0,0,,{{\\an7\\pos({x0},{y0})\\p1\\bord0\\shad0\\c{boxc}\\1a{st.get('box_alpha', '&H00&')}}}"
+                   + _rounded(bw, bh, st.get("radius", 20)) + "{\\p0}")
+    sh = st.get("shadow") or {}
+    stroke = int(st.get("stroke_px", 0)); blur = sh.get("blur", 0)
+    if bg == "shadow": fx = f"\\bord{max(1, stroke) / 2:g}\\3c{strokec}\\shad{sh.get('y', 4)}\\4c&H000000&\\4a{sh.get('alpha', '&H50&')}\\blur{blur or 4}"
+    elif bg == "outline": fx = f"\\bord{max(2, stroke) / 2:g}\\3c{strokec}\\shad0"
+    else: fx = (f"\\bord{stroke / 2:g}\\3c{strokec}" if stroke else "\\bord0") + "\\shad0"
+    hw = _hl_words(" ".join(m["lines"]), st.get("highlight_words", "none"))
+    def esc_line(x):
+        parts = []
+        for w in x.split(" "):
+            e = G.esc(w).replace("\\\\h", "\\h")
+            parts.append(f"{{\\c{hlc}}}{e}{{\\c{txtc}}}" if w in hw else e)
+        return " ".join(parts)
+    n = len(m["lines"])
+    for i, x in enumerate(m["lines"]):                    # one event per line at a fixed pitch (lh), centred on the card
+        y = int(round(m["cy"] + (i - (n - 1) / 2) * m["lh"]))
+        out.append(f"Dialogue: 4,{t0},{t1},Cap,,0,0,0,,{{\\an5\\pos({m['cx']},{y})\\fs{round(m['size'] * m['ratio'], 1)}{m['tag']}\\c{txtc}{fx}\\q2}}"
+                   + esc_line(x))
+    return out
 
 
 def title_emoji(g, G, W=1080, emoji_png=None):
     """Overlays [{png, x, y, size, t0, t1}] for the title's emoji, placed in the reserved space of the last line."""
-    ln, size, emo = _title_lines(g)
+    m = title_geometry(g, G, W); ln, size, emo = m["lines"], m["size"], m["emoji"]
     if not (emo and g.get("emoji_on") and emoji_png): return []
-    last = ln[-1]; sp = _text_w(G, " ", size) or size * 0.28; tw = _text_w(G, last, size) + sp * TITLE_EMOJI_SPACES * len(emo)
-    lh = size * 1.25; eb = int(size * 1.15); n = len(ln)
-    cy = (g["yc"] + (n - 1) * lh / 2) if g.get("yc") is not None else (g.get("y", 760) - 8 - 16 - lh / 2)
+    last = ln[-1].replace("\\h", ""); sp = _measure(G, m["path"], " ", size) or size * 0.28
+    tw = _measure(G, m["path"], last, size) + sp * TITLE_EMOJI_SPACES * len(emo)
+    eb = int(size * 1.15); n = len(ln); cy = m["cy"] + (n - 1) * m["lh"] / 2
     x = W / 2 + tw / 2 - sp * TITLE_EMOJI_SPACES * len(emo) + sp * 0.5
-    out = []
-    for k, e in enumerate(emo):
-        out.append({"png": emoji_png(e), "x": int(x + k * sp * TITLE_EMOJI_SPACES), "y": int(cy - eb / 2), "size": eb, "t0": g["t0"], "t1": g["t1"]})
-    return out
+    return [{"png": emoji_png(e), "x": int(x + k * sp * TITLE_EMOJI_SPACES), "y": int(cy - eb / 2), "size": eb, "t0": g["t0"], "t1": g["t1"]}
+            for k, e in enumerate(emo)]
 
 
 def quote_line(g, G, W=1080):

@@ -41,24 +41,30 @@ def _loud_runs(a, b, audio, quiet):
     return [(round(x, 2), round(y, 2)) for x, y in runs if y - x >= 0.8]
 
 
-def clean_heading(clip, comp):
-    """The engine heading is the first words of the clip with a 'Name:' prefix, cut mid-phrase. Hook title instead: the
-    shortest complete sentence (3-9 words) of the payoff / event with an exact money amount or a strong cue word, never a
-    speaker label (owner: no name text on screen). None good -> no heading at all (better than a broken one)."""
-    import re as _re
-    strong = _re.compile(r"\$|\d|million|thousand|\bk\b|win|won|lost|insane|crazy|no way|oh my god|let'?s go|funded|giveaway|giving", _re.I)
-    txt = " ".join(str(clip.get(k) or "") for k in ("payoff", "event", "cause"))
-    sents = [x.strip() for x in _re.split(r"(?<=[.!?])\s+", txt) if x.strip()]
-    sents = [_re.sub(r"^[A-Z][A-Za-z0-9_ ]{0,20}:\s*", "", x) for x in sents]
-    good = [x for x in sents if 3 <= len(x.split()) <= 9 and strong.search(x)]
-    seen, uniq = set(), []
-    for x in good:
-        k = _re.sub(r"\W+", "", x.lower())
-        if k not in seen: seen.add(k); uniq.append(x)
-    pick = min(uniq, key=lambda x: (0 if _re.search(r"\$|\d", x) else 1, len(x))) if uniq else ""
+def clean_heading(clip, comp, spec=None, campaign="_default"):
+    """Hook title for the clip (bulk/titles.py; spec title.rules). The engine heading is the first words of the clip with a
+    'Name:' prefix, cut mid-phrase; an agent title may be generic hype. Kept only when it passes the title gate (specific,
+    concrete, supported by the clip's words, length / emoji rules); otherwise the best passing candidate built from the
+    clip's own sentences (payoff / event / cause, plus any screen text the agent recorded in clip['title_evidence']).
+    None passes -> no heading at all (better than a generic one). Natural case is kept: the title style sets the case.
+    -> picked title ('' when none); clip['title_gate'] carries the verdict and candidates."""
+    from . import titles as TT
+    R = TT.rules_of(spec); lex = TT.lexicon(campaign)
+    spoken = " ".join(str(clip.get(k) or "") for k in ("payoff", "event", "cause"))
+    ev = {"spoken": spoken, "screen": str(clip.get("title_evidence") or "")}
+    given = str(clip.get("title") or clip.get("heading") or "").strip()
+    pick, gate = "", {}
+    if given:
+        v = TT.evaluate(given, ev if any(ev.values()) else None, R, lex)
+        gate = {"given": given, "ok": v["ok"], "reasons": v["reasons"], "score": v["score"]}
+        if v["ok"]: pick = given
+    if not pick:
+        cands = TT.candidates(ev, R, lex, n=3); gate["candidates"] = cands
+        pick = cands[0]["title"] if cands else ""
     for k in ("heading", "title"):
-        if k in clip: clip[k] = pick.upper() if k == "heading" else pick
+        if k in clip or pick: clip[k] = pick
     if not pick and clip.get("opening") == "heading": clip["opening"] = "none"
+    clip["title_gate"] = gate
     return pick
 
 
@@ -208,7 +214,7 @@ def main(a):
         if st == "short":
             meta.append({"plan_id": pclip["id"], "candidate": src["id"], "dropped": [f"edited {edited} s < min {lo:g} s after restoring sound and next sentences"]}); continue
         comp = src["compliance"]
-        clean_heading(aclip, comp)
+        clean_heading(aclip, comp, S, S.get("campaign") or "_default")
         cap = (aclip.get("heading") or aclip.get("title") or "").strip()
         if comp.get("money_exact"): cap += " (" + ", ".join(comp["money_exact"][:3]) + ")"
         tags = list(comp.get("hashtags", []))
@@ -220,7 +226,8 @@ def main(a):
         meta.append({"plan_id": pclip["id"], "candidate": src["id"], "rank": src["rank"], "span": [src["s"], src["e"]], "category": src["category"],
                      "reason": src["reason"], "signals": src["signals"], "compliance": comp,
                      "edited_s": edited, "length_fix": {"status": st, "added": added, "finish_thought": fin},
-                     "post_caption": (cap + " " + " ".join(tags)).strip()})
+                     "post_caption": (cap + " " + " ".join(tags)).strip(), "title_gate": aclip.pop("title_gate", {}),
+                     "title_evidence": aclip.pop("title_evidence", "")})
     plans = {"version": "ucl-bulk-plans-1", "discovery": C.get("version"), "items": [{"source": opt("--source", fid), "fid": fid,
              "profile": opt("--profile", ""), "answer": {"clips": keep, "rejected": ans.get("rejected", [])}, "meta": meta}],
              "rejected_by_agent": sorted(rej)}

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Install the open-licence caption fonts (presets/_default/fonts.json) into a fonts dir (stdlib only).
 On the runner the target is the engine's fonts dir, which the engine's libass pass reads (ass filter fontsdir=<engine>/fonts).
-Each font: download -> sha256 check -> copy. Any failure skips THAT font with a warning; styles using it fall back to the
+Each font: vendored repo file (repo_file, no network) or download -> sha256 check -> copy. Any failure skips THAT font with a warning; styles using it fall back to the
 engine font and the render lists it in spec_unhonoured. Never fails the job.
 
 usage: python -m bulk.fonts <fonts_dir> <status.json> [--manifest presets/_default/fonts.json] [--cache ~/ucl-fonts]
@@ -29,8 +29,12 @@ def install(dest, manifest=MANIFEST, cache=None, fetch=None):
         rec = {"family": f["family"], "file": f["file"], "licence": f.get("licence")}
         tmp = os.path.join(cache, f["file"])
         try:
-            if not (os.path.exists(tmp) and sha256(tmp) == f.get("sha256")):
-                fetch(f["url"], tmp)
+            rf = os.path.join(REPO, f["repo_file"]) if f.get("repo_file") else None
+            if rf and os.path.exists(rf) and (not f.get("sha256") or sha256(rf) == f["sha256"]):
+                shutil.copyfile(rf, tmp); rec["from"] = "repo"
+            elif not (os.path.exists(tmp) and sha256(tmp) == f.get("sha256")):
+                fetch(f["url"], tmp); rec["from"] = "download"
+            else: rec["from"] = "cache"
             got = sha256(tmp)
             if f.get("sha256") and got != f["sha256"]:
                 rec.update(status="skipped", why=f"sha256 {got[:12]} != pinned {f['sha256'][:12]}"); os.remove(tmp)

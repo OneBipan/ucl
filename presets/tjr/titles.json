@@ -1,0 +1,9 @@
+{
+ "_doc": "TJR hook-title vocabulary: names and terms that count as concrete in this campaign (adds to presets/_default/titles.json). Names here are only allowed in a title when the clip says or shows them (support check).",
+ "version": "ucl-titles-1",
+ "entities": ["TJR", "xQc", "Bitcoin", "BTC", "Nvidia", "Tesla", "Anthropic", "OpenAI", "ChatGPT", "Logan Paul", "Breckie Hill", "Kick", "Twitch",
+  "Nasdaq", "S&P", "Fed", "Powell", "Elon", "Trump", "memecoin", "memecoins", "prop firm", "funded"],
+ "extra_generic_words": ["trading", "trader"],
+ "extra_empty_phrases": ["day in the life of a trader"],
+ "prompt_extra": "TJR streams watching X/Twitter posts. The best titles name the post's subject (who did what, the exact number) and his reaction's reason, not his reaction word. 'trading' alone is not specific: name the asset, the amount or the result."
+}

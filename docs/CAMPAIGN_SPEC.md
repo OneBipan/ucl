@@ -112,20 +112,51 @@ Reader = module that reads the key. RESERVED = documented, not built: when switc
 | `captions.highlight.word` | string | `"style"` | spoken-word colour: style / palette name (registry styles) | caption_styles |
 | `captions.highlight.key` | string | `"red"` | key-word (red) colour | caption_styles |
 | `captions.font` | string | `"style"` | style / font family from fonts.json (falls back to engine font if not installed) | caption_styles._font_tag |
+| `captions.weight` | string one of style, regular, medium, semibold, bold, extrabold, black | `"style"` | font weight (\\b) for registry styles | caption_styles._font_tag |
+| `captions.size` | number range 0..250 | `0` | caption size in px (0 = style) | caption_styles._style |
+| `captions.colour.text` | string | `"style"` | text colour: style / palette name | caption_styles._style |
+| `captions.colour.stroke` | string | `"style"` | stroke (outline) colour: style / palette name | caption_styles._style |
+| `captions.stroke_px` | number range -1..30 | `-1` | stroke width px (-1 = style) | caption_styles._style |
+| `captions.background` | string one of style, none, box | `"style"` | style / none (no plate) / box (dark box behind each page) | caption_styles._style |
 | `captions.animation` | string one of style, none, pop, bounce, fade, karaoke | `"style"` | style / none / pop / bounce / fade / karaoke | caption_styles.draw |
 | `captions.red_cap` | number range 0..10 | `2` | max red key words per clip | spec_apply |
 | `title.enabled` | bool | `true` | hook title on/off | spec_apply |
 | `title.text_source` | string one of hook, none | `"hook"` | hook (planner headline text) / none | spec_apply |
-| `title.style` | string | `"white_box"` | title style from title_styles (white_box) | spec validation; caption_styles.title_box |
-| `title.case` | string one of as_is, upper, sentence | `"as_is"` | as_is / upper / sentence | spec_apply |
+| `title.style` | string | `"clean_card"` | title style from title_styles: clean_card (Montserrat Bold, sentence case, white on a dark rounded card), soft_shadow (white, soft shadow, no box), white_box (reference look, black on white card) | spec validation; caption_styles.title_box |
+| `title.font` | string | `"style"` | style / font family from fonts.json; missing on the runner -> DejaVu Sans bold (never the caption font) | caption_styles._title_font |
+| `title.weight` | string one of style, regular, medium, semibold, bold, extrabold, black | `"style"` | font weight | caption_styles._title_font |
+| `title.size` | number range 0..200 | `0` | title size px (0 = style; shrinks for 3 lines / long text, never overflows) | caption_styles._title_lines |
+| `title.case` | string one of style, as_is, upper, sentence, title | `"style"` | style / as_is / upper / sentence / title; sentence and title keep known names (titles.json entities, screen words) | spec_apply -> titles.recase |
+| `title.colour.text` | string | `"style"` | text colour: style / palette name | caption_styles.title_style |
+| `title.colour.box` | string | `"style"` | card colour: style / palette name | caption_styles.title_style |
+| `title.colour.stroke` | string | `"style"` | stroke colour: style / palette name | caption_styles.title_style |
+| `title.stroke_px` | number range -1..20 | `-1` | stroke px (-1 = style) | caption_styles.title_box |
+| `title.background` | string one of style, card, shadow, outline, none | `"style"` | card (solid rounded box) / shadow (soft drop shadow) / outline / none | caption_styles.title_box |
+| `title.highlight.words` | string one of style, none, numbers, concrete | `"style"` | words drawn in the highlight colour: none / numbers / concrete (names + numbers) | caption_styles.title_box |
+| `title.highlight.colour` | string | `"style"` | highlight colour: style / palette name | caption_styles.title_style |
+| `title.distinct_from_captions` | bool | `true` | validation error when title and captions resolve to the same font (owner rule 2026-12-23) | spec.check_resolved |
+| `title.rules.max_chars` | number range 10..120 | `60` | title gate: max characters | titles.evaluate |
+| `title.rules.min_words` | number range 1..10 | `4` | title gate: min words | titles.evaluate |
+| `title.rules.max_words` | number range 2..25 | `12` | title gate: max words | titles.evaluate |
+| `title.rules.min_score` | number range -20..50 | `3.0` | title gate: min score (numbers 3, names 2, other proper nouns 1.5, specific words 0.8, generic -2, empty phrase -3) | titles.evaluate |
+| `title.rules.require_concrete` | bool | `true` | reject a title with no number / name and < 3 specific words | titles.evaluate |
+| `title.rules.support_min` | number range 0..1 | `0.6` | share of the title's specific words that must be said or shown (QA title_text; numbers and names must all be) | titles.evaluate |
+| `title.rules.reject_generic` | bool | `true` | reject hype words (crazy, insane, honestly ...) without 2 specific words | titles.evaluate |
+| `title.rules.on_reject` | string one of replace, drop, keep | `"replace"` | render gate on a rejected title: replace (best passing candidate from the clip's words, else none) / drop / keep (QA REVIEW) | spec_apply.title_text |
 | `title.emoji.enabled` | bool | `false` | emoji in the title as PNG overlays (keyword map) | spec_apply / caption_styles.title_emoji |
 | `title.emoji.max` | number range 0..3 | `1` | emoji count (<= 2 drawn) | spec_apply |
 | `title.emoji.source` | string one of keywords, none | `"keywords"` | keywords / none | spec_apply |
 | `title.placement` | string one of auto_free_space, seam, fixed | `"auto_free_space"` | auto_free_space (placement) / seam (old rule) / fixed (fixed_y) | spec_apply + placement |
 | `title.fixed_y` | number range 0..1920 | `0` | centre y for placement fixed | spec_apply |
 | `title.max_lines` | number range 1..4 | `2` | max title lines | caption_styles.title_box |
-| `title.duration` | string one of whole_clip, intro | `"whole_clip"` | whole_clip (title_box) / intro (engine 3.8 s headline kept) | spec_apply |
+| `title.duration` | string one of whole_clip, intro | `"whole_clip"` | whole_clip / intro (the engine headline span, ~3.8 s); both drawn as title_box in the title style | spec_apply |
+| `overlays.enabled` | bool | `true` | master switch: false removes everything drawn on the picture (captions, title, all graphics, emoji) | spec_apply; QA caption/title checks SKIPPED |
 | `name_tag.enabled` | bool | `false` | engine name badge | spec_apply (removes when false) |
+| `meter.enabled` | bool | `true` | engine meter graphic (label + % bar), when the planner makes one | spec_apply |
+| `emoji_inline.enabled` | bool | `true` | engine stand-alone emoji graphic (not caption / title emoji) | spec_apply |
+| `flash.enabled` | bool | `true` | engine white flash at a cut | spec_apply |
+| `zoom_punch.enabled` | bool | `true` | engine whole-frame punch zoom at a beat | spec_apply |
+| `splash_insert.enabled` | bool | `true` | engine Remotion splash overlay | spec_apply |
 | `number_pop.enabled` | bool | `false` | big stat pop (needs planner content; else unhonoured) | spec_apply |
 | `number_pop.hold_s` | number range 0.3..10 | `1.5` | RESERVED hold time (GRAPHICS default 1.5 s) | not read |
 | `quote_line.enabled` | bool | `false` | quote under the title (needs planner content) | spec_apply |
@@ -186,10 +217,61 @@ Reader = module that reads the key. RESERVED = documented, not built: when switc
 `shadow_blur`, `box` (null or {colour, alpha, pad}: opaque box behind the page), `animation` (none/pop/bounce/fade/karaoke),
 `pop` [start%, peak%, ms], `emoji` (inline_png/none), `position` (hint), `engine: true` = drawn by the engine's gfx_ass
 (seam_highlight; only y, red words and the emoji map are honoured). Built in: seam_highlight, karaoke_pop, boxed,
-clean_white, bold_box_pop, minimal_lower, comic_bangers. Fonts: Montserrat ExtraBold, Poppins Black, Anton, Bangers,
+clean_white, bold_box_pop, minimal_lower, comic_bangers. Fonts: Montserrat Bold (title, vendored in fonts/), Montserrat ExtraBold, Poppins Black, Anton, Bangers,
 Inter (SIL OFL 1.1, sha256-pinned, installed by `python -m bulk.fonts` into the engine fonts dir = libass fontsdir).
 Emoji: libass has no colour emoji, so caption and title emoji are PNG overlays (engine `emoji.png`), title emoji sit in
 spaces reserved at the end of the title's last line.
+
+## On-screen switches (2026-12-23: nothing is permanent)
+
+Every element the renderer can draw has its own switch; `overlays.enabled=false` removes all of them at once. Set them
+in `presets/<campaign>/campaign.json` (campaign default) or per run in the bulk.yml input `overrides` (comma separated,
+no spaces needed):
+
+| element | campaign.json | per-run override | QA when off |
+|---|---|---|---|
+| everything on the picture | `"overlays": {"enabled": false}` | `overlays.enabled=false` | caption_layer, title_text, engine captions SKIPPED |
+| speech captions | `"captions": {"enabled": false}` | `captions.enabled=false` | caption_layer SKIPPED; engine OCR `captions` SKIPPED (not PASS) |
+| caption emoji | `"captions": {"emoji": {"enabled": false}}` | `captions.emoji.enabled=false` | - |
+| hook title | `"title": {"enabled": false}` | `title.enabled=false` (or `title.text_source=none`) | title_text SKIPPED |
+| title emoji | `"title": {"emoji": {"enabled": true}}` (off by default) | `title.emoji.enabled=true` | - |
+| progress bar | `"progress_bar": {"enabled": false}` | `progress_bar.enabled=false` | - |
+| name tag | `"name_tag": {"enabled": true}` (off by default) | `name_tag.enabled=true` | - |
+| meter | `"meter": {"enabled": false}` | `meter.enabled=false` | - |
+| number pop | `"number_pop": {"enabled": true}` (off by default) | `number_pop.enabled=true` | - |
+| quote line | `"quote_line": {"enabled": true}` (off by default) | `quote_line.enabled=true` | - |
+| end card | `"end_card": {"enabled": true}` (off by default) | `end_card.enabled=true` | - |
+| stand-alone emoji graphic | `"emoji_inline": {"enabled": false}` | `emoji_inline.enabled=false` | - |
+| flash | `"flash": {"enabled": false}` | `flash.enabled=false` | - |
+| punch zoom | `"zoom_punch": {"enabled": false}` | `zoom_punch.enabled=false` | - |
+| splash insert | `"splash_insert": {"enabled": false}` | `splash_insert.enabled=false` | - |
+| watermark / CTA | RESERVED (not built; nothing is drawn; switching on is listed in spec_unhonoured) | `watermark.enabled=true` | - |
+
+Example run: `overrides = captions.enabled=false,progress_bar.enabled=false`. JSON works too:
+`{"captions.enabled": false, "title.style": "soft_shadow"}`. A switched-off element is removed from the plan before the
+render (spec_apply), so its filter / ASS line is never built. Its QA checks report SKIPPED with the reason, never PASS.
+Only a campaign whose compliance render_checks list `captions_required` turns captions-off into REVIEW (`captions_exact`
+means "shown captions must be exact" and does not require captions).
+
+## Title vs captions style (2026-12-23)
+
+Title and captions never share a font: validation fails when they resolve to the same family
+(`title.distinct_from_captions`). Defaults: title = `clean_card` (Montserrat Bold, sentence case, white on a dark rounded
+card, ASS vector card + text on its own layers); captions = the campaign's caption style (tjr: engine `seam_highlight`,
+heavy caps karaoke in The Bold Font). Montserrat Bold is vendored in the repo (`fonts/Montserrat-Bold.ttf` + OFL text) and
+installed by `bulk.fonts` from the checkout (no download); a missing title font falls back to DejaVu Sans bold (system),
+listed in spec_unhonoured, never the caption font. Every look key (`font`, `weight`, `size`, `case`, `colour.*`,
+`stroke_px`, `background`, `highlight.*`) exists for both `title.` and `captions.` (engine caption style: listed unhonoured).
+
+## Hook titles (2026-12-23)
+
+`bulk/titles.py` + `presets/_default/titles.json` (generic hype words, empty phrases, writing prompt) +
+`presets/<campaign>/titles.json` (names / vocabulary that count as concrete). Gate (`title.rules.*`): length, emoji,
+empty phrase, generic hype without 2 specific words, no concrete who / what / number, every number and name said or shown,
+specific-word support >= `support_min`. Used by plan.py (automatic heading), spec_apply (render gate, `on_reject`),
+qa_output `title_text` (support against spoken words + screen OCR with the title band masked + meta `title_evidence`)
+and the agent: `python -m bulk.titles prompt --campaign tjr`, `python -m bulk.titles check "<title>" --spoken "..."
+--screen "..." --campaign tjr`, `python -m bulk.titles suggest ...`.
 
 ## How to add a new campaign
 
