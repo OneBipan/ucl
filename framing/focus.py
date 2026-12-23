@@ -152,7 +152,9 @@ def score(c, motion=None, activity=None, W=1920, H=1080, prev=None):
     point inside + continuity (same target as the previous sample: he is still on it) + a small visible-area tie-break."""
     s = KIND_RANK.get(c["kind"], 0) * 10.0; why = [c["kind"]]
     if prev is not None and iou(prev, c["box"]) > 0.5: s += 3.0; why.append("same as before")
-    m = (motion or {}).get(c["key"])
+    ms = [(motion or {}).get(k) for k in c.get("keys") or [c["key"]]]
+    ms = [v for v in ms if v is not None]
+    m = max(ms) if ms else None
     if m is not None and m >= c.get("motion_min", 0.02) and not (motion or {}).get("_scroll"):
         s += 15.0; why.append(f"motion {m:.2f}")
     if activity and any(c["box"].contains(x, y) for x, y in activity): s += 5.0; why.append("activity inside")
@@ -190,6 +192,7 @@ def select(regions, cam, W, H, cfg=None, layout=None, motion=None, activity=None
         for b in blocks:
             if any(iou(b, c["box"]) > 0.8 for c in cands if c["kind"] in ("Video", "Image")): continue
             cands.append({"box": b, "kind": "Media", "key": key(b), "why": f"media block in column {ck} (pixels)"})
+    cands = merge_media(cands, W, sb_any, cfg)
     if not cands:
         tc = text_column(cont)
         if tc is not None and not page_like(tc, W, sb_any, cfg): cands.append({"box": tc, "kind": "TextColumn", "key": key(tc), "why": "densest text column"})
@@ -220,6 +223,35 @@ def key(b):
     return f"{int(b.x1)},{int(b.y1)},{int(b.x2)},{int(b.y2)}"
 
 
+def same_media(a, b, k=0.6):
+    """Two boxes are one picture / player: they overlap by >= k of the smaller one and share >= 80 % of the smaller's rows."""
+    sm = min(a.area(), b.area())
+    vy = max(0.0, min(a.y2, b.y2) - max(a.y1, b.y1))
+    return sm > 0 and inter(a, b) >= k * sm and vy >= 0.8 * min(a.h, b.h)
+
+
+def merge_media(cands, W, sidebar_x=None, cfg=None):
+    """ScreenParser often returns a Video box for only part of a player (run 51326272201 c6: Video 626-1025 = 399 px wide
+    while the player's pixel media block is 625-1170 = 545 px; the crop was sized to the 399 px box at zoom max and cut
+    the video). A Video candidate that is one picture with a Media / Image block (same_media) takes the union of both
+    (the player's whole extent); the block is dropped as a duplicate. The union never becomes page-like. Motion of either
+    part counts for the merged one (keys)."""
+    vids = [c for c in cands if c["kind"] == "Video"]
+    drop = set()
+    for v in vids:
+        for c in cands:
+            if c is v or id(c) in drop or c["kind"] not in ("Media", "Image"): continue
+            if not same_media(v["box"], c["box"]): continue
+            u = union([v["box"], c["box"]], v["box"].label)
+            if page_like(u, W, sidebar_x, cfg): continue
+            if u.area() > v["box"].area() + 1:
+                v["why"] += f"; widened to the pixel media block {key(c['box'])} (one player)"
+            v["keys"] = list(dict.fromkeys((v.get("keys") or [v["key"]]) + (c.get("keys") or [c["key"]])))
+            v["box"] = Box(u.x1, u.y1, u.x2, u.y2, v["box"].label, getattr(v["box"], "conf", 1.0))
+            drop.add(id(c))
+    return [c for c in cands if id(c) not in drop]
+
+
 def header_for(focus, regions, cam, H, cfg=None, pixel_top=None):
     """Author line / post header above a post media (Video / Media / Image): ScreenParser Avatar/Text/Heading/Link boxes
     ending just above the target within header_search_px, else the pixel text-rows top (pixel_top), else a fixed band of
@@ -244,27 +276,55 @@ def header_for(focus, regions, cam, H, cfg=None, pixel_top=None):
 def _even(v): return int(round(v)) // 2 * 2
 
 
+def ceil_even(v):
+    import math
+    return int(math.ceil(v - 1e-6)) + (int(math.ceil(v - 1e-6)) % 2)
+
+
+def floor_even(v):
+    import math
+    return int(math.floor(v + 1e-6)) // 2 * 2
+
+
+CAM_GUARD = 1           # px kept between the cam's edge and the window crop (rounding never reaches into the cam)
+FIT_KINDS = ("Video", "Media")   # owner rule 2026-12-23: a video is never cropped; when it cannot fit at the panel aspect it is
+                                  # shown whole (fit inside) over a blurred fill of the same crop
+
+
 def free_regions(cam, W, H):
     """Screen areas the window may use (never the cam): the whole frame without a cam, else the four sides of the cam."""
     if cam is None: return [Box(0, 0, W, H, "free")]
-    out = [Box(cam.x2, 0, W, H, "right"), Box(0, 0, cam.x1, H, "left"), Box(0, 0, W, cam.y1, "above"), Box(0, cam.y2, W, H, "below")]
+    g = CAM_GUARD
+    out = [Box(min(W, cam.x2 + g), 0, W, H, "right"), Box(0, 0, max(0, cam.x1 - g), H, "left"), Box(0, 0, W, max(0, cam.y1 - g), "above"),
+           Box(0, min(H, cam.y2 + g), W, H, "below")]
     return [r for r in out if r.w >= 160 and r.h >= 160]
 
 
-def crop_for(focus_box, content, cam, W, H, aspect, zmax=2.0, zmin=1.0, margin_frac=0.04, size=None, out_w=1080, keep_video=True, wall_x=None):
+def crop_for(focus_box, content, cam, W, H, aspect, zmax=2.0, zmin=1.0, margin_frac=0.04, size=None, out_w=1080, keep_video=True, wall_x=None,
+             fit=None):
     """Crop rect (source px) for one target. aspect = panel w / h (1080 / (1920 - cam_h)).
-    content = target + header. Width = content + margins, widened to hold the content height at the panel aspect, never
-    narrower than out_w / zmax (zoom cap), never wider than out_w / zmin, bounded by the free screen area (cam excluded).
-    A video target is never cut: if the aspect forces a choice, the full video width is kept. size=(w, h) = fixed crop size
-    (inside a segment); only the position follows. wall_x = the page's sidebar start: when the target ends before it, the
-    crop stays left of it (a little more zoom rather than a slice of sidebar). -> dict x, y, w, h, scale, fits, region."""
+    content = target + header (+ the post column's width for a post media). Width = content + margins, widened to hold
+    the content height at the panel aspect, never narrower than out_w / zmax (zoom cap), never wider than out_w / zmin,
+    bounded by the free screen area (cam excluded, CAM_GUARD px kept, bounds rounded INWARD to even px so ffmpeg's even
+    crop never reaches into the cam). wall_x = the page's sidebar start: when the target ends before it, the crop stays
+    left of it. A video / media target (FIT_KINDS) is never cut: when the panel-aspect crop cannot hold it whole (a tall
+    vertical video in a short panel, run 51326272201 c2 seg 1: 1076 px tall video, 712 px crop), the crop becomes the
+    content box itself (any aspect) shown whole: fit = {"s", "ox", "oy"}, scale s = min(out_w / w, panel_h / h, zmax),
+    the rest of the panel a blurred fill of the same crop (render_bridge.segments_filter). size=(w, h) = fixed crop size
+    (inside a segment); fit=True keeps a segment's fit mode; only the position follows. -> dict x, y, w, h, scale, fits,
+    region, fit (None or dict)."""
     regs = free_regions(cam, W, H)
-    reg = max(regs, key=lambda r: (inter(r, focus_box), r.area()))
+    # the region holding most of the target; ties (several hold it whole): the taller one, where the panel aspect fits
+    reg = max(regs, key=lambda r: (round(inter(r, focus_box)), r.h, r.area()))
     if wall_x is not None and focus_box.x2 <= wall_x and wall_x - max(reg.x1, 0) >= 300 and reg.x1 < wall_x < reg.x2:
         reg = Box(reg.x1, reg.y1, wall_x, reg.y2, reg.label + "+wall")
+    rx1, ry1, rx2, ry2 = ceil_even(reg.x1), ceil_even(reg.y1), floor_even(reg.x2), floor_even(reg.y2)
+    rw, rh = rx2 - rx1, ry2 - ry1
     m = margin_frac * content.w
+    panel_h = out_w / aspect
     tall_ok = focus_box.label in ("Column", "TextColumn", "Panel")     # a column / panel: width decides, its top is shown
     want = None
+    fit_mode = bool(fit)
     if size:
         cw, ch = size
     else:
@@ -272,23 +332,38 @@ def crop_for(focus_box, content, cam, W, H, aspect, zmax=2.0, zmin=1.0, margin_f
         cw = min(cw, out_w / max(zmin, 1e-6))
         want = cw                                                    # before the height bound (caller may grow the cam panel)
         ch = cw / aspect
-        if ch > reg.h: ch = reg.h; cw = ch * aspect
-        if cw > reg.w: cw = reg.w; ch = cw / aspect
+        if ch > rh: ch = rh; cw = ch * aspect
+        if cw > rw: cw = rw; ch = cw / aspect
         if keep_video and focus_box.label == "Video" and cw < focus_box.w + 2:   # full video width first
-            cw = min(reg.w, focus_box.w + 2 * m); ch = min(reg.h, cw / aspect); cw = ch * aspect
-        cw = min(int(-(-cw // 2)) * 2, int(reg.w) // 2 * 2); ch = _even(cw / aspect)     # round up: never over zoom.max
-        if ch > reg.h: ch = int(reg.h) // 2 * 2; cw = _even(ch * aspect)
+            cw = min(rw, focus_box.w + 2 * m); ch = min(rh, cw / aspect); cw = ch * aspect
+        cw = min(int(-(-cw // 2)) * 2, rw); ch = _even(cw / aspect)     # round up: never over zoom.max
+        if ch > rh: ch = rh; cw = _even(ch * aspect)
+        whole = cw >= focus_box.w + 2 and ch >= focus_box.h + 2
+        if keep_video and focus_box.label in FIT_KINDS and not whole:
+            fit_mode = True                                          # cannot hold it at the panel aspect: show it whole
+            fx1, fx2 = max(rx1, min(content.x1, focus_box.x1) - m), min(rx2, max(content.x2, focus_box.x2) + m)
+            fy1, fy2 = max(ry1, min(content.y1, focus_box.y1) - m), min(ry2, max(content.y2, focus_box.y2) + m)
+            if fy2 - fy1 > rh: fy1, fy2 = ry1, ry2
+            cw = min(rw, ceil_even(fx2 - fx1)); ch = min(rh, ceil_even(fy2 - fy1))
     cx = content.cx
-    x = max(reg.x1, min(reg.x2 - cw, cx - cw / 2))
-    if content.h + 2 * m <= ch: y = content.cy - ch / 2
+    x = max(rx1, min(rx2 - cw, cx - cw / 2))
+    if fit_mode or content.h + 2 * m <= ch: y = content.cy - ch / 2
     else: y = content.y1 - m                                        # taller than the window: header + top shown
-    y = max(reg.y1, min(reg.y2 - ch, y))
+    if fit_mode:                                                    # the target itself whole first, then the header
+        x = min(max(x, focus_box.x2 - cw), focus_box.x1); y = min(max(y, focus_box.y2 - ch), focus_box.y1)
+    y = max(ry1, min(ry2 - ch, y))
+    x = max(rx1, min(rx2 - cw, x))
     x, y = _even(x), _even(y)
-    x = max(int(reg.x1), min(int(reg.x2 - cw), x)); y = max(int(reg.y1), min(int(reg.y2 - ch), y))
+    x = max(rx1, min(floor_even(rx2 - cw), x)); y = max(ry1, min(floor_even(ry2 - ch), y))
     crop = Box(x, y, x + cw, y + ch, "crop")
     fits = focus_box.x1 >= x - 1 and focus_box.x2 <= x + cw + 1 and focus_box.y1 >= y - 1 and focus_box.y2 <= y + ch + 1
-    return {"x": int(x), "y": int(y), "w": int(cw), "h": int(ch), "scale": round(out_w / cw, 4), "fits": bool(fits),
-            "region": reg.label, "region_h": int(reg.h), "want_w": round(want, 1) if want else None,
+    fit_d = None; scale = round(out_w / cw, 4)
+    if fit_mode:
+        s_ = min(out_w / cw, panel_h / ch, zmax)
+        fit_d = {"s": round(s_, 4), "ox": int(round((out_w - cw * s_) / 2)), "oy": int(round((panel_h - ch * s_) / 2)), "fill": "blur"}
+        scale = round(s_, 4)
+    return {"x": int(x), "y": int(y), "w": int(cw), "h": int(ch), "scale": scale, "fits": bool(fits),
+            "region": reg.label, "region_h": int(reg.h), "want_w": round(want, 1) if want else None, "fit": fit_d,
             "cam_overlap": bool(cam is not None and inter(crop, cam) > 0)}
 
 
@@ -491,3 +566,51 @@ def pixel_layout(regions, cam, gray, gray_next, W, H, cfg=None):
         a = g[max(0, int(r.y1)):int(r.y2), max(0, int(r.x1)):int(r.x2)]
         if a.size and float(a.std()) < 6.0: lay.setdefault("blank", []).append(key(r))
     return lay, mot
+
+
+# ------------------------------------------------------------------ cam rect (numpy; optional)
+def _cam_edge(g, box, side, max_trim=24, max_grow=16, uni_std=6.0, cont_mad=30.0):
+    """One edge of the cam picture in grey frame g (uint8 H x W): lines (rows for top / bottom, columns for left / right)
+    across the box's inner span. Trim: lines at the box edge that are uniform (std < uni_std: page background, a border,
+    a letterbox bar) are not cam. Grow (only when nothing was trimmed): lines just outside the box that continue the cam
+    picture (non-uniform, mean abs diff to the previous line < cont_mad) up to a uniform line within max_grow -> the cam
+    really ends there (ScreenParser boxes are a few px off; run 51326272201 c4: 3 px of cam in the window). -> edge px."""
+    import numpy as np
+    Hh, Ww = g.shape[:2]
+    x1, y1, x2, y2 = int(round(box.x1)), int(round(box.y1)), int(round(box.x2)), int(round(box.y2))
+    if side in ("top", "bottom"):
+        a, b = x1 + 8, x2 - 8
+        line = lambda i: g[i, max(0, a):min(Ww, b)].astype(np.float32)
+        n = Hh; e = y1 if side == "top" else y2 - 1; inward = 1 if side == "top" else -1
+    else:
+        a, b = y1 + 8, y2 - 8
+        line = lambda i: g[max(0, a):min(Hh, b), i].astype(np.float32)
+        n = Ww; e = x1 if side == "left" else x2 - 1; inward = 1 if side == "left" else -1
+    if b - a < 20 or not (0 <= e < n): return None
+    uni = lambda v: v.size == 0 or float(v.std()) < uni_std
+    i, k = e, 0
+    while k < max_trim and 0 <= i < n and uni(line(i)): i += inward; k += 1
+    if k:                                                            # trimmed: the first real cam line
+        return i if inward > 0 else i + 1
+    j, prev = e - inward, line(e)
+    for _ in range(max_grow):
+        if not (0 <= j < n): return e if inward > 0 else e + 1      # frame edge: box already at the edge
+        v = line(j)
+        if uni(v): return j + inward if inward > 0 else j          # boundary found: the cam ends before line j
+        if float(np.abs(v - prev).mean()) >= cont_mad: break        # not the same picture: keep the box edge
+        prev = v; j -= inward
+    return e if inward > 0 else e + 1
+
+
+def refine_cam(grays, box, **kw):
+    """Pixel-exact cam rect from one or more grey frames: each edge by _cam_edge(), median over the frames; an edge that
+    moves more than 40 px is ignored (kept). -> Box (label kept), or the box itself without frames."""
+    gs = [g for g in grays if g is not None]
+    if not gs: return box
+    out = {}
+    for side, cur in (("top", box.y1), ("bottom", box.y2), ("left", box.x1), ("right", box.x2)):
+        vals = sorted(v for v in (_cam_edge(g, box, side, **kw) for g in gs) if v is not None)
+        v = vals[len(vals) // 2] if vals else cur
+        out[side] = v if abs(v - cur) <= 40 else cur
+    if out["right"] - out["left"] < 0.5 * box.w or out["bottom"] - out["top"] < 0.5 * box.h: return box
+    return Box(out["left"], out["top"], out["right"], out["bottom"], box.label, getattr(box, "conf", 1.0))

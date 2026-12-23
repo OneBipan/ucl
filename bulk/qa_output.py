@@ -4,8 +4,12 @@
 Checks (each PASS / REVIEW / FAIL with evidence):
   face_in_cam     live face found inside the top cam panel on >= 60 % of 8 sampled frames (campaign 'featured')   FAIL
   no_black_gap    no near-black full-width band >= 8 rows on any sampled frame                                    FAIL
-  window_edges    router targets inside the window at every target time; lower-panel edge strips not cutting dense
+  window_edges    router targets inside the window the clip really shows at that moment (rendered segments, output
+                  clock; moments the edit cut out are not checked); lower-panel edge strips not cutting dense
                   detail (gradient energy at the 6-px edge vs the panel's inner median)                           REVIEW
+  edge_band       no flat band >= 3 px at an edge of the cam panel (top / sides / seam; progress-bar rows skipped), no
+                  pad band (level != the page background) at an edge of the lower panel, no foreign strip (another
+                  picture, e.g. the cam) 3-12 px wide at the lower panel's side edges                                REVIEW
   caption_layer   planned caption words == the words of the planned beats (same text, same order); every exact
                   money amount of the moment is in the captions                                                     FAIL
   face_in_window  a live face (moving between samples) in the lower window on >= 2 frames; still pictures ignored   REVIEW
@@ -122,10 +126,14 @@ def media_locator(P, rec, seam, out_h=1920):
         if abs(near - st) > 2.0: return None                               # no page sample close enough in time
         x, y, w, h = box[:4]
         sg = next((g for g in so if g["t0"] - 1e-3 <= t < g["t1"]), so[-1] if so else None)
-        if sg:                                                              # zoom-to-focus: this segment's crop and scale
+        ox = oy = 0.0
+        if sg and sg.get("fit"):                                            # fit inside: uniform scale, centred
+            wx, wy = win_xy(t, sorted(sg.get("keys") or [])); ssx = ssy = 1.0 / float(sg["fit"]["s"])
+            ox, oy = float(sg["fit"].get("ox", 0)), float(sg["fit"].get("oy", 0))
+        elif sg:                                                            # zoom-to-focus: this segment's crop and scale
             wx, wy = win_xy(t, sorted(sg.get("keys") or [])); ssx, ssy = sg["w"] / 1080.0, sg["h"] / float(out_h - seam)
         else: (wx, wy), ssx, ssy = win_xy(t), sx, sy
-        X, Y, FW, FH = wx + (x + w / 2) * ssx, wy + (y + h / 2) * ssy, w * ssx, h * ssy
+        X, Y, FW, FH = wx + (x + w / 2 - ox) * ssx, wy + (y + h / 2 - oy) * ssy, w * ssx, h * ssy
         if any(cx <= X <= cx + cw and cy <= Y <= cy + ch for a, e, cx, cy in cams if a - 1 <= st <= e + 1): return None
         inside = lambda m: m["box"][0] <= X <= m["box"][2] and m["box"][1] <= Y <= m["box"][3]
         here = [m for m in media if m["t"] == near and inside(m)]
@@ -177,25 +185,60 @@ def black_gap(F):
     return c("no_black_gap", "FAIL" if worst >= 8 else "PASS", longest_black_band_rows=worst, at=where)
 
 
-def window_edges(F, seam, rec):
-    import numpy as np
-    issues = []
+def _out_times(P, t_src):
+    """Source-clock time (framing samples, plan clip in/out) -> every output time it is shown at ([] = cut out by the edit)."""
+    clips = ((P or {}).get("video") or [{}])[0].get("clips") or []
+    return [round(k["at"] + t_src - k["in"], 3) for k in clips if k["in"] - 1e-3 <= t_src <= k["out"] + 1e-3]
+
+
+def _seg_crop(segs, t):
+    """Rendered window segment at output time t (panel.win.segs_out) -> (x, y, w, h, segment) with the eased position."""
+    sg = next((g for g in segs if g["t0"] - 1e-3 <= t < g["t1"]), segs[-1] if segs and t >= segs[-1]["t0"] else (segs[0] if segs else None))
+    if sg is None: return None
+    ks = sorted(sg.get("keys") or [])
+    if not ks: return None
+    if t <= ks[0][0]: x, y = ks[0][1], ks[0][2]
+    elif t >= ks[-1][0]: x, y = ks[-1][1], ks[-1][2]
+    else:
+        for (t0, x0, y0), (t1, x1, y1) in zip(ks, ks[1:]):
+            if t0 <= t <= t1:
+                f = (t - t0) / max(1e-6, t1 - t0); x, y = x0 + f * (x1 - x0), y0 + f * (y1 - y0); break
+    return x, y, sg["w"], sg["h"], sg
+
+
+def window_edges(F, seam, rec, P=None):
+    """Router targets whole in the window + no dense detail cut at the lower panel's side edges.
+    Zoom-to-focus: each target sample (source clock t_src, as framing.json records it) is checked against the window the
+    clip REALLY shows at every output time that source moment appears (plan clips -> output clock -> rendered segment
+    panel.win.segs_out, its eased position): run 51326272201 c6 'target at t=56.33' was a source-clock time on a
+    43 s clip, and the router's own crop can differ from the rendered one when segments_out merges a short piece. A
+    target moment the edit cut out is not on screen (listed under not_shown). Without a plan: the router's crop."""
+    issues, not_shown = [], []
+    so = ((((P or {}).get("video") or [{}])[0].get("layout") or {}).get("panel") or {}).get("win", {}).get("segs_out") or []
     if rec and rec.get("used") == "router":
-        ww, wh = rec["window"]; P = []
-        for s in rec["shots"]: P += [(k["t"], k["x"], k["y"]) for k in s.get("path") or []]
-        P.sort()
+        ww, wh = rec["window"]; Pk = []
+        for s in rec["shots"]: Pk += [(k["t"], k["x"], k["y"]) for k in s.get("path") or []]
+        Pk.sort()
         for tg in rec.get("targets") or []:
             x1, y1, x2, y2 = tg["box"]
-            if tg.get("crop"):                                   # zoom-to-focus: the crop at that sample (per segment size)
-                cx, cy, cw_, ch_ = tg["crop"]
-                if x1 < cx - 4 or x2 > cx + cw_ + 4 or (tg.get("label") == "Video" and (y1 < cy - 4 or y2 > cy + ch_ + 4)):
-                    issues.append(f"t={tg['t']}: target {tg['label']} {x1},{y1}-{x2},{y2} outside crop {cx},{cy} {cw_}x{ch_}")
+            strict_y = tg.get("label") in ("Video", "Media")
+            if tg.get("crop"):                                   # zoom-to-focus
+                outs = _out_times(P, tg["t"]) if (so and P) else None
+                if outs == []: not_shown.append(tg["t"]); continue
+                crops = [(to, _seg_crop(so, to)) for to in outs] if outs else [(None, tuple(tg["crop"]) + (None,))]
+                for to, cr in crops:
+                    if cr is None: continue
+                    cx, cy, cw_, ch_ = cr[:4]
+                    if x1 < cx - 4 or x2 > cx + cw_ + 4 or (strict_y and (y1 < cy - 4 or y2 > cy + ch_ + 4)):
+                        when = f"t_src={tg['t']}" + (f" (out {to:.2f} s)" if to is not None else "")
+                        issues.append(f"{when}: target {tg['label']} {x1},{y1}-{x2},{y2} outside crop {int(cx)},{int(cy)} {cw_}x{ch_}")
                 continue
-            k = min(P, key=lambda k: abs(k[0] - tg["t"])) if P else None
+            k = min(Pk, key=lambda k: abs(k[0] - tg["t"])) if Pk else None
             tol = 0.05 * ww if tg.get("label") not in ("Panel", "Screen") else 10 ** 9   # same 5 % rule as the router
             if k and x2 - x1 <= ww + tol and (x1 < k[1] - 4 - tol / 2 or x2 > k[1] + ww + 4 + tol / 2):
                 issues.append(f"t={tg['t']}: target {tg['label']} {x1}-{x2} outside window {k[1]}-{k[1] + ww}")
     edge = []
+    if F: import numpy as np
     for t, im in F:
         p = im[seam:] if seam else im
         g = np.abs(np.diff(p.mean(2), axis=1))
@@ -205,7 +248,74 @@ def window_edges(F, seam, rec):
         edge.append(round(max(l, r) / inner, 2))
     hot = [e for e in edge if e > 6]
     if len(hot) >= max(2, len(edge) // 2): issues.append(f"dense detail cut at a panel edge in {len(hot)}/{len(edge)} frames (ratio {max(hot)})")
-    return c("window_edges", "REVIEW" if issues else "PASS", issues=issues, edge_ratio=edge)
+    ev = {"issues": issues, "edge_ratio": edge, "checked_on": "rendered segments (output clock)" if (so and P) else "router crops"}
+    if not_shown: ev["not_shown"] = not_shown[:12]
+    return c("window_edges", "REVIEW" if issues else "PASS", **ev)
+
+
+EDGE_BAND_PX = 3          # a uniform band this thick at an output edge or the cam / content seam -> REVIEW
+UNI_STD, UNI_STEP = 4.0, 12.0
+
+
+def _uniform_run(lines, std_max=UNI_STD):
+    """lines: iterable of 1-D arrays from the edge inward -> (count of leading uniform lines, their mean level)."""
+    n, lv = 0, []
+    for v in lines:
+        if float(v.std()) >= std_max: break
+        n += 1; lv.append(float(v.mean()))
+    return n, (sum(lv) / len(lv) if lv else None)
+
+
+def edge_band(F, seam, P=None):
+    """Flat pad / foreign bands at the edges of the output's panels (run 51326272201: 7-10 rows of page white at the top
+    of the cam panel in c3, c4, c5; 3 px of the cam in the lower panel's left edge in c4).
+      cam panel (rows 0..seam): a uniform band (row / column std < 4) >= 3 px at its top, left, right or bottom (seam)
+        edge. A real camera picture has no flat full-width row; the engine progress bar rows (seam-6..seam) are skipped
+        when the plan draws one.
+      lower panel: a uniform band >= 3 px at its top (seam), bottom, left or right edge whose level differs from the
+        panel's background level (its most common grey) by > 12 (a pad / bar / border, not page background running to
+        the edge), and a foreign strip: 3..12 px
+        at the left / right edge, over >= 120 rows, whose pixels step sharply (> 40 mean abs diff) from the panel next to
+        it while being continuous among themselves (another picture, e.g. the cam, cut into the window).
+    -> REVIEW with every band found (frame time, panel, edge, px)."""
+    import numpy as np
+    if not F: return c("edge_band", "SKIPPED", why="no frames")
+    bar = any(g.get("id") == "progress_bar" for g in ((P or {}).get("graphics") or [])) if P else True
+    found = []
+    for t, im in F:
+        g = im.astype(np.float32).mean(2); Hh, Ww = g.shape
+        panels = [("cam", 0, seam), ("window", seam, Hh)] if seam else [("frame", 0, Hh)]
+        for name, a, b in panels:
+            if b - a < 20: continue
+            p = g[a:b]
+            if name == "cam" and bar: p_bot = p[:max(1, p.shape[0] - 6)]
+            else: p_bot = p
+            sides = {"top": (p[i] for i in range(min(40, p.shape[0]))),
+                     "bottom": (p_bot[-1 - i] for i in range(min(40, p_bot.shape[0]))),
+                     "left": (p[:, i] for i in range(min(40, Ww))),
+                     "right": (p[:, -1 - i] for i in range(min(40, Ww)))}
+            bg = None
+            if name != "cam":                                   # the page's own background level (most common grey)
+                hist = np.bincount((p[::4, ::4].astype(np.int32) // 4).ravel(), minlength=64); bg = float(hist.argmax() * 4 + 2)
+            for side, lines in sides.items():
+                n, lvl = _uniform_run(lines)
+                if n < EDGE_BAND_PX: continue
+                if name != "cam" and abs(lvl - bg) <= UNI_STEP: continue   # page background running to the edge: content
+                found.append({"t": t, "panel": name, "edge": side, "px": n if n < 40 else ">=40", "level": round(lvl, 1)})
+            if name in ("window", "frame"):                     # foreign strip at the side edges
+                for side in ("left", "right"):
+                    cols = p if side == "left" else p[:, ::-1]
+                    for k in range(EDGE_BAND_PX, 13):
+                        step = np.abs(cols[:, k - 1] - cols[:, k])
+                        inner = np.abs(cols[:, 1:k] - cols[:, :k - 1]).max(axis=1)   # every column of the strip alike (no soft ramp)
+                        rows = (step > 40) & (inner < 0.5 * step)
+                        if rows.sum() < 120: continue
+                        if float(cols[rows, :k].std()) <= 8: continue          # a flat margin / border line, not a picture
+                        if bg is not None and abs(float(cols[rows, :k].mean()) - bg) <= 2 * UNI_STEP: continue   # page margin left of a video
+                        sm = np.convolve(rows.astype(np.float32), np.ones(31) / 31, mode="same")
+                        if (sm > 0.6).sum() >= 120:
+                            found.append({"t": t, "panel": name, "edge": side, "px": k, "kind": "foreign_strip", "rows": int(rows.sum())}); break
+    return c("edge_band", "REVIEW" if found else "PASS", bands=found[:24], min_px=EDGE_BAND_PX, progress_bar_rows_skipped=bool(seam and bar))
 
 
 def _n(w): return re.sub(r"[^a-z0-9$%]", "", w.lower())
@@ -341,9 +451,10 @@ def zoom_check(P, spec):
     win = (((P.get("video") or [{}])[0].get("layout") or {}).get("panel") or {}).get("win") or {}
     if not win.get("w"): return c("zoom", "SKIPPED", why="no window panel in this layout")
     segs = win.get("segs_out") or []
-    scales = [round(1080.0 / g["w"], 4) for g in segs] if segs else [round(1080.0 / win["w"], 4) if not win.get("pad") else 1.0]
+    sc_of = lambda g: round(float(g["fit"]["s"]), 4) if g.get("fit") else round(1080.0 / g["w"], 4)   # fit inside: its own scale
+    scales = [sc_of(g) for g in segs] if segs else [round(1080.0 / win["w"], 4) if not win.get("pad") else 1.0]
     sc = max(scales)
-    ev = [{"t0": g["t0"], "t1": g["t1"], "scale": round(1080.0 / g["w"], 4), "kind": g.get("kind"), "box": g.get("focus"),
+    ev = [{"t0": g["t0"], "t1": g["t1"], "scale": sc_of(g), "fit": bool(g.get("fit")), "kind": g.get("kind"), "box": g.get("focus"),
            "crop": [g["w"], g["h"]], "target_whole": g.get("target_whole"), "sidebar_in_window": g.get("sidebar_in_window")} for g in segs]
     z = ((spec or {}).get("framing") or {}).get("zoom") or {}
     extra = {"segments": ev} if segs else {}
@@ -474,7 +585,7 @@ def _module():
     return {"file": f, "sha256_12": hashlib.sha256(open(f, "rb").read()).hexdigest()[:12], "version": QA_VERSION}
 
 
-QA_VERSION = "qa_output 2026-12-23b + ending (cuts.ending: sentence, tail, bleed, fade)"
+QA_VERSION = "qa_output 2026-12-23c + ending (cuts.ending: sentence, tail, bleed, fade) + edge_band + window_edges output clock"
 MODULE = _module()
 
 
@@ -568,7 +679,7 @@ def main(a):
     seam = int(((lay.get("cam") or {}).get("seam")) or (760 if lay.get("id") == "split" else 0))
     F, dur = frames(mp4)
     checks = []
-    for fn in (lambda: face_in_cam(F, seam), lambda: black_gap(F), lambda: window_edges(F, seam, rec),
+    for fn in (lambda: face_in_cam(F, seam), lambda: black_gap(F), lambda: window_edges(F, seam, rec, P), lambda: edge_band(F, seam, P),
                lambda: caption_layer(P, W, meta, spec), lambda: cut_edges(P, W), lambda: ending(P, W, spec, _end_rep(fr, mp4), _end_audio(mp4, P, W, fr), meta),
                lambda: zoom_check(P, spec),
                lambda: screen_text(F, meta, seam), lambda: text_placement(fr, os.path.basename(mp4)),

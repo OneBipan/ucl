@@ -2,6 +2,7 @@
 import unittest
 from framing.interface import Box, Sample, Shot, OUT_W, OUT_H
 from framing.registry import route
+from framing import focus as FO
 
 W, H = 1920, 1080
 CAM = Box(0, 730, 617, 1080, "Image", 0.3)                       # TJR layout: cam picture bottom-left
@@ -25,7 +26,10 @@ class Zoom(unittest.TestCase):
         self.assertTrue(580 <= ww <= 640, ww)          # column 575 + 4 % margin per side
         self.assertAlmostEqual(r.window["scale"], OUT_W / ww, 3)
         for k in r.path:
-            self.assertLessEqual(k.x, COL.x1); self.assertGreaterEqual(k.x + ww, COL.x2)      # whole column
+            # whole column; a column box touching the cam (x1 == cam x2) loses at most the cam guard + even rounding (the
+            # window never reaches into the cam: run 51326272201 c4 strip)
+            self.assertLessEqual(k.x, COL.x1 + FO.CAM_GUARD + 1); self.assertGreaterEqual(k.x + ww, COL.x2)
+            self.assertGreaterEqual(k.x, CAM.x2)
             self.assertLessEqual(k.x + ww, SIDE_R.x1)                                          # right sidebar cut away
             self.assertLessEqual(k.y, HDR[0].y1)                                               # author header included
         self.assertTrue(r.targets[0].get("header"))

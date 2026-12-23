@@ -200,6 +200,7 @@
    "face_in_cam": "required",
    "no_black_gap": "required",
    "window_edges": "required",
+   "edge_band": "required",
    "caption_layer": "required",
    "cut_edges": "required",
    "screen_text": "required",

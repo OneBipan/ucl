@@ -73,6 +73,25 @@ gap, else at the sample; segments < 2 s merge. Render: `render_bridge.segments_o
 Placement: title first in the cam panel (above / below the face), else just below the face over the seam; captions
 strict (clear of page text) else on the seam band; never a face or the focus target.
 
+Run-4 fixes (2026-12-23, run 51326272201; owner rule: a video is never cropped):
+- One player = one target: a ScreenParser Video box that overlaps a media block / Image box (>= 60 % of the smaller,
+  same rows) takes their union (c6: Video 626-1025 was only part of the 625-1170 player); motion of either part counts.
+- A post media's crop content = media + author line + the post column's width (when the column is <= 1.6 x the media).
+- A segment's crop size holds EVERY sample's target (the widest per-sample crop), not the median box's.
+- Fit inside: when the panel-aspect crop cannot hold a Video / Media whole (tall vertical video in a short panel, c2
+  seg 1), the crop is the content box itself, shown whole at s = min(1080 / w, panel_h / h, zoom.max), centred over a
+  blurred, slightly darkened fill of the same crop (`render_bridge.fit_tail`); no letterbox bars. Segment / target
+  records carry `fit` {s, ox, oy, fill}; output check `zoom` reports that scale.
+- Cam rect from pixels (`focus.refine_cam`, median over the stills): uniform page / border / letterbox rows and columns
+  at the cam box edges are trimmed, cam pixels just outside the box are taken in up to the next uniform line. The cam
+  crop (`render_bridge.cam_crop`) stays inside it with even rounding inward; the window crop keeps `CAM_GUARD` (1 px)
+  from it, region bounds rounded inward (c3/c4/c5: 6-10 white rows on top of the cam panel; c4: 3 px of cam in the window).
+- Output check `edge_band` (REVIEW): flat band >= 3 px at any edge of the cam panel (progress-bar rows skipped when the
+  plan draws one); pad band (level != the page background) at an edge of the lower panel; foreign strip (3-12 px of
+  another picture) at its side edges. `window_edges` checks each target sample against the window the clip really shows
+  at that moment (source clock -> plan clips -> output clock -> rendered segment); moments the edit cut out are listed
+  under `not_shown`; issues name `t_src` and the output time.
+
 ## Endings (2026-12-23, `cuts.ending`)
 
 Clips end the way good clippers end them: on a finished sentence, with the payoff / reaction kept, a short breath of

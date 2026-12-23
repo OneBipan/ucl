@@ -93,6 +93,15 @@ def _crop_at(rec, t):
     return (wp[0], wp[1], ww, wh) if wp else None
 
 
+def _map(rec, t, cr, W=1080):
+    """Crop -> panel mapping at source time t: (scale, x offset, y offset). Fit-inside crops (framing/focus.py crop_for fit)
+    are shown whole at their own scale, centred; the others fill the panel width."""
+    tgs = [tg for tg in rec.get("targets") or [] if tg.get("crop")]
+    tg = min(tgs, key=lambda g: abs(g["t"] - t)) if tgs else None
+    if tg and tg.get("fit"): return float(tg["fit"]["s"]), float(tg["fit"].get("ox", 0)), float(tg["fit"].get("oy", 0))
+    return W / float(cr[2]), 0.0, 0.0
+
+
 def geometry(rec, seam, W=1080, H=1920):
     """framing.json record (one per source file, router used) -> {"blockers": [{"box", "kind"}], "known": bool, "notes"}.
     Boxes in output px. Faces in the cam crop map through the crop; faces / targets / headers in the window through the
@@ -115,19 +124,19 @@ def geometry(rec, seam, W=1080, H=1920):
             cam_faces += 1; continue
         cr = _crop_at(rec, t)
         if cr and cr[0] <= cx <= cr[0] + cr[2] and cr[1] <= cy <= cr[1] + cr[3]:
-            sw = W / float(cr[2])
-            add([(x1 - cr[0]) * sw - FACE_PAD, seam + (y1 - cr[1]) * sw - FACE_PAD, (x2 - cr[0]) * sw + FACE_PAD, seam + (y2 - cr[1]) * sw + FACE_PAD], "face_window")
+            sw, ox, oy = _map(rec, t, cr, W)
+            add([ox + (x1 - cr[0]) * sw - FACE_PAD, seam + oy + (y1 - cr[1]) * sw - FACE_PAD, ox + (x2 - cr[0]) * sw + FACE_PAD, seam + oy + (y2 - cr[1]) * sw + FACE_PAD], "face_window")
     if not cam_faces:
         add([W * 0.2, seam * 0.12, W * 0.8, seam * 0.88], "face_cam_assumed"); out["notes"].append("no face boxes recorded: middle of the cam panel kept clear")
     for tg in rec.get("targets") or []:
         cr = tg.get("crop") or _crop_at(rec, tg["t"])
         if not cr: continue
-        sw = W / float(cr[2])
+        sw, ox, oy = (float(tg["fit"]["s"]), float(tg["fit"].get("ox", 0)), float(tg["fit"].get("oy", 0))) if tg.get("fit") else (W / float(cr[2]), 0.0, 0.0)
         for k_, kind in (("box", "focus"), ("header", "header")):
             b = tg.get(k_)
             if not b: continue
-            y1 = max(seam, seam + (b[1] - cr[1]) * sw - CONTENT_PAD); y2 = min(H, seam + (b[3] - cr[1]) * sw + CONTENT_PAD)
-            if y2 > y1: add([(b[0] - cr[0]) * sw - CONTENT_PAD, y1, (b[2] - cr[0]) * sw + CONTENT_PAD, y2], kind)
+            y1 = max(seam, seam + oy + (b[1] - cr[1]) * sw - CONTENT_PAD); y2 = min(H, seam + oy + (b[3] - cr[1]) * sw + CONTENT_PAD)
+            if y2 > y1: add([ox + (b[0] - cr[0]) * sw - CONTENT_PAD, y1, ox + (b[2] - cr[0]) * sw + CONTENT_PAD, y2], kind)
     add([0, seam, W, H], "page")                        # the window panel: page text (OCR) -- captions keep off it when they can
     out["known"] = True
     return out

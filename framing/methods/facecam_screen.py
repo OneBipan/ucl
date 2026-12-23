@@ -158,6 +158,9 @@ def _focus_frame(shot, cam, cam_full, cfg, ctx, why, conf, max_cam_frac, prio):
             except Exception: ptop = None
         hdr, hhow = FO.header_for(f, s.regions, cam_full, H, fc, ptop)
         content = FO.union([f["box"], hdr], f["kind"]) if hdr is not None else f["box"]
+        col = f.get("column")
+        if f["kind"] in ("Video", "Media", "Image") and col is not None and col.w <= 1.6 * f["box"].w:
+            content = Box(min(content.x1, col.x1), content.y1, max(content.x2, col.x2), content.y2, content.label)  # post text width
         items.append({"t": s.t, "focus": f["box"], "content": content, "header": hdr, "header_how": hhow, "sel": f})
     if not items: return None
     if skipped: why.append(f"no focus target at t={', '.join(f'{t:.1f}' for t in skipped)} (held the neighbouring segment)")
@@ -184,9 +187,19 @@ def _focus_frame(shot, cam, cam_full, cfg, ctx, why, conf, max_cam_frac, prio):
         mf = FO.median_box([it["focus"] for it in its], kind); mc = FO.median_box([it["content"] for it in its], kind)
         sbx = next((it["sel"]["sidebar_x"] for it in its if it["sel"]["sidebar_x"] is not None), None)
         c0 = FO.crop_for(mf, mc, cam_full, W, H, aspect, zmax, zmin, margin, wall_x=sbx)
-        size = (c0["w"], c0["h"]); path = []; prev = None; fits_all = True
+        # one crop size per segment that holds EVERY sample's target whole (not the median box: run 51326272201 c6 sized
+        # the crop to a median 399 px box while samples showed the 545 px player): the widest per-sample crop wins;
+        # any sample that needs fit-inside makes the segment fit-inside (crop = the union of those samples' crops' sizes)
+        per = [FO.crop_for(it["focus"], it["content"], cam_full, W, H, aspect, zmax, zmin, margin, wall_x=sbx) for it in its]
+        fit_need = [c for c in [c0] + per if c.get("fit")]
+        if fit_need:
+            size = (max(c["w"] for c in fit_need), max(c["h"] for c in fit_need)); fitf = True
+        else:
+            cb = max([c0] + per, key=lambda c: c["w"]); size = (cb["w"], cb["h"]); fitf = None
+        path = []; prev = None; fits_all = True; fit_d = None
         for it in its:
-            c = FO.crop_for(it["focus"], it["content"], cam_full, W, H, aspect, zmax, zmin, margin, size=size, wall_x=sbx)
+            c = FO.crop_for(it["focus"], it["content"], cam_full, W, H, aspect, zmax, zmin, margin, size=size, wall_x=sbx, fit=fitf)
+            fit_d = c.get("fit") or fit_d
             x, y = c["x"], c["y"]
             tall_ok = it["focus"].label in ("Column", "TextColumn", "Panel")      # a column: its width counts, its top is shown
             inside = lambda b, px, py: b.x1 >= px - 1 and b.x2 <= px + size[0] + 1 and (tall_ok or (b.y1 >= py - 1 and b.y2 <= py + size[1] + 1))
@@ -206,12 +219,14 @@ def _focus_frame(shot, cam, cam_full, cfg, ctx, why, conf, max_cam_frac, prio):
             tg = {"t": it["t"], "box": [int(v) for v in (it["focus"].x1, it["focus"].y1, it["focus"].x2, it["focus"].y2)], "label": it["sel"]["kind"],
                   "kind": "focus", "why": it["sel"]["why"], "crop": [int(x), int(y), int(size[0]), int(size[1])], "seg": len(out_segs) + 0,
                   "fits": bool(fits)}
+            if c.get("fit"): tg["fit"] = c["fit"]
             if it["header"] is not None:
                 h = it["header"]; tg["header"] = [int(h.x1), int(h.y1), int(h.x2), int(h.y2)]; tg["header_kind"] = h.label
             targets.append(tg)
         side_in = bool(sbx is not None and mf.x2 <= sbx and any(p[1] + size[0] > sbx + 8 for p in path))
         video = kind == "Video"
-        rec = {"t0": round(sg["t0"], 3), "t1": round(sg["t1"], 3), "w": size[0], "h": size[1], "scale": round(OUT_W / size[0], 4),
+        rec = {"t0": round(sg["t0"], 3), "t1": round(sg["t1"], 3), "w": size[0], "h": size[1],
+               "scale": fit_d["s"] if fit_d else round(OUT_W / size[0], 4), "fit": fit_d,
                "kind": kind, "focus": [int(mf.x1), int(mf.y1), int(mf.x2), int(mf.y2)], "content": [int(mc.x1), int(mc.y1), int(mc.x2), int(mc.y2)],
                "header_kind": next((it["header"].label for it in its if it["header"] is not None), None), "samples": [it["t"] for it in its],
                "cut": sg.get("cut"), "merged": sg.get("merged", 0), "sidebar_x": sbx, "sidebar_in_window": side_in,
@@ -220,6 +235,7 @@ def _focus_frame(shot, cam, cam_full, cfg, ctx, why, conf, max_cam_frac, prio):
         if rec["scale"] > zmax + 1e-3: why.append(f"segment {k}: scale {rec['scale']} over max {zmax}")
         if video and not fits_all: conf -= 0.2; why.append(f"segment {k}: playing video cut at an edge (aspect / free area)")
         if side_in: why.append(f"segment {k}: sidebar inside the window though the target ends before it")
+        if fit_d: why.append(f"segment {k}: {kind} cannot fit at the panel aspect: shown whole (fit inside x{fit_d['s']}, blurred fill)")
         why.append(f"segment {k} {rec['t0']:.1f}-{rec['t1']:.1f} s: {kind} {rec['focus']} -> crop {size[0]}x{size[1]} scale {rec['scale']}"
                    + (f" (cut: {rec['cut']})" if rec["cut"] else "") + (f" [{rec['merged']} short merged]" if rec["merged"] else ""))
         out_segs.append(rec)
@@ -253,6 +269,14 @@ def frame(shot, footage_type="facecam_screen", **ctx):
         drift = max(max(abs(c.x1 - cam.x1), abs(c.y1 - cam.y1)) for c in found)
         why.append(f"cam {int(cam.x1)},{int(cam.y1)}-{int(cam.x2)},{int(cam.y2)} found in {len(found)}/{len(shot.samples)} samples")
         if drift > 0.05 * W: conf -= 0.3; why.append(f"cam moves {drift:.0f} px inside the shot: split the shot")
+        pix = [s.pix for s in shot.samples if getattr(s, "pix", None) is not None]
+        if pix:                             # pixel-exact edges: no page rows / border lines inside the cam panel, no cam in the window
+            try:
+                rc = FO.refine_cam(pix[:8], cam)
+                if (rc.x1, rc.y1, rc.x2, rc.y2) != (cam.x1, cam.y1, cam.x2, cam.y2):
+                    why.append(f"cam edges from pixels {int(rc.x1)},{int(rc.y1)}-{int(rc.x2)},{int(rc.y2)} (box {int(cam.x1)},{int(cam.y1)}-{int(cam.x2)},{int(cam.y2)})")
+                cam = rc
+            except Exception as ex: why.append(f"cam edge refine failed ({type(ex).__name__}: {ex})")
         if len(found) < len(shot.samples) / 2: conf -= 0.2
     else:
         faces = [f for s in shot.samples for f in s.faces]
