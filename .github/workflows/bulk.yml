@@ -6,6 +6,10 @@ name: bulk
 #  stage=render:   tests -> one matrix job PER CLIP (max-parallel 20, fail-fast false): selective retrieval of the clip's span
 #                  only, framing/ router inside the real renderer (bulk/render_bridge.py), engine QA + bulk/qa_output.py,
 #                  per-step timing; tools / models / ScreenParser venv / footage segments cached (actions/cache).
+#  stage=moments:  tests -> ONE job, no video download: moment-first ingest (bulk/moments: metadata / Most replayed / comment
+#                  timestamps / chapters / captions, chat replay, viewer clips) -> scored moments, fetch plan of padded windows
+#                  with seg-v1 keys, candidates in the discover format. Uploads moments-summary (summary.json: counts, seconds,
+#                  scores, window times; no text, no url) and moments.enc (everything else, encrypted). Renders nothing.
 #  Campaign spec (docs/CAMPAIGN_SPEC.md): resolved once per job by `python -m bulk.spec resolve <campaign> <type>` from
 #  presets/_default/campaign.json <- presets/<campaign>/ <- by_footage <- the optional `overrides` input; its sha256 is logged
 #  and written to verdict.json with the keys the engine could not honour (spec_unhonoured).
@@ -14,7 +18,7 @@ on:
   workflow_dispatch:
     inputs:
       stage:
-        description: "discover | render"
+        description: "discover | render | moments"
         required: true
         default: discover
       job:
@@ -183,6 +187,92 @@ jobs:
         with:
           name: discovery
           path: discovery.enc
+          retention-days: 1
+          compression-level: 0
+
+  moments:
+    needs: tests
+    if: inputs.stage == 'moments'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      OUT: ${{ github.workspace }}/../out
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            bulk
+            presets
+            jobs
+            packs
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install yt-dlp + curl_cffi (versions pinned in requirements.lock)
+        run: python -m pip install -q $(grep -E '^(yt-dlp|curl_cffi)==' requirements.lock)
+      - name: Source url (to a file, never printed) + transcript words / duration from the pack when one exists
+        env:
+          UCL_KEY: ${{ secrets.UCL_KEY }}
+          JOB: ${{ inputs.job }}
+          SRC: ${{ inputs.source }}
+        run: |
+          case "$JOB$SRC" in *[!A-Za-z0-9_-]*|"") echo "bad name"; exit 1;; esac
+          mkdir -p "$OUT/inputs" "$OUT/logs" "$RUNNER_TEMP/pk"
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:UCL_KEY -in "jobs/$JOB.json.enc" -out "$RUNNER_TEMP/job.json"
+          python3 - "$RUNNER_TEMP/job.json" "$SRC" "$RUNNER_TEMP/url" <<'PY'
+          import json, sys
+          j = json.load(open(sys.argv[1])); s = next(x for x in j["sources"] if x["id"] == sys.argv[2])
+          open(sys.argv[3], "w").write(s["url"]); print("source kind", s.get("kind"))
+          PY
+          rm -f "$RUNNER_TEMP/job.json"
+          if [ -f "packs/pack-$SRC.enc" ]; then
+            openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:UCL_KEY -in "packs/pack-$SRC.enc" | tar xz -C "$RUNNER_TEMP/pk" --wildcards "*${SRC}_words.json" "*analysis_${SRC}.json" || true
+            W=$(find "$RUNNER_TEMP/pk" -name "${SRC}_words.json" | head -1); [ -n "$W" ] && cp "$W" "$OUT/inputs/words.json"
+            A=$(find "$RUNNER_TEMP/pk" -name "analysis_${SRC}.json" | head -1)
+            [ -n "$A" ] && python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['dur'])" "$A" > "$RUNNER_TEMP/dur"
+            rm -rf "$RUNNER_TEMP/pk"
+          fi
+          echo "pack words: $([ -s "$OUT/inputs/words.json" ] && echo yes || echo no); pack duration: $(cat "$RUNNER_TEMP/dur" 2>/dev/null || echo none)"
+      - name: Collect moment inputs (metadata, captions, chat replay, viewer clips; no video)
+        env:
+          CAMPAIGN: ${{ inputs.campaign }}
+          OVR: ${{ inputs.overrides }}
+        run: |
+          t0=$(date +%s); case "$CAMPAIGN" in *[!A-Za-z0-9_-]*|"") echo "bad campaign"; exit 1;; esac
+          D=""; [ -s "$RUNNER_TEMP/dur" ] && D="--dur $(cat "$RUNNER_TEMP/dur")"
+          python3 -m bulk.moments collect - "$OUT/inputs" --url-file "$RUNNER_TEMP/url" --campaign "$CAMPAIGN" --overrides-env OVR $D | tee "$OUT/logs/collect.log"
+          rm -f "$RUNNER_TEMP/url"; echo "collect $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"
+      - name: Score moments, fetch plan, candidates
+        env:
+          CAMPAIGN: ${{ inputs.campaign }}
+          OVR: ${{ inputs.overrides }}
+          SRC: ${{ inputs.source }}
+          JOB: ${{ inputs.job }}
+        run: |
+          t0=$(date +%s)
+          python3 -m bulk.moments run "$OUT/inputs" "$OUT/moments" --source "$SRC" --job-id "$JOB" --campaign "$CAMPAIGN" --overrides-env OVR | tee "$OUT/logs/moments.log"
+          echo "moments $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"; cat "$OUT/logs/times.txt"
+          mkdir -p "$RUNNER_TEMP/pub"; cp "$OUT/moments/summary.json" "$RUNNER_TEMP/pub/summary.json"; cat "$RUNNER_TEMP/pub/summary.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: moments-summary
+          path: ${{ runner.temp }}/pub/
+          retention-days: 1
+          if-no-files-found: ignore
+      - name: Encrypt results
+        if: always()
+        env:
+          UCL_KEY: ${{ secrets.UCL_KEY }}
+        run: |
+          rm -f "$RUNNER_TEMP/url"
+          tar czf - -C "$OUT" . | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:UCL_KEY -out moments.enc
+          ls -la moments.enc | awk '{print "moments.enc " $5 " bytes"}'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: moments
+          path: moments.enc
           retention-days: 1
           compression-level: 0
 

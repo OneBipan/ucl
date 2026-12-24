@@ -1,7 +1,7 @@
 """python -m bulk.moments <command>
 
   signals [--campaign C] [--overrides O]          every moment signal: on/off, weight, platforms, status (no network)
-  collect <url> <inputs_dir> [--campaign C] [--overrides O] [--overrides-env VAR] [--dur S]
+  collect <url|-> <inputs_dir> [--url-file F] [--campaign C] [--overrides O] [--overrides-env VAR] [--dur S]
                                                   runner only (network): metadata, captions, chat, viewer clips, audio dB
   run <inputs_dir> <out_dir> --source ID [--campaign C] [--overrides O] [--overrides-env VAR] [--dur S] [--job-id J] [--force]
                                                   -> moments.json, fetch_plan.json, fetch_answer.json, fetch_sections.sh,
@@ -90,7 +90,10 @@ def main(a):
             return 0
         if a[0] == "collect" and len(a) >= 3:
             from .collect import collect
-            S = _spec(a); rep = collect(a[1], a[2], S.get("moments") or {}, float(_opt(a, "--dur")) if _opt(a, "--dur") else None)
+            url = a[1]
+            if url == "-":                    # url from a file (runner: never on a command line or in a log)
+                with open(_opt(a, "--url-file")) as f: url = f.read().strip()
+            S = _spec(a); rep = collect(url, a[2], S.get("moments") or {}, float(_opt(a, "--dur")) if _opt(a, "--dur") else None)
             print(json.dumps({k: {kk: v.get(kk) for kk in ("status", "secs")} for k, v in rep["inputs"].items()})); return 0
         if a[0] == "run" and len(a) >= 3:
             src = _opt(a, "--source")
