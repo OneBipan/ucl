@@ -1,0 +1,3 @@
+{"events":[{"tStartMs":1000,"dDurationMs":2000,"segs":[{"utf8":"let's"},{"utf8":" go","tOffsetMs":500}]},
+{"tStartMs":3000,"dDurationMs":1000,"segs":[{"utf8":"\n"}]},
+{"tStartMs":4000,"dDurationMs":2000,"segs":[{"utf8":"clip that now"}]}]}

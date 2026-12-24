@@ -175,38 +175,38 @@ Reader = module that reads the key. RESERVED = documented, not built: when switc
 | `discovery.floor` | number range 0..10 | `1.2` | mirror of discovery.json: score floor | bulk/discover.py reads discovery.json |
 | `discovery.extra_cues` | object | `{}` | mirror of discovery.json: extra cue words per category | bulk/discover.py reads discovery.json |
 | `moments.enabled` | bool | `false` | moment-first ingest may run for this campaign (bulk/moments; stage=moments); the discover stage does not read it | bulk.moments |
-| `moments.max_moments` | number range 1..200 | `20` | most moments kept (best score first) | moments.combine |
-| `moments.min_score` | number range 0..10 | `0.35` | fused score a peak needs (signals normalised 0-1, times their weights) | moments.combine |
-| `moments.peak_gap_s` | number range 5..600 | `30` | two peaks closer than this are one moment | moments.combine |
-| `moments.pad_before_s` | number range 0..120 | `25` | window starts this long before the peak (setup); viewer-clip edges extend it | moments.combine |
-| `moments.pad_after_s` | number range 0..120 | `12` | window ends this long after the peak (reaction) | moments.combine |
-| `moments.min_window_s` | number range 5..600 | `25` | shortest fetch window | moments.combine |
-| `moments.max_window_s` | number range 10..1200 | `150` | longest fetch window | moments.combine |
-| `moments.merge_gap_s` | number range 0..120 | `8` | fetch windows closer than this are fetched once (merged) | moments.fetch_plan |
-| `moments.max_fetch_share` | number range 0.01..1 | `0.3` | fetch budget: windows cover at most this share of the source (lowest scores dropped) | moments.combine |
-| `moments.support_bonus` | number range 0..2 | `0.15` | score bonus per extra signal that agrees at the peak | moments.combine |
-| `moments.signals.viewer_clips.enabled` | bool | `true` | viewer clips of the VOD (Twitch GQL, Kick clips API) | moments.signals viewer_clips |
-| `moments.signals.viewer_clips.weight` | number range 0..5 | `2.0` | weight | moments.combine |
-| `moments.signals.youtube_heatmap.enabled` | bool | `true` | YouTube Most replayed (yt-dlp heatmap, watch-page markers fallback) | moments.signals youtube_heatmap |
-| `moments.signals.youtube_heatmap.weight` | number range 0..5 | `1.5` | weight | moments.combine |
-| `moments.signals.youtube_heatmap.top_share` | number range 0.01..1 | `0.25` | only the hottest share of the heat segments count | moments.signals youtube_heatmap |
-| `moments.signals.chat_velocity.enabled` | bool | `true` | chat replay messages / spam / emote floods per second (Kick, Twitch, YouTube live chat) | moments.signals chat_velocity |
-| `moments.signals.chat_velocity.weight` | number range 0..5 | `1.2` | weight | moments.combine |
-| `moments.signals.chat_velocity.lag_s` | number range 0..30 | `6` | chat reacts this many s after the moment (shifted back) | moments.signals chat_velocity |
-| `moments.signals.comment_timestamps.enabled` | bool | `true` | timestamps viewers write in comments / the description (YouTube) | moments.signals comment_timestamps |
-| `moments.signals.comment_timestamps.weight` | number range 0..5 | `1.0` | weight | moments.combine |
-| `moments.signals.comment_timestamps.max_comments` | number range 0..20000 | `400` | comments read (yt-dlp getcomments) | moments.signals comment_timestamps |
-| `moments.signals.comment_timestamps.spread_s` | number range 0..60 | `8` | a timestamp marks this many s around it | moments.signals comment_timestamps |
-| `moments.signals.chapters.enabled` | bool | `true` | VOD chapters / markers (yt-dlp chapters) | moments.signals chapters |
-| `moments.signals.chapters.weight` | number range 0..5 | `0.3` | weight (weak: a chapter start is a topic, not a peak) | moments.combine |
-| `moments.signals.chapters.spread_s` | number range 0..60 | `6` | seconds after a chapter start that count | moments.signals chapters |
-| `moments.signals.transcript_keywords.enabled` | bool | `true` | cue words (bulk/discover.py lexicons) in platform captions (YouTube auto subs, no media) or a supplied transcript | moments.signals transcript_keywords |
-| `moments.signals.transcript_keywords.weight` | number range 0..5 | `0.8` | weight | moments.combine |
-| `moments.signals.transcript_keywords.lang` | string | `"en"` | caption language to read | moments.signals transcript_keywords |
-| `moments.signals.audio_energy.enabled` | bool | `false` | loudness / shout / laughter from an AUDIO-ONLY low-bitrate download | moments.signals audio_energy |
-| `moments.signals.audio_energy.weight` | number range 0..5 | `0.9` | weight | moments.combine |
-| `moments.signals.audio_energy.max_abr_kbps` | number range 8..320 | `64` | highest audio bitrate fetched | moments.signals audio_energy |
-| `moments.signals.audio_energy.allow_video_fallback` | bool | `false` | when the platform has no audio-only rendition (Kick HLS), allow the lowest video rendition (= a full low-res download; off by default) | moments.signals audio_energy |
+| `moments.max_moments` | number range 1..200 | `20` | most moments kept (best score first) | bulk/moments/score.py |
+| `moments.min_score` | number range 0..10 | `0.35` | fused score a peak needs (signals normalised 0-1, times their weights) | bulk/moments/score.py |
+| `moments.peak_gap_s` | number range 5..600 | `30` | two peaks closer than this are one moment | bulk/moments/score.py |
+| `moments.pad_before_s` | number range 0..120 | `25` | window starts this long before the peak (setup); viewer-clip edges extend it | bulk/moments/score.py |
+| `moments.pad_after_s` | number range 0..120 | `12` | window ends this long after the peak (reaction) | bulk/moments/score.py |
+| `moments.min_window_s` | number range 5..600 | `25` | shortest fetch window | bulk/moments/score.py |
+| `moments.max_window_s` | number range 10..1200 | `150` | longest fetch window | bulk/moments/score.py |
+| `moments.merge_gap_s` | number range 0..120 | `8` | fetch windows closer than this are fetched once (merged) | bulk/moments/score.py + fetchplan.py |
+| `moments.max_fetch_share` | number range 0.01..1 | `0.3` | fetch budget: windows cover at most this share of the source (lowest scores dropped) | bulk/moments/score.py |
+| `moments.support_bonus` | number range 0..2 | `0.15` | score bonus per extra signal that agrees at the peak | bulk/moments/score.py |
+| `moments.signals.viewer_clips.enabled` | bool | `true` | viewer clips of the VOD (Twitch GQL, Kick clips API) | bulk/moments/series.py b_viewer_clips (+ collect.py) |
+| `moments.signals.viewer_clips.weight` | number range 0..5 | `2.0` | weight | bulk/moments/score.py |
+| `moments.signals.youtube_heatmap.enabled` | bool | `true` | YouTube Most replayed (yt-dlp heatmap, watch-page markers fallback) | bulk/moments/series.py b_youtube_heatmap (+ collect.py) |
+| `moments.signals.youtube_heatmap.weight` | number range 0..5 | `1.5` | weight | bulk/moments/score.py |
+| `moments.signals.youtube_heatmap.top_share` | number range 0.01..1 | `0.25` | only the hottest share of the heat segments count | bulk/moments/series.py b_youtube_heatmap (+ collect.py) |
+| `moments.signals.chat_velocity.enabled` | bool | `true` | chat replay messages per second, robust z (Kick, Twitch, YouTube live chat) | bulk/moments/series.py b_chat_velocity (+ collect.py) |
+| `moments.signals.chat_velocity.weight` | number range 0..5 | `1.2` | weight | bulk/moments/score.py |
+| `moments.signals.chat_velocity.lag_s` | number range 0..30 | `6` | chat reacts this many s after the moment (shifted back) | bulk/moments/series.py b_chat_velocity (+ collect.py) |
+| `moments.signals.comment_timestamps.enabled` | bool | `true` | timestamps viewers write in comments / the description (YouTube) | bulk/moments/series.py b_comment_timestamps (+ collect.py) |
+| `moments.signals.comment_timestamps.weight` | number range 0..5 | `1.0` | weight | bulk/moments/score.py |
+| `moments.signals.comment_timestamps.max_comments` | number range 0..20000 | `400` | comments read (yt-dlp getcomments) | bulk/moments/series.py b_comment_timestamps (+ collect.py) |
+| `moments.signals.comment_timestamps.spread_s` | number range 0..60 | `8` | a timestamp marks this many s around it | bulk/moments/series.py b_comment_timestamps (+ collect.py) |
+| `moments.signals.chapters.enabled` | bool | `true` | VOD chapters / markers (yt-dlp chapters) | bulk/moments/series.py b_chapters (+ collect.py) |
+| `moments.signals.chapters.weight` | number range 0..5 | `0.3` | weight (weak: a chapter start is a topic, not a peak) | bulk/moments/score.py |
+| `moments.signals.chapters.spread_s` | number range 0..60 | `6` | seconds after a chapter start that count | bulk/moments/series.py b_chapters (+ collect.py) |
+| `moments.signals.transcript_keywords.enabled` | bool | `true` | cue words (bulk/discover.py lexicons) in platform captions (YouTube auto subs, no media) or a supplied transcript | bulk/moments/series.py b_transcript_keywords (+ collect.py) |
+| `moments.signals.transcript_keywords.weight` | number range 0..5 | `0.8` | weight | bulk/moments/score.py |
+| `moments.signals.transcript_keywords.lang` | string | `"en"` | caption language to read | bulk/moments/series.py b_transcript_keywords (+ collect.py) |
+| `moments.signals.audio_energy.enabled` | bool | `false` | per-second loudness (RMS dBFS, robust z) from an AUDIO-ONLY low-bitrate stream | bulk/moments/series.py b_audio_energy (+ collect.py) |
+| `moments.signals.audio_energy.weight` | number range 0..5 | `0.9` | weight | bulk/moments/score.py |
+| `moments.signals.audio_energy.max_abr_kbps` | number range 8..320 | `64` | highest audio bitrate fetched | bulk/moments/series.py b_audio_energy (+ collect.py) |
+| `moments.signals.audio_energy.allow_video_fallback` | bool | `false` | when the platform has no audio-only rendition (Kick HLS), allow the lowest video rendition (= a full low-res download; off by default) | bulk/moments/series.py b_audio_energy (+ collect.py) |
 | `compliance` | object | `{"exact_money": true, "hashtags": [], "negative_patterns"...` | open map: exact_money, hashtags, negative_patterns, banned_patterns, render_checks, banned_screen(+_why), subject, featured, casino_words (from discovery.json); RESERVED banned_words_spoken, required_text, logo_blur | discover.py (via discovery.json), qa_output (meta), plan.py hashtags |
 | `cuts.min_len` | number range 1..600 | `10` | shortest clip (s) after length restore | bulk/plan.py |
 | `cuts.max_len` | number range 3..900 | `70` | longest clip (s) | bulk/plan.py |

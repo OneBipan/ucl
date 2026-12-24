@@ -1,0 +1,3 @@
+{"replayChatItemAction":{"videoOffsetTimeMsec":"12500","actions":[{"addChatItemAction":{"item":{"liveChatTextMessageRenderer":{"message":{"runs":[{"text":"LMAO "},{"emoji":{"emojiId":"UCkszU"}}]}}}}}]}}
+not json
+{"replayChatItemAction":{"videoOffsetTimeMsec":"13000","actions":[{"addChatItemAction":{"item":{"liveChatPaidMessageRenderer":{}}}}]}}

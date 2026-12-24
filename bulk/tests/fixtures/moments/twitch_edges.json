@@ -1,0 +1,4 @@
+[{"cursor":"a","node":{"slug":"One","viewCount":120,"durationSeconds":30,"videoOffsetSeconds":100,"video":{"id":"555"}}},
+ {"cursor":"b","node":{"slug":"Two","viewCount":9,"durationSeconds":20,"videoOffsetSeconds":200,"video":{"id":"999"}}},
+ {"cursor":"c","node":{"slug":"One","viewCount":120,"durationSeconds":30,"videoOffsetSeconds":100,"video":{"id":"555"}}},
+ {"cursor":"d","node":{"slug":"Three","viewCount":4,"durationSeconds":15,"videoOffsetSeconds":null,"video":{"id":"555"}}}]
