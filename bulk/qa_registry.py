@@ -27,7 +27,8 @@ CHECKS = (
 ORDER = tuple(i for i, _ in CHECKS)
 # added by qa_output.main after the table when the framing record asks for them
 CONDITIONAL = (("framing_handoff", "router confidence < 0.6: agent handoff"),
-               ("framing_fallback", "router found no bridge-rendered shot: engine framing used"))
+               ("framing_fallback", "router found no bridge-rendered shot: engine framing used"),
+               ("caption_ocr", "repo renderer EDL: OCR of the caption band matches the EDL cue text"))
 
 
 def ids():

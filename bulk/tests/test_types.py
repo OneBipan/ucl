@@ -8,6 +8,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 FIX = os.path.join(HERE, "fixtures", "spec_before_types_52a6f90.json")
 NEW_TOP = {"type", "moments"}                         # new top-level sections
 NEW_FRAMING = {"layout_for", "layouts"}               # new framing keys
+NEW_KEYS = {"qa.checks.caption_ocr"}                  # 2026-12-24: EDL caption OCR check policy (repo renderer only)
 
 
 def flat(d, p=""):
@@ -33,7 +34,7 @@ class TestTjrIdentical(unittest.TestCase):
             for k in b:
                 if k in a: continue
                 top = k.split(".")[0]
-                self.assertTrue(top in NEW_TOP or (top == "framing" and k.split(".")[1] in NEW_FRAMING), f"{key}: unexpected new key {k}")
+                self.assertTrue(top in NEW_TOP or (top == "framing" and k.split(".")[1] in NEW_FRAMING) or k in NEW_KEYS, f"{key}: unexpected new key {k}")
             self.assertEqual(hashlib.sha256(json.dumps(reg, sort_keys=True, ensure_ascii=False).encode()).hexdigest(), rec["registry_sha256"],
                              f"{key}: registry changed")
 

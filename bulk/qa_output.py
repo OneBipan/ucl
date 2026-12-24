@@ -30,6 +30,9 @@ Checks (each PASS / REVIEW / FAIL with evidence):
   title_text      the drawn hook title vs the title gate (bulk/titles.py, spec title.rules): generic / empty / too long /
                   emoji / a name or number not said or shown / content words not supported by the spoken words + the
                   screen OCR (title band masked) + meta title_evidence -> REVIEW. No title drawn -> SKIPPED (with why)
+  caption_ocr     (conditional: EDL renderer=repo with captions) caption band OCR at cue midpoints vs the EDL cue text  REVIEW
+EDL hooks (docs/EDL.md, only for clips the repo renderer made): caption_layer also FAILs when the EDL cue words differ from
+the planned caption words; the verdict step settles an engine freeze REVIEW only inside freezes the EDL declares.
 Switched-off elements (spec captions.enabled / title.enabled / overlays.enabled false) make their checks SKIPPED with
 the reason, never PASS: caption_layer, title_text, text_placement parts; the verdict step marks the engine OCR caption
 check SKIPPED the same way (not_applicable()).
@@ -443,7 +446,7 @@ def captions_off(spec):
     return ""
 
 
-def caption_layer(P, words, meta, spec=None):
+def caption_layer(P, words, meta, spec=None, edl=None):
     off = captions_off(spec)
     if not P.get("captions") and off:
         # 'captions_exact' = shown captions must match the speech: not applicable when none are shown. Only a campaign that
@@ -453,15 +456,22 @@ def caption_layer(P, words, meta, spec=None):
     cap = [w["w"] for w in ((P.get("captions") or {}).get("words") or []) if isinstance(w, dict)]
     beats = (P.get("director") or {}).get("beats") or []
     said = [w["w"] for b in beats for w in words if b["s"] - 0.05 <= w["s"] and w["e"] <= b["e"] + 0.05]
-    a, b = [_n(x) for x in cap if _n(x)], [_n(x) for x in said if _n(x)]
     import difflib
+    a, b = [_n(x) for x in cap if _n(x)], [_n(x) for x in said if _n(x)]
     ratio = difflib.SequenceMatcher(None, a, b).ratio() if a and b else 0.0
     capj = " ".join(cap).replace(" ", "")
     money = list((meta.get("compliance") or {}).get("money_exact") or [])
     missing = [m for m in money if re.sub(r"[^0-9]", "", m) and re.sub(r"[^0-9]", "", m) not in re.sub(r"[^0-9]", "", capj)]
     in_clip = [m for m in missing if m in " ".join(said)]           # only amounts actually said inside the planned beats
     st = "FAIL" if ratio < 0.9 or in_clip else "PASS"
-    return c("caption_layer", st, words_planned=len(a), words_in_beats=len(b), match=round(ratio, 3), money_missing=in_clip)
+    ev = dict(words_planned=len(a), words_in_beats=len(b), match=round(ratio, 3), money_missing=in_clip)
+    if edl and edl.get("renderer") == "repo" and (edl.get("captions") or {}).get("enabled"):
+        # the repo renderer draws exactly the EDL cues: they must carry the planned caption words (extra condition, never a pass)
+        drawn = [_n(x) for q in edl["captions"].get("cues") or [] for x in str(q.get("text", "")).split() if _n(x)]
+        er = difflib.SequenceMatcher(None, a, drawn).ratio() if a and drawn else 0.0
+        ev.update(edl_cue_words=len(drawn), edl_match=round(er, 3))
+        if er < 0.9: st = "FAIL"
+    return c("caption_layer", st, **ev)
 
 
 def cut_edges(P, words):
@@ -636,6 +646,51 @@ def screen_ocr(F, seam, mask=()):
     return " ".join(out)
 
 
+def _sim(a, b):
+    import difflib
+    x, y = [_n(w) for w in a.split() if _n(w)], [_n(w) for w in b.split() if _n(w)]
+    return difflib.SequenceMatcher(None, x, y).ratio() if x and y else 0.0
+
+
+def caption_ocr(mp4, edl, ocr=None, n=8):
+    """EDL hook (repo renderer, captions drawn): OCR of the caption band at up to n cue midpoints vs the EDL cue text.
+    PASS when the median similarity >= 0.6 and no sampled cue reads as nothing; else REVIEW (it never settles anything)."""
+    cq = [q for q in (edl.get("captions") or {}).get("cues") or [] if q["e"] - q["s"] >= 0.25]
+    if not cq: return c("caption_ocr", "SKIPPED", why="no caption cue >= 0.25 s in the EDL")
+    pick = [cq[int(i * len(cq) / min(n, len(cq)))] for i in range(min(n, len(cq)))]
+    y = int((edl["captions"].get("y") or 760)); y0, y1 = max(0, y - 130), min(1920, y + 130)
+    if ocr is None:
+        try:
+            from ucl import verify as V
+        except Exception:
+            import verify as V
+        ocr = lambda im: " ".join(x["text"] for x in V.ocr(im))
+    import cv2, numpy as np
+    rows = []
+    for q in pick:
+        t = (q["s"] + q["e"]) / 2
+        raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{t:.3f}", "-i", mp4, "-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "-"], capture_output=True).stdout
+        im = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_COLOR) if raw else None
+        got = ocr(im[y0:y1]) if im is not None else ""
+        rows.append({"t": round(t, 2), "want": q["text"][:60], "got": got[:80], "sim": round(_sim(q["text"], got), 2)})
+    sims = sorted(r["sim"] for r in rows); med = sims[len(sims) // 2]
+    empty = [r["t"] for r in rows if not r["got"].strip()]
+    return c("caption_ocr", "PASS" if med >= 0.6 and not empty else "REVIEW", median_sim=med, cues_checked=len(rows), empty_at=empty, rows=rows)
+
+
+def intentional_freezes(checks, edl):
+    """Verdict step EDL hook (repo renderer): an engine 'freeze' REVIEW whose frozen spans ALL lie inside freezes the EDL
+    declares (plan freeze clips, +-0.15 s) is settled as intended. Any span outside them, or a FAIL, stays as it is."""
+    fz = [(float(f["t0"]) - 0.15, float(f["t1"]) + 0.15) for f in (edl or {}).get("freezes") or []]
+    if not fz or (edl or {}).get("renderer") != "repo": return checks
+    for ch in checks:
+        if ch.get("id") != "freeze" or ch.get("status") != "REVIEW": continue
+        ev = ch.get("evidence") or {}; iv = (ev.get("frozen_review") or [])
+        if iv and not ev.get("frozen_fail") and all(any(a <= float(x["start"]) and float(x["end"]) <= b for a, b in fz) for x in iv):
+            ch["status"] = "PASS"; ch["settled_by"] = f"EDL intentional freeze(s) {[(round(a + .15, 2), round(b - .15, 2)) for a, b in fz]}"
+    return checks
+
+
 def not_applicable(checks, spec, plan=None):
     """Verdict step (bulk.yml): engine checks of a switched-off element -> SKIPPED with the reason (never PASS). The engine
     reports 'captions' PASS ('no captions planned') when captions are off; that is not a pass, it is not applicable."""
@@ -699,7 +754,7 @@ def _module():
     return {"file": f, "sha256_12": hashlib.sha256(open(f, "rb").read()).hexdigest()[:12], "version": QA_VERSION}
 
 
-QA_VERSION = "qa_output 2026-12-23d + ending (cuts.ending: sentence, tail, bleed, fade) + edge_band + window_edges output clock + content_centered"
+QA_VERSION = "qa_output 2026-12-24 EDL hooks (caption_layer edl cues, caption_ocr, intentional freezes) + 2026-12-23d ending (cuts.ending: sentence, tail, bleed, fade) + edge_band + window_edges output clock + content_centered"
 MODULE = _module()
 
 
@@ -792,11 +847,15 @@ def main(a):
     lay = ((P.get("video") or [{}])[0].get("layout") or {})
     seam = int(((lay.get("cam") or {}).get("seam")) or (760 if lay.get("id") == "split" else 0))
     F, dur = frames(mp4)
+    edl = None
+    try:
+        if os.path.exists(mp4[:-4] + ".edl.json"): edl = json.load(open(mp4[:-4] + ".edl.json", encoding="utf-8"))
+    except Exception: edl = None
     checks = []
     # one entry per check id; the run order and the list of checks live in bulk/qa_registry.py (ORDER)
     table = {"face_in_cam": lambda: face_in_cam(F, seam), "no_black_gap": lambda: black_gap(F),
              "window_edges": lambda: window_edges(F, seam, rec, P), "edge_band": lambda: edge_band(F, seam, P),
-             "caption_layer": lambda: caption_layer(P, W, meta, spec), "cut_edges": lambda: cut_edges(P, W),
+             "caption_layer": lambda: caption_layer(P, W, meta, spec, edl), "cut_edges": lambda: cut_edges(P, W),
              "ending": lambda: ending(P, W, spec, _end_rep(fr, mp4), _end_audio(mp4, P, W, fr), meta),
              "zoom": lambda: zoom_check(P, spec), "content_centered": lambda: content_centered(F, seam, P, rec, _title_rows(fr, os.path.basename(mp4))),
              "screen_text": lambda: screen_text(F, meta, seam), "text_placement": lambda: text_placement(fr, os.path.basename(mp4)),
@@ -811,6 +870,9 @@ def main(a):
         checks.append(c("framing_handoff", "REVIEW", shots=len(rec["handoff"]), confidence=rec.get("confidence"),
                         reasons=[str(r)[:200] for r in why], handoff=json.loads(json.dumps(rec["handoff"], default=str))[:2]))
     if rec and rec.get("used") == "engine_fallback": checks.append(c("framing_fallback", "REVIEW", why="router found no facecam_screen shot; engine framing used"))
+    if edl and edl.get("renderer") == "repo" and (edl.get("captions") or {}).get("enabled"):
+        try: checks.append(caption_ocr(mp4, edl))
+        except Exception as ex: checks.append(c("caption_ocr", "REVIEW", error=f"{type(ex).__name__}: {ex}"))
     advisory = apply_policy(checks, spec)
     overall = max((x["status"] for x in checks), key=lambda s: RANK.get(s, 1)) if checks else "REVIEW"
     if F:
@@ -819,6 +881,7 @@ def main(a):
     try: diag = engine_context(mp4, P, W, seam)
     except Exception as ex: diag = {"error": f"{type(ex).__name__}: {ex}"}
     res = {"clip": os.path.basename(mp4), "dur": round(dur, 2), "overall": overall, "checks": checks, "diag": diag, "module": MODULE,
+           "edl": {"renderer": edl.get("renderer"), "version": edl.get("version"), "layout": (edl.get("layout") or {}).get("id")} if edl else None,
            "reasons": [f"{x['id']}: {x['status']}" for x in checks if x["status"] not in ("PASS", "SKIPPED") and x["id"] not in advisory],
            "advisory": [f"{x['id']}: {x['status']}" for x in checks if x["id"] in advisory],
            "spec_sha256": ((spec or {}).get("_meta") or {}).get("sha256")}

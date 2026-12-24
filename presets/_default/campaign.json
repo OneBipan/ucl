@@ -252,6 +252,7 @@
    "ending": "required",
    "framing_handoff": "required",
    "framing_fallback": "required",
+   "caption_ocr": "required",
    "zoom": "required",
    "text_placement": "required",
    "title_text": "required"

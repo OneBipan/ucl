@@ -674,9 +674,13 @@ jobs:
           # switched-off elements (spec captions.enabled / overlays.enabled false): the engine's caption OCR check reports PASS
           # "no captions planned"; mark it SKIPPED (not applicable), never PASS (bulk/qa_output.not_applicable)
           sys.path.insert(0, os.getcwd())
-          from bulk.qa_output import not_applicable
+          from bulk.qa_output import not_applicable, intentional_freezes
           pp = os.path.join(C, f"{fid}_c{n}.plan.json")
           not_applicable(checks, spec, json.load(open(pp)) if os.path.exists(pp) else {})
+          # EDL hook (render.engine=repo only; an engine-path EDL is reference only): an engine freeze REVIEW is settled only
+          # when every frozen span lies inside a freeze the EDL declares (bulk/qa_output.intentional_freezes)
+          ep = os.path.join(C, f"{fid}_c{n}.edl.json"); edl = json.load(open(ep)) if os.path.exists(ep) else None
+          intentional_freezes(checks, edl)
           lay = next((c for c in qa.get("checks", []) if c.get("id") == "caption_layer"), {})
           for c in checks:
               if c.get("id") == "captions" and c.get("status") == "REVIEW" and lay.get("status") == "PASS": c["status"] = "PASS"; c["settled_by"] = "caption_layer"
@@ -713,7 +717,7 @@ jobs:
           if not eng.get("executed", False): why.append(f"render error: {str(eng.get('error'))[:200]}")
           cut = lambda x, k=3000: x if len(json.dumps(x, default=str)) <= k else {"truncated": json.dumps(x, default=str)[:k]}
           v = {"clip": n, "file": f"{fid}_c{n}.mp4", "final": final, "engine": ev, "output_qa": ov, "reasons": why, "meta": json.load(open(mp)),
-               "qa_module": qa.get("module"),
+               "qa_module": qa.get("module"), "edl": qa.get("edl"),
                "spec_sha256": (spec.get("_meta") or {}).get("sha256"), "spec_overrides": (spec.get("_meta") or {}).get("overrides"),
                "spec_unhonoured": fr.get("spec_unhonoured"), "output_advisory": qa.get("advisory"),
                "output_checks": [dict(id=c.get("id"), status=c.get("status"), evidence=cut(c.get("evidence"))) for c in qa.get("checks", [])],

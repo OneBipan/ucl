@@ -47,7 +47,11 @@ def configure(registry=None, fonts_ok=None):
     STYLES = tuple(SPEC)
 
 
+_G_OVERRIDE = []     # bulk/render/text.py (repo renderer) pushes its own text-metrics helper here; empty = the engine's gfx_ass
+
+
 def _g():
+    if _G_OVERRIDE: return _G_OVERRIDE[-1]
     import gfx_ass as G
     return G
 

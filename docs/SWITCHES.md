@@ -120,6 +120,7 @@ required = a failure decides the verdict; advisory = its FAIL becomes REVIEW (ne
 | `face_in_window` | required | required | required | required | required | required | required | required |  | no live face in the lower window (pictures inside page media ignored) |
 | `framing_handoff` | required | required | required | required | required | required | required | required |  | router confidence < 0.6: agent handoff |
 | `framing_fallback` | required | required | required | required | required | required | required | required |  | router found no bridge-rendered shot: engine framing used |
+| `caption_ocr` | required | required | required | required | required | required | required | required |  | repo renderer EDL: OCR of the caption band matches the EDL cue text |
 
 ## On-screen elements (bulk/overlays.py)
 
