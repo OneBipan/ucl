@@ -30,8 +30,17 @@ chapters / captions, chat replay, viewer clips (each signal a switch with a weig
 --campaign <c>`) -> artifact `moments-summary` (summary.json: counts, seconds, scores, window times, cache keys; no
 text, no url) + `moments.enc` (moments.json, fetch_plan.json with seg-v1 keys, fetch_answer.json = the input
 `ucl/sections.py fetch` takes, fetch_sections.sh, candidates.json in the discover format, agent_request.json).
-Offline: `python -m bulk.moments run <inputs_dir> <out_dir> --source <id> --campaign <c>`. It renders nothing; the
-render path still starts from discover + plan (docs/ARCHITECTURE.md "Real vs stub").
+Offline: `python -m bulk.moments run <inputs_dir> <out_dir> --source <id> --campaign <c>`. stage=moments renders nothing.
+
+## 2c. Moments -> clips in one run (from_moments; default off)
+Dispatch `stage=render job=<job> source=<id> campaign=<campaign> profile=<as the campaign's plans use> max_clips=<n>
+from_moments=true`. Jobs: tests -> moments -> winpack (fetch + analyse ONLY the moment windows: ASR + coarse map, a pack
+in the analyze layout, candidates rebuilt on the window words, compliance-flagged ones dropped, bulk/plan.py, clamp to the
+analysed windows) -> warm / matrix / render / output QA / verdict unchanged. No whole-source analyze pack and no committed
+`jobs/<job>_bulkplans.json.enc` are needed. Artifacts: `winpack-summary` (winpack.json: windows, seconds analysed,
+words count, candidates, clips planned, times; no text, no url), `winpack.enc` (pack, plans, moments, logs; encrypted),
+then the usual `public-<n>` / `clip-<n>`. Uncertain-but-compliant candidates are planned; their questions are in
+winpack.enc `moments/agent_request_win.json` for a later look. With from_moments=false (default) render is unchanged.
 
 ## 3. Render (one run, one job per clip)
 Encrypt the (edited) `bulkplans.json` to `jobs/<job>_bulkplans.json.enc`, commit, dispatch `stage=render` with the same
@@ -91,7 +100,7 @@ captions.font (docs/CAMPAIGN_SPEC.md "Fonts and text styles", previews docs/styl
 NOT built yet (reserved keys, listed in spec_unhonoured when switched on): rendering of the layouts full_frame,
 podcast_split, gaming_facecam, passthrough, sports_follow (geometry computed into framing.json, clip rendered with engine
 framing + REVIEW framing_fallback); slides and unmapped footage types use the marked engine fallback; HUD avoidance;
-moments -> render (candidates need a pack of the fetched windows first);
+moments -> render is wired (from_moments) but has not run on GitHub yet;
 per-shot spec by footage type inside one clip (render resolves facecam_screen); output aspects 1:1 / 16:9; watermark,
 CTA, intro hook card, music bed, spec control of sfx, peak punch-in; caption translation / language choice; spoken
 banned-word bleeping from the spec, required on-screen text, logo blur; LLM emoji tags beyond what the planner already

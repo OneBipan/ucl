@@ -6,6 +6,12 @@
   run <inputs_dir> <out_dir> --source ID [--campaign C] [--overrides O] [--overrides-env VAR] [--dur S] [--job-id J] [--force]
                                                   -> moments.json, fetch_plan.json, fetch_answer.json, fetch_sections.sh,
                                                      candidates.json (+ agent_request.json), summary.json
+  winpack <engine_dir> <job.json> <moments_dir> <job_dir> --source ID [--campaign C] [--overrides-env VAR] [--work D] [--log F]
+                                                  runner only (engine + network): fetch + analyse ONLY the moment windows ->
+                                                  pack in <job_dir>, candidates_win.json, signals_win.json, winpack.json
+                                                  (bulk/moments/winpack.py; render path stage=render from_moments=true)
+  clamp <plans.json> <job_dir> <fid>               after bulk/plan.py on a window pack: trim / drop beats outside the analysed
+                                                  windows (never lengthens)
   summary <out_dir>                               print summary.json (verdict-style: counts, seconds, scores; no text, no url)
 
 `run` refuses when the resolved spec has moments.enabled false (campaign / type decides; --force for a local look)."""
@@ -102,6 +108,12 @@ def main(a):
             print(f"moments: {summ['moments']} kept, {summ['dropped']} dropped, {len(summ['windows'])} windows, fetch {summ['fetch_s']} s "
                   f"of {summ['dur_s']} s ({summ['share_of_source'] * 100:.1f} %), signals {','.join(summ['signals_used']) or '-'}, verdict {summ['verdict']}")
             return 0
+        if a[0] == "winpack":
+            from . import winpack as WP
+            return WP.main(a[1:])
+        if a[0] == "clamp" and len(a) >= 4:
+            from . import winpack as WP
+            print(json.dumps(WP.clamp_plans(a[1], a[2], a[3]))); return 0
         if a[0] == "summary" and len(a) >= 2:
             print(json.dumps(load_json(os.path.join(a[1], "summary.json"), {}), indent=1)); return 0
     except SP.SpecError as ex:

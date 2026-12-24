@@ -10,6 +10,12 @@ name: bulk
 #                  timestamps / chapters / captions, chat replay, viewer clips) -> scored moments, fetch plan of padded windows
 #                  with seg-v1 keys, candidates in the discover format. Uploads moments-summary (summary.json: counts, seconds,
 #                  scores, window times; no text, no url) and moments.enc (everything else, encrypted). Renders nothing.
+#  stage=render from_moments=true (2026-12-24, default false = the jobs/<job>_bulkplans.json.enc path, unchanged): tests ->
+#                  moments (same job as stage=moments) -> winpack (bulk/moments/winpack.py: fetch ONLY the moment windows with
+#                  the engine's section fetch at the analysis format, engine coarse media map + ASR on those windows only ->
+#                  a pack in the analyze layout, candidates rebuilt on the window transcript, compliance-flagged ones not
+#                  planned -> bulk/plan.py -> clamp to the analysed windows) -> matrix + render + output QA + verdict exactly
+#                  as before, reading plans + pack from the encrypted winpack artifact instead of jobs/ + packs/.
 #  Campaign spec (docs/CAMPAIGN_SPEC.md): resolved once per job by `python -m bulk.spec resolve <campaign> <type>` from
 #  presets/_default/campaign.json <- presets/<campaign>/ <- by_footage <- the optional `overrides` input; its sha256 is logged
 #  and written to verdict.json with the keys the engine could not honour (spec_unhonoured).
@@ -43,6 +49,10 @@ on:
         description: optional campaign spec overrides for this run, e.g. "captions.enabled=false,framing.zoom.max=1.6" or JSON
         required: false
         default: ""
+      from_moments:
+        description: "render only: true = plan from this run's moments (fetch + analyse only the moment windows, no whole-source pack); false = jobs/<job>_bulkplans.json.enc"
+        required: false
+        default: "false"
 permissions:
   contents: read
   actions: read
@@ -193,7 +203,7 @@ jobs:
 
   moments:
     needs: tests
-    if: inputs.stage == 'moments'
+    if: inputs.stage == 'moments' || (inputs.stage == 'render' && inputs.from_moments == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -278,6 +288,130 @@ jobs:
           retention-days: 1
           compression-level: 0
 
+  winpack:
+    # stage=render from_moments=true only: moment windows -> window-only pack -> plans (bulk/moments/winpack.py, bulk/plan.py).
+    # Uploads winpack-summary (winpack.json + plan counts: no text, no url) and winpack.enc (pack, plans, logs; encrypted).
+    needs: moments
+    if: inputs.stage == 'render' && inputs.from_moments == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      OUT: ${{ github.workspace }}/../out
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.lock
+      - name: Restore tool cache (ffmpeg, engine models)
+        uses: actions/cache@v4
+        with:
+          path: ~/ucl-cache
+          key: ucl-tools-v2-${{ hashFiles('requirements.lock') }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: moments
+          path: ${{ runner.temp }}/mart
+      - name: Decrypt engine, job, this run's moments
+        env:
+          UCL_KEY: ${{ secrets.UCL_KEY }}
+          JOB: ${{ inputs.job }}
+          SRC: ${{ inputs.source }}
+        run: |
+          t0=$(date +%s); case "$JOB$SRC" in *[!A-Za-z0-9_-]*|"") echo "bad name"; exit 1;; esac
+          mkdir -p "$OUT/logs" "$RUNNER_TEMP/job" "$RUNNER_TEMP/m"
+          bash .github/engine.sh
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:UCL_KEY -in "jobs/$JOB.json.enc" -out "$RUNNER_TEMP/job.json"
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:UCL_KEY -in "$RUNNER_TEMP/mart/moments.enc" | tar xz -C "$RUNNER_TEMP/m"
+          rm -rf "$RUNNER_TEMP/m/inputs" "$RUNNER_TEMP/mart"
+          test -s "$RUNNER_TEMP/m/moments/fetch_plan.json" || { echo "moments produced no fetch plan"; exit 1; }
+          echo "decrypt $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"
+      - name: Install engine (cached)
+        run: t0=$(date +%s); bash "$RUNNER_TEMP/engine/ci/install.sh"; echo "install $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"
+      - name: Fetch + analyse ONLY the moment windows (engine section fetch, coarse map, ASR) -> window pack, candidates
+        env:
+          SRC: ${{ inputs.source }}
+          CAMPAIGN: ${{ inputs.campaign }}
+          OVR: ${{ inputs.overrides }}
+        run: |
+          t0=$(date +%s); case "$CAMPAIGN" in *[!A-Za-z0-9_-]*|"") echo "bad campaign"; exit 1;; esac
+          cd "$GITHUB_WORKSPACE"; export BULKCLIP_RAPIDOCR_PY="$RUNNER_TEMP/engine/.venv/bin/python"
+          # engine output (fetch / ASR messages can carry a url or words) goes to the encrypted log; the public log gets the
+          # verdict-style summary line only
+          rc=0; PYTHONPATH="$GITHUB_WORKSPACE:$RUNNER_TEMP/engine" /usr/bin/time -v -o "$OUT/logs/winpack.time" "$RUNNER_TEMP/engine/.venv/bin/python" -m bulk.moments winpack \
+            "$RUNNER_TEMP/engine" "$RUNNER_TEMP/job.json" "$RUNNER_TEMP/m/moments" "$RUNNER_TEMP/job" --source "$SRC" --campaign "$CAMPAIGN" \
+            --overrides-env OVR --work "$RUNNER_TEMP/win" --log "$OUT/logs/winpack_errors.json" > "$OUT/logs/winpack.log" 2>&1 || rc=$?
+          rm -rf "$RUNNER_TEMP/win" "$RUNNER_TEMP/job/footage"
+          echo "winpack rc $rc"
+          python3 -c "import json,sys; print(json.dumps(json.load(open(sys.argv[1]))))" "$RUNNER_TEMP/m/moments/winpack.json" 2>/dev/null || echo "no winpack.json"
+          grep -o 'Maximum resident set size.*' "$OUT/logs/winpack.time" || true
+          echo "winpack $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"; exit $rc
+      - name: Plan (engine planner on the window candidates) + clamp to the analysed windows
+        env:
+          SRC: ${{ inputs.source }}
+          PROFILE: ${{ inputs.profile }}
+          MAXC: ${{ inputs.max_clips }}
+          CAMPAIGN: ${{ inputs.campaign }}
+          OVR: ${{ inputs.overrides }}
+        run: |
+          t0=$(date +%s); case "$PROFILE$MAXC" in *[!A-Za-z0-9_./-]*) echo "bad input"; exit 1;; esac
+          M="$RUNNER_TEMP/m/moments"
+          PA="--source $SRC --max-clips $MAXC --signals $M/signals_win.json"; [ -n "$PROFILE" ] && PA="$PA --profile $PROFILE"
+          (cd "$GITHUB_WORKSPACE" && python3 -m bulk.spec resolve "$CAMPAIGN" any --overrides-env OVR --out "$OUT/spec_plan.json") > "$OUT/logs/spec.log"
+          cat "$OUT/logs/spec.log"
+          PA="$PA --spec $OUT/spec_plan.json"
+          PA="$PA $(python3 -c "import json,sys; c=json.load(open(sys.argv[1]))['cuts']; print('--min-len', c['min_len'], '--max-len', c['max_len'])" "$OUT/spec_plan.json")"
+          cd "$RUNNER_TEMP/engine"
+          rc=0; PYTHONPATH="$GITHUB_WORKSPACE" .venv/bin/python -m bulk.plan "$RUNNER_TEMP/engine" "$RUNNER_TEMP/job" "$SRC" "$M/candidates_win.json" \
+            "$OUT/plan_work" "$OUT/bulkplans.json" $PA > "$OUT/logs/plan.log" 2>&1 || rc=$?
+          tail -1 "$OUT/logs/plan.log" | grep -o '^plan: [0-9]* clips ready_to_render of [0-9]* candidates.*' || echo "plan rc $rc (details in the encrypted log)"
+          if [ $rc -ne 0 ]; then exit $rc; fi
+          cd "$GITHUB_WORKSPACE"; python3 -m bulk.moments clamp "$OUT/bulkplans.json" "$RUNNER_TEMP/job" "$SRC" | tee "$OUT/logs/clamp.json"
+          N=$(python3 -c "import json,sys; print(sum(len(x['answer']['clips']) for x in json.load(open(sys.argv[1]))['items']))" "$OUT/bulkplans.json")
+          echo "clips planned: $N"; echo "$N" > "$OUT/logs/clips_planned.txt"
+          echo "plan $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"; cat "$OUT/logs/times.txt"
+          [ "$N" -ge 1 ] || { echo "no clip planned from the moment windows"; exit 1; }
+      - name: Public summary (counts and seconds only)
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/pub"
+          python3 - "$RUNNER_TEMP/m/moments/winpack.json" "$OUT/logs/clamp.json" "$OUT/logs/clips_planned.txt" "$OUT/logs/times.txt" "$RUNNER_TEMP/pub/winpack.json" <<'PY'
+          import json, os, sys
+          rd = lambda p, d=None: (json.load(open(p)) if p.endswith(".json") else open(p).read().strip()) if os.path.exists(p) and os.path.getsize(p) else d
+          w = rd(sys.argv[1], {}) or {}
+          w["clamp"] = rd(sys.argv[2]); w["clips_planned"] = rd(sys.argv[3])
+          w["times"] = dict(l.split()[:2] for l in (rd(sys.argv[4], "") or "").splitlines() if len(l.split()) >= 2)
+          json.dump(w, open(sys.argv[5], "w"), indent=1); print(json.dumps(w))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: winpack-summary
+          path: ${{ runner.temp }}/pub/
+          retention-days: 1
+          if-no-files-found: ignore
+      - name: Encrypt results (window pack, plans, moments, logs)
+        if: always()
+        env:
+          UCL_KEY: ${{ secrets.UCL_KEY }}
+        run: |
+          rm -rf "$RUNNER_TEMP/win" "$RUNNER_TEMP/job/footage" "$RUNNER_TEMP/job.json"
+          W="$RUNNER_TEMP/wp"; mkdir -p "$W/pack" "$W/moments"
+          cp -r "$RUNNER_TEMP/job/." "$W/pack/" 2>/dev/null || true
+          cp -r "$RUNNER_TEMP/m/moments/." "$W/moments/" 2>/dev/null || true
+          cp -r "$OUT/logs" "$W/logs" 2>/dev/null || true
+          [ -s "$OUT/bulkplans.json" ] && cp "$OUT/bulkplans.json" "$W/bulkplans.json"
+          tar czf - -C "$W" . | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:UCL_KEY -out winpack.enc
+          rm -rf "$W"; ls -la winpack.enc | awk '{print "winpack.enc " $5 " bytes"}'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: winpack
+          path: winpack.enc
+          retention-days: 1
+          compression-level: 0
+
   warm:
     # one ScreenParser install saved to the cache before the matrix starts, so 20 parallel clip jobs restore it instead of
     # installing it 20 times (no-op when the cache already exists)
@@ -311,8 +445,11 @@ jobs:
           echo "screenparser install $(( $(date +%s)-t0 )) s"
 
   matrix:
-    needs: [tests, warm]
-    if: inputs.stage == 'render'
+    # from_moments=true waits for winpack; false = winpack skipped and the job runs exactly as before
+    needs: [tests, warm, winpack]
+    if: >-
+      !cancelled() && inputs.stage == 'render' && needs.tests.result == 'success' && needs.warm.result == 'success' &&
+      ((inputs.from_moments == 'true' && needs.winpack.result == 'success') || (inputs.from_moments != 'true' && needs.winpack.result == 'skipped'))
     runs-on: ubuntu-24.04
     outputs:
       items: ${{ steps.s.outputs.items }}
@@ -324,6 +461,11 @@ jobs:
             packs
             bulk
             presets
+      - uses: actions/download-artifact@v4
+        if: inputs.from_moments == 'true'
+        with:
+          name: winpack
+          path: ${{ runner.temp }}/wpa
       - id: s
         env:
           UCL_KEY: ${{ secrets.UCL_KEY }}
@@ -331,17 +473,25 @@ jobs:
           MAXC: ${{ inputs.max_clips }}
           CAMPAIGN: ${{ inputs.campaign }}
           OVR: ${{ inputs.overrides }}
+          FROM_MOMENTS: ${{ inputs.from_moments }}
         run: |
           case "$JOB" in *[!A-Za-z0-9_-]*|"") echo "bad job"; exit 1;; esac
           case "$CAMPAIGN" in *[!A-Za-z0-9_-]*|"") echo "bad campaign"; exit 1;; esac
+          mkdir -p /tmp/jobw
+          if [ "$FROM_MOMENTS" = "true" ]; then
+            # plans + window pack from this run's winpack job (encrypted artifact)
+            mkdir -p /tmp/wp; openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:UCL_KEY -in "$RUNNER_TEMP/wpa/winpack.enc" | tar xz -C /tmp/wp
+            cp /tmp/wp/bulkplans.json /tmp/p.json; mkdir -p /tmp/jobw/cache; cp /tmp/wp/pack/cache/*_words.json /tmp/jobw/cache/ 2>/dev/null || true
+            rm -rf /tmp/wp "$RUNNER_TEMP/wpa"
+          else
           openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:UCL_KEY -in "jobs/${JOB}_bulkplans.json.enc" > /tmp/p.json
           # endings (spec cuts.finish_thought) for clips planned before it existed: same step as each render job, so the
           # footage segment key below covers the extended span (bulk/refinish.py; the log shows counts and times only)
-          mkdir -p /tmp/jobw
           for SRC in $(python3 -c "import json; print(' '.join(sorted({x['source'] for x in json.load(open('/tmp/p.json'))['items']})))"); do
             case "$SRC" in *[!A-Za-z0-9_-]*|"") echo "bad source"; exit 1;; esac
             openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:UCL_KEY -in "packs/pack-$SRC.enc" | tar xz -C /tmp/jobw --wildcards '*_words.json' || true
           done
+          fi
           mkdir -p /tmp/jobw/cache; find /tmp/jobw -name '*_words.json' -not -path '/tmp/jobw/cache/*' -exec mv {} /tmp/jobw/cache/ \;
           python3 -m bulk.spec resolve "$CAMPAIGN" any --overrides-env OVR --out /tmp/spec_plan.json > /dev/null
           python3 -m bulk.refinish /tmp/p.json /tmp/jobw /tmp/spec_plan.json
@@ -361,6 +511,7 @@ jobs:
 
   render:
     needs: matrix
+    if: ${{ !cancelled() && needs.matrix.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     strategy:
@@ -395,6 +546,11 @@ jobs:
         with:
           path: ~/seg
           key: seg-v1-${{ matrix.item.seg }}
+      - uses: actions/download-artifact@v4
+        if: inputs.from_moments == 'true'
+        with:
+          name: winpack
+          path: ${{ runner.temp }}/wpa
       - name: Decrypt engine, job, pack, this clip's plan
         env:
           UCL_KEY: ${{ secrets.UCL_KEY }}
@@ -404,14 +560,23 @@ jobs:
           J: ${{ matrix.item.j }}
           CAMPAIGN: ${{ inputs.campaign }}
           OVR: ${{ inputs.overrides }}
+          FROM_MOMENTS: ${{ inputs.from_moments }}
         run: |
           t0=$(date +%s); case "$JOB$SRC$I$J" in *[!A-Za-z0-9_-]*) echo "bad name"; exit 1;; esac
           case "$CAMPAIGN" in *[!A-Za-z0-9_-]*|"") echo "bad campaign"; exit 1;; esac
           mkdir -p "$OUT/logs" "$RUNNER_TEMP/job"
           dec(){ openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:UCL_KEY -in "$1" -out "$2"; }
           bash .github/engine.sh
-          dec "jobs/$JOB.json.enc" "$RUNNER_TEMP/job.json"; dec "jobs/${JOB}_bulkplans.json.enc" "$RUNNER_TEMP/plans.json"
-          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:UCL_KEY -in "packs/pack-$SRC.enc" | tar xz -C "$RUNNER_TEMP/job"
+          dec "jobs/$JOB.json.enc" "$RUNNER_TEMP/job.json"
+          if [ "$FROM_MOMENTS" = "true" ]; then
+            # this run's window pack + plans (winpack job, encrypted artifact) instead of jobs/<job>_bulkplans + packs/
+            mkdir -p "$RUNNER_TEMP/wp"; openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:UCL_KEY -in "$RUNNER_TEMP/wpa/winpack.enc" | tar xz -C "$RUNNER_TEMP/wp"
+            cp "$RUNNER_TEMP/wp/bulkplans.json" "$RUNNER_TEMP/plans.json"; cp -r "$RUNNER_TEMP/wp/pack/." "$RUNNER_TEMP/job/"
+            rm -rf "$RUNNER_TEMP/wp" "$RUNNER_TEMP/wpa"
+          else
+            dec "jobs/${JOB}_bulkplans.json.enc" "$RUNNER_TEMP/plans.json"
+            openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:UCL_KEY -in "packs/pack-$SRC.enc" | tar xz -C "$RUNNER_TEMP/job"
+          fi
           # endings: the same bulk/refinish.py pass as the matrix job (identical inputs -> identical spans); rows with the
           # added sentences go to the encrypted logs only, the public log shows counts and times
           python3 -m bulk.spec resolve "$CAMPAIGN" any --overrides-env OVR --out "$RUNNER_TEMP/spec_plan.json" > /dev/null

@@ -17,9 +17,10 @@ Every spec key: `docs/CAMPAIGN_SPEC.md`.
 | 0 | analyze | analyze.yml + engine `ucl/analyze.py` | `jobs/<job>.json.enc` `{"job_id","sources":[{"id","kind":"ytdlp","url",...}]}` | `packs/pack-<src>.enc` (tar: `decisions/analysis_<src>.json` {dur, ...}, `cache/<src>_words.json` [{w,s,e}], `cache/timeline_<src>.json`) | analyze.yml |
 | 1a | discover (whole source) | `bulk/signals.py`, `bulk/discover.py` | low-res proxy of the whole VOD, chat replay, viewer clips, pack words | `signals.json` (`ucl-signals-1`: per-second series + sources), `discovery/candidates.json` (`ucl-discover-2`), `agent_request.json` (`ucl-agent-request-1`, only when uncertain) | bulk.yml stage=discover |
 | 1b | **moments (moment-first, no video)** | `bulk/moments/` | url (from the encrypted job), spec `moments.*`, optional pack words + duration | `inputs/` (info.json, chat.json, clip_spans.json, captions.json3 / words.json, audio_db.json, collect.json), `moments.json` (`ucl-moments-1`), `fetch_plan.json` (`ucl-moments-fetch-1`), `fetch_answer.json`, `fetch_sections.sh`, `candidates.json` (`ucl-moments-candidates-1` = discover format), `agent_request.json`, `summary.json` | bulk.yml stage=moments |
+| 1c | **winpack (moments -> render, `from_moments=true`)** | `bulk/moments/winpack.py` + engine `ucl/sections.fetch_section`, `mediamap.coarse`, `universal.get_words` (ASR), `ucl.analyze._job_files` | this run's `moments.enc` (moments.json, fetch_plan.json), job.json | window-only pack in the analyze layout (`decisions/analysis_<src>.json` version `ucl-winpack-1`, dur = whole source, `coverage`; `cache/<src>_words.json` source time; `cache/media_map_<src>.json` + `coverage`; `cache/timeline_<src>.json`; rules / job_state / understanding), `candidates_win.json` (candidates rebuilt on the window words; compliance-flagged dropped), `signals_win.json` (audio_db, None outside windows), `winpack.json` (verdict-style), then `bulkplans.json` (bulk/plan.py + `bulk.moments clamp`) -> artifact `winpack.enc` | bulk.yml stage=render from_moments=true, job `winpack` |
 | 2 | agent (only if asked) | `AGENT.md` | `agent_request.json` | `agent_response.json` (`ucl-agent-response-1`: accept / reject_clip) | any agent |
 | 3 | plan | `bulk/plan.py` + engine planner | candidates.json, pack, spec (`resolve <c> any`) | `bulkplans.json` {items:[{source, fid, answer:{clips:[{beats:[{span:"a-b"}], title, ...}]}}], meta:[...]} -> `jobs/<job>_bulkplans.json.enc` | bulk.yml discover (Plan step) |
-| 4 | render matrix | bulk.yml `matrix` (+ `bulk.refinish`) | bulkplans | one item per clip {i, j, n, source, fid, seg} | bulk.yml stage=render |
+| 4 | render matrix | bulk.yml `matrix` (+ `bulk.refinish`) | bulkplans (from_moments=true: from this run's winpack.enc) | one item per clip {i, j, n, source, fid, seg} | bulk.yml stage=render |
 | 5 | fetch | engine `ucl/sections.py fetch` | job.json, answer.json (the clip) | `sections.json` {windows:[{a,b,path,bytes}], clips:[index]} | render job |
 | 6 | render | `bulk/render_bridge.py` (framing router + spec_apply + caption styles) -> engine produce + verify | spec.json, plan, sections, words | `clips/<fid>_c<n>.mp4`, `.plan.json`, `framing/framing.json`, engine `produce_<fid>.json` | render job |
 | 7 | output QA | `bulk/qa_output.py` (checks in `bulk/qa_registry.py` order) | mp4, plan, framing.json, words, meta, spec | `<fid>_c<n>.qa_output.json` {overall, checks:[{id,status,evidence}], reasons, advisory} | render job |
@@ -60,7 +61,10 @@ that window; endings / finish_thought usually change the span, so render then fe
 - endings on old plans: `python -m bulk.refinish <plans.json> <words_dir> <spec.json>`.
 - output QA on a rendered clip: `python -m bulk.qa_output <engine> <mp4> <plan.json> <framing.json> <words> <meta> <out> --spec spec.json`.
 - feedback -> preset: `python -m bulk.presets feedback ...`.
-On GitHub one run = one stage (`stage=discover|render|moments`); no automatic retries.
+- window pack (runner, engine venv): `python -m bulk.moments winpack <engine> <job.json> <moments_dir> <job_dir> --source <id> --campaign <c>`;
+  after plan: `python -m bulk.moments clamp <bulkplans.json> <job_dir> <src>`.
+On GitHub one run = one stage (`stage=discover|render|moments`; `render` + `from_moments=true` runs moments -> winpack ->
+render in one run); no automatic retries.
 
 ## 4. Registries (one list each; everything else derives from them)
 
@@ -89,9 +93,15 @@ path never run on GitHub; YouTube comments / captions, Twitch chat inside the mo
 not decrypted there -> recorded as failed) untested); layouts full_frame, podcast_split, gaming_facecam, passthrough,
 sports_follow compute geometry into framing.json but render_bridge does not draw them (engine framing + REVIEW
 framing_fallback).
-Not wired yet: moments -> render. moments `candidates.json` has the discover format, but `bulk/plan.py` needs a pack
-(engine analysis + words) for the source; with moments the next step is an analyze of only the fetched windows. Until then
-moments output is for review and for the fetch plan.
+Wired 2026-12-24, offline-tested only (no runner run yet): moments -> render, behind the bulk.yml input `from_moments`
+(default `false` = the jobs/<job>_bulkplans.json.enc path, unchanged). `stage=render from_moments=true`: tests -> moments
+-> winpack (fetch ONLY the moment windows at the analysis format, coarse map + ASR on those windows only, pack in the
+analyze layout, candidates rebuilt on the window words, compliance-flagged candidates not planned, bulk/plan.py, clamp
+beats to the analysed windows) -> warm / matrix / render / output QA / verdict exactly as before (plans + pack read from
+the encrypted winpack artifact). The moments job still reads pack words as a signal when `packs/pack-<src>.enc` exists;
+the plans never need it. Faces / OCR are not measured in winpack (the render job's router and output QA measure them).
+Offline: `bulk/tests/test_winpack.py` (fake fetch / coarse / ASR; engine planner + sections subjob when importable) and a
+local CI simulation with the real engine fetch (file source), coarse map, Parakeet ASR, planner and sections fetch.
 Reserved (switch exists, listed in spec_unhonoured when on): watermark, CTA, intro hook, music, sfx control, punch-in,
 HUD avoidance, logo blur, translation, required text, spoken-word bleeping, non-9:16 output (docs/SWITCHES.md RESERVED).
 
