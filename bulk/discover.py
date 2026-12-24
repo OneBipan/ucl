@@ -11,6 +11,7 @@ campaign compliance per candidate; agent_request.json (ucl-agent-request-1) only
 usage: python -m bulk.discover <words.json> <dur_s> <signals.json|-> <preset.json> <out_dir> [--job-id ID] [--timeline t.json]
 """
 import json, math, os, re, sys
+from .util import robust_z, smooth          # shared with bulk/moments (one copy)
 
 VERSION = "ucl-discover-2"
 
@@ -47,26 +48,6 @@ def _sentences(words):
         if re.search(r"[.!?]$", w["w"]): out.append(cur); cur = []
     if cur: out.append(cur)
     return [{"s": x[0]["s"], "e": x[-1]["e"], "text": " ".join(w["w"] for w in x)} for x in out]
-
-
-def robust_z(xs, cap=4.0):
-    """(x - median) / (1.4826 * MAD), clipped to [0, cap]; a flat or missing series is all zero."""
-    v = sorted(x for x in xs if x is not None and math.isfinite(x))
-    if len(v) < 10: return [0.0] * len(xs)
-    med = v[len(v) // 2]; mad = sorted(abs(x - med) for x in v)[len(v) // 2] * 1.4826
-    if mad <= 1e-9:
-        mad = (v[int(len(v) * 0.98)] - med) / 3 or 0
-        if mad <= 1e-9:                    # sparse series (viewer clips, rare tags): mostly zero, a few hot seconds
-            top = v[-1] - med
-            if top <= 1e-9: return [0.0] * len(xs)
-            mad = top / cap
-    return [0.0 if x is None or not math.isfinite(x) else max(0.0, min(cap, (x - med) / mad)) for x in xs]
-
-
-def smooth(xs, r=2):
-    n = len(xs); pre = [0.0]
-    for x in xs: pre.append(pre[-1] + x)
-    return [(pre[min(n, i + r + 1)] - pre[max(0, i - r)]) / (min(n, i + r + 1) - max(0, i - r)) for i in range(n)]
 
 
 def cue_series(words, n, cfg):

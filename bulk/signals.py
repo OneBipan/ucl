@@ -139,8 +139,7 @@ def kick_chat(url, dur, budget_s=420, workers=8):
             try:
                 r = R.get(f"https://web.kick.com/api/v1/chat/{cid}/history", params={"start_time": st}, impersonate="chrome", timeout=20)
                 if r.status_code == 429: time.sleep(2 + 2 * a); continue
-                ms = (r.json().get("data") or {}).get("messages") or []
-                return [((_iso(x["created_at"]) - t0).total_seconds(), x.get("content") or "") for x in ms]
+                return kick_chat_messages(r.json(), t0)
             except Exception: time.sleep(1 + a)
         errs[0] += 1; return []
     with ThreadPoolExecutor(workers) as ex:
@@ -150,6 +149,25 @@ def kick_chat(url, dur, budget_s=420, workers=8):
                                    "complete": errs[0] == 0 and time.time() - t_start <= budget_s}
 
 
+def kick_chat_messages(js, t0):
+    """One Kick chat-history page (web.kick.com /api/v1/chat/<cid>/history JSON) -> [(t_s from VOD start, text)]."""
+    ms = (js.get("data") or {}).get("messages") or []
+    return [((_iso(x["created_at"]) - t0).total_seconds(), x.get("content") or "") for x in ms]
+
+
+def youtube_chat_lines(lines):
+    """yt-dlp live_chat.json lines (one replayChatItemAction per line) -> [(t_s, text)]; emoji as :id:."""
+    out = []
+    for ln in lines:
+        try:
+            a = json.loads(ln)["replayChatItemAction"]; t = int(a["videoOffsetTimeMsec"]) / 1000
+            for it in a["actions"]:
+                r = it.get("addChatItemAction", {}).get("item", {}).get("liveChatTextMessageRenderer")
+                if r: out.append((t, "".join(x.get("text", ":" + x.get("emoji", {}).get("emojiId", "e") + ":") for x in r["message"]["runs"])))
+        except Exception: continue
+    return out
+
+
 def youtube_chat(url, dur):
     import yt_dlp, tempfile, glob
     d = tempfile.mkdtemp()
@@ -157,13 +175,7 @@ def youtube_chat(url, dur):
         y.download([url])
     out = []
     for f in glob.glob(f"{d}/*.json"):
-        for ln in open(f):
-            try:
-                a = json.loads(ln)["replayChatItemAction"]; t = int(a["videoOffsetTimeMsec"]) / 1000
-                for it in a["actions"]:
-                    r = it.get("addChatItemAction", {}).get("item", {}).get("liveChatTextMessageRenderer")
-                    if r: out.append((t, "".join(x.get("text", ":" + x.get("emoji", {}).get("emojiId", "e") + ":") for x in r["message"]["runs"])))
-            except Exception: continue
+        with open(f) as fh: out += youtube_chat_lines(fh)
     return out, {"platform": "youtube", "messages": len(out)}
 
 
@@ -234,13 +246,31 @@ def twitch_clips(url, dur, pages=10):
             d = gql(f'query{{user(login:"{login}"){{clips(first:100{after},criteria:{{period:{period},sort:VIEWS_DESC}}){{edges{{cursor node{{slug viewCount durationSeconds videoOffsetSeconds video{{id}}}}}} pageInfo{{hasNextPage}}}}}}}}')
             c = (d.get("user") or {}).get("clips")
             if not c: break
-            for e in c["edges"]:
-                nd = e["node"]
-                if (nd.get("video") or {}).get("id") == vod and nd["slug"] not in seen and nd.get("videoOffsetSeconds") is not None:
-                    seen.add(nd["slug"]); a = float(nd["videoOffsetSeconds"]); spans.append((a, a + float(nd["durationSeconds"]), int(nd["viewCount"])))
+            spans += twitch_clip_spans(c["edges"], vod, seen)
             cur = c["edges"][-1]["cursor"] if c["edges"] else None
             if not cur or not c["pageInfo"]["hasNextPage"]: break          # Twitch often gives no cursor: one page
     return spans, {"platform": "twitch", "clips": len(spans)}
+
+
+def twitch_clip_spans(edges, vod, seen=None):
+    """Twitch GQL clip edges -> [(start, end, views)] of the clips cut from VOD `vod` (slugs in `seen` skipped, added)."""
+    seen = set() if seen is None else seen; out = []
+    for e in edges:
+        nd = e["node"]
+        if (nd.get("video") or {}).get("id") == vod and nd["slug"] not in seen and nd.get("videoOffsetSeconds") is not None:
+            seen.add(nd["slug"]); a = float(nd["videoOffsetSeconds"]); out.append((a, a + float(nd["durationSeconds"]), int(nd["viewCount"])))
+    return out
+
+
+def kick_clip_spans(clips, t0, dur):
+    """Kick clip list page -> ([(start, end, views)], stop): a clip ends when it is created, so start = created_at - VOD start
+    - duration (approximate). stop = a clip older than the VOD was seen (the list is newest first)."""
+    out, stop = [], False
+    for c in clips or []:
+        off = (_iso(c["created_at"]) - t0).total_seconds()
+        if off < 0: stop = True; continue
+        if off <= dur + 120: out.append((max(0.0, off - float(c.get("duration") or 30)), min(dur, off), int(c.get("views") or c.get("view_count") or 0)))
+    return out, stop
 
 
 def kick_clips(url, dur, pages=20):
@@ -253,11 +283,7 @@ def kick_clips(url, dur, pages=20):
     t0 = _iso(v["start_time"]); spans, cur = [], None
     for _ in range(pages):
         r = s.get(f"https://kick.com/api/v2/channels/{slug}/clips", params={"sort": "date", "time": "all", **({"cursor": cur} if cur else {})}, timeout=30).json()
-        stop = False
-        for c in r.get("clips") or []:
-            off = (_iso(c["created_at"]) - t0).total_seconds()
-            if off < 0: stop = True; continue
-            if off <= dur + 120: spans.append((max(0.0, off - float(c.get("duration") or 30)), min(dur, off), int(c.get("views") or c.get("view_count") or 0)))
+        got, stop = kick_clip_spans(r.get("clips"), t0, dur); spans += got
         cur = r.get("nextCursor")
         if stop or not cur: break
     return spans, {"platform": "kick", "clips": len(spans), "timing": "approximate (created_at - duration)"}
