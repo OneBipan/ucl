@@ -53,6 +53,10 @@ on:
         description: "render only: true = plan from this run's moments (fetch + analyse only the moment windows, no whole-source pack); false = jobs/<job>_bulkplans.json.enc"
         required: false
         default: "false"
+      render_engine:
+        description: "render only: who makes the final video. empty = the campaign spec (render.engine, default engine); repo = bulk/render executes each clip's EDL; engine = the encrypted engine"
+        required: false
+        default: ""
 permissions:
   contents: read
   actions: read
@@ -611,8 +615,15 @@ jobs:
         env:
           CAMPAIGN: ${{ inputs.campaign }}
           OVR: ${{ inputs.overrides }}
+          RENGINE: ${{ inputs.render_engine }}
         run: |
           case "$CAMPAIGN" in *[!A-Za-z0-9_-]*|"") echo "bad campaign"; exit 1;; esac
+          # input render_engine (empty = the spec's render.engine): appended to this job's overrides only (spec sha logs it)
+          case "$RENGINE" in ""|engine|repo) ;; *) echo "bad render_engine"; exit 1;; esac
+          if [ -n "$RENGINE" ]; then
+            case "$OVR" in "{"*) echo "render_engine with JSON overrides: put render.engine in the JSON"; exit 1;; esac
+            export OVR="${OVR:+$OVR,}render.engine=$RENGINE"
+          fi
           python3 -m bulk.spec resolve "$CAMPAIGN" facecam_screen --overrides-env OVR --out "$OUT/spec.json" > "$OUT/logs/spec.log"
           cat "$OUT/logs/spec.log"
       - name: Fetch this clip's span only (selective retrieval; skipped on segment cache hit)

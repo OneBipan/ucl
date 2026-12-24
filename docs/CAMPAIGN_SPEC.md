@@ -354,6 +354,28 @@ Reader = module that reads the key. RESERVED = documented, not built: when switc
 | `framing.no_gap` | bool | `true` | always true (false -> unhonoured) | spec_apply |
 | `framing.multi_speaker.mode` | string one of none, active_speaker, split | `"none"` | RESERVED podcast speaker switching | spec_unhonoured |
 | `framing.hud_avoid.enabled` | bool | `false` | RESERVED gameplay HUD avoidance | spec_unhonoured |
+| `render.engine` | engine \| repo | `engine` | who makes the final video: the encrypted engine (default) or bulk/render executing the clip's EDL (docs/EDL.md); bulk.yml input `render_engine` overrides it for one run | bulk/render_bridge.py |
+| `render.threads` | int range 0..64 | `0` | ffmpeg threads of the repo renderer (0 = all cores) | bulk/render |
+| `render.two_pass_loudness` | bool | `true` | repo renderer: measure loudness first (audio only), then apply loudnorm with the measured values + limiter | bulk/render |
+| `render.fx.enabled` | bool | `false` | master switch of the repo renderer's edit effects | bulk/edl.py |
+| `render.fx.punch_in.enabled` | bool | `false` | scale-in to `scale` over `ease_ms` (op built; no trigger planner yet -> spec_unhonoured) | bulk/edl.py |
+| `render.fx.punch_in.scale` | number range 1..1.6 | `1.12` | punch-in scale | bulk/render/fx.py |
+| `render.fx.punch_in.ease_ms` | number range 0..1000 | `150` | punch-in ease | bulk/render/fx.py |
+| `render.fx.shake.enabled` | bool | `false` | decaying shake (op built; no trigger planner yet -> spec_unhonoured) | bulk/edl.py |
+| `render.fx.shake.amp_px` | number range 0..120 | `30` | shake amplitude px | bulk/render/fx.py |
+| `render.fx.shake.freq_hz` | number range 1..60 | `18` | shake frequency | bulk/render/fx.py |
+| `render.fx.shake.decay` | number range 0..30 | `6` | shake decay per second | bulk/render/fx.py |
+| `render.fx.flash_fx.enabled` | bool | `false` | white flash (op built; no trigger planner yet -> spec_unhonoured) | bulk/edl.py |
+| `render.fx.flash_fx.dur_s` | number range 0.02..1 | `0.12` | flash length | bulk/render/fx.py |
+| `render.fx.flash_fx.opacity` | number range 0..1 | `0.85` | flash peak opacity | bulk/render/fx.py |
+| `render.fx.grade.enabled` | bool | `false` | whole-clip colour grade (eq contrast / saturation / gamma) | bulk/edl.py |
+| `render.fx.grade.contrast` | number range 0.5..2 | `1.08` | grade contrast | bulk/render/fx.py |
+| `render.fx.grade.saturation` | number range 0..3 | `1.15` | grade saturation | bulk/render/fx.py |
+| `render.fx.grade.gamma` | number range 0.3..3 | `1.0` | grade gamma | bulk/render/fx.py |
+| `render.sfx.enabled` | bool | `false` | library sound effects (mixing built; no sound library yet -> spec_unhonoured); planner sfx cues are always mixed | bulk/edl.py |
+| `render.sfx.library` | string | `""` | sound library manifest (none yet) | bulk/edl.py |
+| `render.sfx.gain_db` | number range -40..6 | `-14` | library sfx gain | bulk/edl.py |
+| `qa.checks.caption_ocr` | required \| advisory | `required` | EDL hook (repo renderer): caption band OCR vs EDL cue text | bulk/qa_output.py |
 | `qa.checks` | object | `{"face_in_cam": "required", "no_black_gap": "required", "...` | per output check: required / advisory (FAIL -> REVIEW, never PASS); face_in_cam, no_black_gap, caption_layer, screen_text locked required | qa_output.apply_policy |
 
 

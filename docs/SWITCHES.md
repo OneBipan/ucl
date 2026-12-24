@@ -53,15 +53,31 @@ RESERVED = not built: switching it on changes nothing on screen and is listed in
 | `moments.signals.audio_energy.enabled` | off | on | on | off | off | on | off | off | real decoder; off by default (downloads the whole audio track) | per-second loudness (RMS dBFS, robust z) from an AUDIO-ONLY low-bitrate stream |
 | `moments.signals.audio_energy.allow_video_fallback` | off | off | off | off | off | off | off | off | built | when the platform has no audio-only rendition (Kick HLS), allow the lowest video rendition (= a full low-res download; off by default) |
 | `framing.layouts.facecam_screen.enabled` | on | on | on | on | on | on | on | on | rendered | cam on top + screen window (rendered by render_bridge) |
-| `framing.layouts.full_frame.enabled` | off | off | on | on | off | off | on | off | geometry only (engine framing + REVIEW framing_fallback) | 9:16 crop following the main live face (IRL, landscape talking head); geometry only, render pending |
-| `framing.layouts.podcast_split.enabled` | off | off | off | on | off | off | off | off | geometry only (engine framing + REVIEW framing_fallback) | two speakers stacked / active speaker; geometry only, render pending |
-| `framing.layouts.gaming_facecam.enabled` | off | on | off | off | off | off | off | off | geometry only (engine framing + REVIEW framing_fallback) | facecam panel + gameplay crop on the action; geometry only, render pending |
-| `framing.layouts.passthrough.enabled` | off | off | on | off | off | off | on | off | geometry only (engine framing + REVIEW framing_fallback) | vertical-native source scaled to 1080 wide; geometry only, render pending |
-| `framing.layouts.sports_follow.enabled` | off | off | off | off | off | on | off | off | geometry only (engine framing + REVIEW framing_fallback) | 9:16 crop following the action; geometry only, render pending |
+| `framing.layouts.full_frame.enabled` | off | off | on | on | off | off | on | off | geometry only (engine framing + REVIEW framing_fallback); drawn by bulk/render when render.engine=repo | 9:16 crop following the main live face (IRL, landscape talking head); geometry only, render pending |
+| `framing.layouts.podcast_split.enabled` | off | off | off | on | off | off | off | off | geometry only (engine framing + REVIEW framing_fallback); drawn by bulk/render when render.engine=repo | two speakers stacked / active speaker; geometry only, render pending |
+| `framing.layouts.gaming_facecam.enabled` | off | on | off | off | off | off | off | off | geometry only (engine framing + REVIEW framing_fallback); drawn by bulk/render when render.engine=repo | facecam panel + gameplay crop on the action; geometry only, render pending |
+| `framing.layouts.passthrough.enabled` | off | off | on | off | off | off | on | off | geometry only (engine framing + REVIEW framing_fallback); drawn by bulk/render when render.engine=repo | vertical-native source scaled to 1080 wide; geometry only, render pending |
+| `framing.layouts.sports_follow.enabled` | off | off | off | off | off | on | off | off | geometry only (engine framing + REVIEW framing_fallback); drawn by bulk/render when render.engine=repo | 9:16 crop following the action; geometry only, render pending |
 | `framing.center_content` | on | on | on | on | on | on | on | on | built |  |
 | `framing.include_header` | on | on | on | on | on | on | on | on | built | keep the post's author line above the target |
 | `framing.no_gap` | on | on | on | on | on | on | on | on | built | always true (false -> unhonoured) |
 | `framing.hud_avoid.enabled` | off | off | off | off | off | off | off | off | RESERVED: HUD avoidance not built | RESERVED gameplay HUD avoidance |
+| `render.two_pass_loudness` | on | on | on | on | on | on | on | on | built (bulk/render, render.engine=repo) | repo renderer: measure loudness first (audio only), then apply loudnorm with the measured values + limiter |
+| `render.fx.enabled` | off | off | off | off | off | off | off | off | built (bulk/render, render.engine=repo) | master switch of the repo renderer's edit effects |
+| `render.fx.punch_in.enabled` | off | off | off | off | off | off | off | off | op built (bulk/render); no trigger planner yet: listed in spec_unhonoured when on | scale-in to `scale` over `ease_ms` (op built; no trigger planner yet -> spec_unhonoured) |
+| `render.fx.shake.enabled` | off | off | off | off | off | off | off | off | op built (bulk/render); no trigger planner yet: listed in spec_unhonoured when on | decaying shake (op built; no trigger planner yet -> spec_unhonoured) |
+| `render.fx.flash_fx.enabled` | off | off | off | off | off | off | off | off | op built (bulk/render); no trigger planner yet: listed in spec_unhonoured when on | white flash (op built; no trigger planner yet -> spec_unhonoured) |
+| `render.fx.grade.enabled` | off | off | off | off | off | off | off | off | built (bulk/render, render.engine=repo) | whole-clip colour grade (eq contrast / saturation / gamma) |
+| `render.sfx.enabled` | off | off | off | off | off | off | off | off | mixing built (bulk/render); no sound library yet: listed in spec_unhonoured when on | library sound effects (mixing built; no sound library yet -> spec_unhonoured); planner sfx cues are always mixed |
+
+## Renderer (`render.engine`, docs/EDL.md): who makes the final video
+
+| key | _default | type:gaming | type:irl | type:podcast | type:react_facecam_screen | type:sports | type:talking_head | tjr | meaning |
+|---|---|---|---|---|---|---|---|---|---|
+| `render.engine` | engine | engine | engine | engine | engine | engine | engine | engine | `engine` |
+| `render.threads` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | ffmpeg threads of the repo renderer (0 = all cores) |
+
+Run input: bulk.yml `render_engine` (empty = the spec value; `repo` / `engine` override it for the render jobs only).
 
 ## Moment signals (bulk/moments): weight per column (0 or off = not used)
 

@@ -49,8 +49,13 @@ def status_of(key):
     m = re.fullmatch(r"framing\.layouts\.([a-z_]+)\.enabled", key)
     if m and m.group(1) in LY.LAYOUTS:
         r = LY.LAYOUTS[m.group(1)]["render"]
-        return {"bridge": "rendered", "geometry": "geometry only (engine framing + REVIEW framing_fallback)", "engine": "engine fallback"}[r]
+        st = {"bridge": "rendered", "geometry": "geometry only (engine framing + REVIEW framing_fallback)", "engine": "engine fallback"}[r]
+        return st + ("; drawn by bulk/render when render.engine=repo" if r == "geometry" and LY.LAYOUTS[m.group(1)].get("repo") else "")
     if key == "moments.enabled": return "stage moments (bulk/moments; bulk.yml stage=moments)"
+    if key == "render.two_pass_loudness": return "built (bulk/render, render.engine=repo)"
+    if key in ("render.fx.enabled", "render.fx.grade.enabled"): return "built (bulk/render, render.engine=repo)"
+    if key.startswith("render.fx."): return "op built (bulk/render); no trigger planner yet: listed in spec_unhonoured when on"
+    if key == "render.sfx.enabled": return "mixing built (bulk/render); no sound library yet: listed in spec_unhonoured when on"
     m = re.fullmatch(r"moments\.signals\.([a-z_]+)\.enabled", key)
     if m and m.group(1) in SIGNALS: return SIGNALS[m.group(1)]["status"]
     return "built"
@@ -80,6 +85,11 @@ def render(root=SP.ROOT):
     L += ["## On / off switches", "", head, sep]
     for k in bool_keys(S0):
         L.append(f"| `{k}` | " + " | ".join(_v(SP.get(S, k)) for _, S in cols) + f" | {status_of(k)} | {mean.get(k, '')} |")
+    L += ["", "## Renderer (`render.engine`, docs/EDL.md): who makes the final video", "",
+          "| key | " + " | ".join(l for l, _ in cols) + " | meaning |", "|" + "---|" * (len(cols) + 2)]
+    for k in ("render.engine", "render.threads"):
+        L.append(f"| `{k}` | " + " | ".join(_v(SP.get(S, k)) for _, S in cols) + f" | {mean.get(k, '')} |")
+    L += ["", "Run input: bulk.yml `render_engine` (empty = the spec value; `repo` / `engine` override it for the render jobs only)."]
     L += ["", "## Moment signals (bulk/moments): weight per column (0 or off = not used)", "",
           "| signal | " + " | ".join(l for l, _ in cols) + " | family | platforms | status |", "|" + "---|" * (len(cols) + 4)]
     for k, d in SIGNALS.items():

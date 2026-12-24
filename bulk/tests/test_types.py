@@ -6,7 +6,7 @@ from bulk import spec as SP, overlays as OV, qa_registry as QR, layouts as LY
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FIX = os.path.join(HERE, "fixtures", "spec_before_types_52a6f90.json")
-NEW_TOP = {"type", "moments"}                         # new top-level sections
+NEW_TOP = {"type", "moments", "render"}                         # new top-level sections
 NEW_FRAMING = {"layout_for", "layouts"}               # new framing keys
 NEW_KEYS = {"qa.checks.caption_ocr"}                  # 2026-12-24: EDL caption OCR check policy (repo renderer only)
 

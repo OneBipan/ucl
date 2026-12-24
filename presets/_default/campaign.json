@@ -237,6 +237,26 @@
   "multi_speaker": {"mode": "none", "_doc": "reserved (implemented=false): podcast speaker switching"},
   "hud_avoid": {"enabled": false, "_doc": "reserved (implemented=false): gameplay HUD regions kept out of text placement"}
  },
+ "render": {
+  "_doc": "who makes the final video. engine = the encrypted engine compiles the plan (default, unchanged). repo = bulk/render executes the clip's EDL (bulk/edl.py, docs/EDL.md) in visible repo code; the engine keeps ASR, media map, framing data, planner and its verify. A clip whose EDL holds something only the engine draws keeps the engine and says why (spec_unhonoured). render.fx / render.sfx act only with engine=repo.",
+  "engine": "engine",
+  "threads": 0,
+  "two_pass_loudness": true,
+  "fx": {
+   "enabled": false,
+   "_doc": "edit effects drawn by bulk/render (master switch + one switch per op). Ops are built and tested; no trigger planner places them yet, so an op switched on is listed in spec_unhonoured (grade is whole-clip and applies).",
+   "punch_in": {"enabled": false, "scale": 1.12, "ease_ms": 150},
+   "shake": {"enabled": false, "amp_px": 30, "freq_hz": 18, "decay": 6},
+   "flash_fx": {"enabled": false, "dur_s": 0.12, "opacity": 0.85},
+   "grade": {"enabled": false, "contrast": 1.08, "saturation": 1.15, "gamma": 1.0}
+  },
+  "sfx": {
+   "enabled": false,
+   "_doc": "library sound effects mixed by bulk/render (cue mixing built; no licensed sound library in the repo yet: switched on = spec_unhonoured). The planner's own sfx cues are always mixed, as the engine does.",
+   "library": "",
+   "gain_db": -14
+  }
+ },
  "qa": {
   "_doc": "per output check: required | advisory. Advisory still shows REVIEW (a FAIL becomes REVIEW, never PASS) and is listed separately. face_in_cam, no_black_gap, caption_layer, screen_text are always required.",
   "checks": {

@@ -63,6 +63,7 @@ CHOICES = {
     "framing.layouts.podcast_split.mode": ("split", "active_speaker"),
     "framing.layouts.passthrough.fit": ("blur_pad", "black_pad", "crop"),
     "framing.layouts.gaming_facecam.cam_position": ("top", "bottom"),
+    "render.engine": ("engine", "repo"),
 }
 RANGES = {
     "output.width": (240, 4096), "output.height": (240, 4096),
@@ -96,6 +97,10 @@ RANGES = {
     "framing.layouts.full_frame.pan_px_s": (20, 3000), "framing.layouts.full_frame.hold_frac": (0, 0.5),
     "framing.layouts.podcast_split.switch_min_s": (0.5, 30), "framing.layouts.gaming_facecam.cam_frac": (0.15, 0.5),
     "framing.layouts.sports_follow.pan_px_s": (20, 3000), "framing.layouts.sports_follow.hold_frac": (0, 0.5),
+    "render.threads": (0, 64), "render.fx.punch_in.scale": (1.0, 1.6), "render.fx.punch_in.ease_ms": (0, 1000),
+    "render.fx.shake.amp_px": (0, 120), "render.fx.shake.freq_hz": (1, 60), "render.fx.shake.decay": (0, 30),
+    "render.fx.flash_fx.dur_s": (0.02, 1), "render.fx.flash_fx.opacity": (0, 1), "render.fx.grade.contrast": (0.5, 2),
+    "render.fx.grade.saturation": (0, 3), "render.fx.grade.gamma": (0.3, 3), "render.sfx.gain_db": (-40, 6),
 }
 WILD_RANGES = ((re.compile(r"moments\.signals\.[a-z_]+\.weight"), (0, 5)),)
 OPEN = ("compliance", "discovery.extra_cues", "platform.safe_zones", "platform.length_targets", "qa.checks", "framing.layout_for")
@@ -513,8 +518,15 @@ def not_implemented_enabled(S):
     if (get(S, "output.width"), get(S, "output.height")) not in ((1080, 1920), (None, None)): out.append("output.width/height: the engine renders 1080x1920")
     if get(S, "cuts.edge_pad_s") not in (None, 0.25) or get(S, "cuts.sentence_edges") is False:
         out.append("cuts.edge_pad_s / sentence_edges: the engine planner snaps edges itself (value not read)")
+    eng = get(S, "render.engine") or "engine"
+    if get(S, "render.fx.enabled") is True:
+        out += [f"render.fx.{k}: renderer op built, no trigger planner yet (nothing placed)" for k in ("punch_in", "shake", "flash_fx")
+                if get(S, f"render.fx.{k}.enabled") is True]
+    if get(S, "render.sfx.enabled") is True: out.append("render.sfx: cue mixing built, no sound library in the repo yet (nothing placed)")
+    if eng != "repo" and (get(S, "render.fx.enabled") is True or get(S, "render.sfx.enabled") is True):
+        out.append("render.fx / render.sfx: only the repo renderer draws them (render.engine=repo)")
     for ft, name in sorted((get(S, "framing.layout_for") or {}).items()):
-        if name in LY.LAYOUTS and not LY.rendered(name) and name != "fallback":
+        if name in LY.LAYOUTS and not LY.rendered(name, eng) and name != "fallback":
             out.append(f"framing.layout_for.{ft}={name}: layout geometry is computed (framing.json) but render_bridge does not render it yet "
                        f"(engine framing used, clip REVIEW framing_fallback)")
     return out

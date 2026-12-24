@@ -49,6 +49,16 @@ its sha256; verdict.json carries `spec_sha256` and `spec_unhonoured`). Artifacts
 QA, with reasons), `clips/<fid>_c<n>.mp4` (+ `.phone.jpg`, `.plan.json`, `.qa_output.json`), `framing/framing.json`
 (router decision per shot), `logs/times.txt` (seconds per step). Deliver only PASS without review; REVIEW needs a look.
 
+## 3b. Who makes the final video (render.engine; 2026-12-24 owner option B)
+Default `render.engine=engine`: the encrypted engine compiles each plan (unchanged). `render.engine=repo` (spec, overrides, or
+the bulk.yml input `render_engine=repo` for one run): the engine still plans, frames, transcribes and verifies, but the
+final video is made by visible repo code: `bulk/edl.py` writes `clips/<fid>_c<n>.edl.json` (docs/EDL.md: spans, layout
+geometry, title, exact caption cues, graphics, effects, sfx, audio target) and `bulk/render` executes it with ffmpeg (all
+cores, two-pass loudness). It also draws the layouts full_frame, podcast_split, gaming_facecam, passthrough, sports_follow.
+A clip with engine-only content (meter, end card, name tag, splash, region layers) keeps the engine; framing.json
+`render_engine` and verdict `spec_unhonoured` say which and why. Effects (`render.fx.*`) and library SFX (`render.sfx.*`):
+switches + renderer ops only, off; no trigger planner / sound library yet (listed in spec_unhonoured when on).
+
 ## 4. Feedback -> style preset (reused automatically next time)
 Owner verdict as `{"verdict":"approve|reject|revise","reasons":["framing:pan_too_fast", ...],"preserve":["captions"],"clip":"c3","job_id":"..."}`.
 `python -m bulk.presets feedback <campaign> <footage_type> feedback.json [--clip-style framing.json]`, commit the changed
@@ -98,8 +108,8 @@ has an on/off switch; table with override syntax in docs/CAMPAIGN_SPEC.md "On-sc
 captions.font (docs/CAMPAIGN_SPEC.md "Fonts and text styles", previews docs/style_library/*.jpg). TJR: captions off by default.
 
 NOT built yet (reserved keys, listed in spec_unhonoured when switched on): rendering of the layouts full_frame,
-podcast_split, gaming_facecam, passthrough, sports_follow (geometry computed into framing.json, clip rendered with engine
-framing + REVIEW framing_fallback); slides and unmapped footage types use the marked engine fallback; HUD avoidance;
+podcast_split, gaming_facecam, passthrough, sports_follow on the ENGINE path (geometry in framing.json, engine framing +
+REVIEW framing_fallback; render.engine=repo draws them, not yet run on GitHub); slides and unmapped footage types use the marked engine fallback; HUD avoidance;
 moments -> render is wired (from_moments) but has not run on GitHub yet;
 per-shot spec by footage type inside one clip (render resolves facecam_screen); output aspects 1:1 / 16:9; watermark,
 CTA, intro hook card, music bed, spec control of sfx, peak punch-in; caption translation / language choice; spoken

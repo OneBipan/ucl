@@ -27,12 +27,18 @@ def check(campaign, overrides=""):
     out["off"] = [k for k in keys if SP.get(S, k) is False]
     out["unhonoured"] = SP.not_implemented_enabled(S)
     if SP.get(S, "overlays.enabled") is False: out["warnings"].append("overlays.enabled=false: nothing is drawn on the picture (title, captions, graphics)")
+    eng = SP.get(S, "render.engine") or "engine"; out["render_engine"] = eng
     lf = SP.get(S, "framing.layout_for") or {}
     out["layouts"] = {ft: {"layout": lf.get(ft) or ("facecam_screen" if ft == "facecam_screen" else "fallback (old route)"),
                            "render": LY.LAYOUTS.get(lf.get(ft) or ("facecam_screen" if ft == "facecam_screen" else "fallback"), {}).get("render")}
                       for ft in SP.FOOTAGE_TYPES}
     for ft, d in out["layouts"].items():
-        if d["render"] == "geometry": out["warnings"].append(f"footage {ft} -> {d['layout']}: geometry only; clips of it render with engine framing and REVIEW framing_fallback")
+        if d["render"] == "geometry" and eng == "repo" and LY.rendered(d["layout"], "repo"): d["render"] = "repo"
+        if d["render"] == "geometry": out["warnings"].append(f"footage {ft} -> {d['layout']}: geometry only; clips of it render with engine framing and REVIEW framing_fallback"
+                                                             " (render.engine=repo draws it)")
+    if eng == "repo":
+        out["warnings"].append("render.engine=repo: bulk/render makes the final video from the EDL (engine keeps analysis + verify); "
+                               "a clip with engine-only content falls back to the engine and is listed in spec_unhonoured")
     pol = SP.get(S, "qa.checks") or {}
     out["qa"] = {i: pol.get(i, "required") for i in QR.ids()}
     adv = [i for i, p in out["qa"].items() if p == "advisory"]
@@ -60,6 +66,7 @@ def text(r):
     L += [f"  {k:52s} {status_of(k)}" for k in r["on"]]
     L += ["switches off: " + ", ".join(r["off"])]
     if r["unhonoured"]: L += ["", "ON but not built (will be listed in spec_unhonoured):"] + [f"  {x}" for x in r["unhonoured"]]
+    L += ["", f"final video: render.engine={r.get('render_engine')}"]
     L += ["", "layouts (footage type -> layout, render):"] + [f"  {ft:16s} {d['layout']:22s} {d['render']}" for ft, d in r["layouts"].items()]
     L += ["", "QA checks: " + ", ".join(f"{i}={p}{'*' if i in QR.LOCKED_REQUIRED else ''}" for i, p in r["qa"].items()) + "   (* locked)"]
     mo = r["moments"]

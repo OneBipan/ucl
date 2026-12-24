@@ -23,6 +23,7 @@ Every spec key: `docs/CAMPAIGN_SPEC.md`.
 | 4 | render matrix | bulk.yml `matrix` (+ `bulk.refinish`) | bulkplans (from_moments=true: from this run's winpack.enc) | one item per clip {i, j, n, source, fid, seg} | bulk.yml stage=render |
 | 5 | fetch | engine `ucl/sections.py fetch` | job.json, answer.json (the clip) | `sections.json` {windows:[{a,b,path,bytes}], clips:[index]} | render job |
 | 6 | render | `bulk/render_bridge.py` (framing router + spec_apply + caption styles) -> engine produce + verify | spec.json, plan, sections, words | `clips/<fid>_c<n>.mp4`, `.plan.json`, `framing/framing.json`, engine `produce_<fid>.json` | render job |
+| 6b | EDL + repo render (`render.engine=repo`) | `bulk/edl.py` + `bulk/render` (ffmpeg) replacing the engine's `editplan.compile_plan` per clip | the plan as rendered, framing record, spec | `clips/<fid>_c<n>.edl.json` (`ucl-edl-1`, docs/EDL.md), the mp4; engine-only content -> engine compile for that clip, reason in framing.json `render_engine` | render job |
 | 7 | output QA | `bulk/qa_output.py` (checks in `bulk/qa_registry.py` order) | mp4, plan, framing.json, words, meta, spec | `<fid>_c<n>.qa_output.json` {overall, checks:[{id,status,evidence}], reasons, advisory} | render job |
 | 8 | verdict | bulk.yml inline (explicit settle rules only) | engine checks + output QA | `verdict.json` {final PASS/REVIEW/FAIL, reasons, spec_sha256, spec_unhonoured, output_checks, engine_checks}; public: verdict, PASS mp4, REVIEW still | render job |
 
@@ -104,6 +105,14 @@ Offline: `bulk/tests/test_winpack.py` (fake fetch / coarse / ASR; engine planner
 local CI simulation with the real engine fetch (file source), coarse map, Parakeet ASR, planner and sections fetch.
 Reserved (switch exists, listed in spec_unhonoured when on): watermark, CTA, intro hook, music, sfx control, punch-in,
 HUD avoidance, logo blur, translation, required text, spoken-word bleeping, non-9:16 output (docs/SWITCHES.md RESERVED).
+
+### Renderer ownership (2026-12-24, owner option B)
+`render.engine=engine` (default): the encrypted engine compiles the plan; an EDL is still written (reference only, no QA
+effect). `render.engine=repo`: `bulk/render` executes the EDL: same facecam_screen filter text as render_bridge, the five
+geometry layouts drawn, title / captions / text graphics from bulk/caption_styles.py + bulk/render/text.py at the plan's
+positions, progress bar / flash / zoom punch / layer zoom as the engine draws them, planner sfx cues mixed, two-pass
+loudness to the plan target, ffmpeg threads = all cores. QA hooks read repo EDLs (docs/EDL.md). Local parity on decrypted
+older plans + a synthetic source: SSIM 1.000 vs the engine path (captions off / on / zoom segments). Not run on GitHub yet.
 
 ## 6. How to add ...
 
