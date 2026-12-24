@@ -66,6 +66,7 @@ jobs:
             bulk
             presets
             fonts
+            docs
       - name: Regression tests (framing corpus + router + bulk units, stdlib only)
         run: |
           python3 -m unittest discover -s framing/tests -t . -v 2>&1 | tail -25
@@ -203,6 +204,7 @@ jobs:
           sparse-checkout: |
             bulk
             presets
+            docs
             jobs
             packs
       - uses: actions/setup-python@v5
