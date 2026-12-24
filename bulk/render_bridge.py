@@ -24,7 +24,7 @@ env:   UCL_SP_PY (ScreenParser venv python), UCL_SP_PT (weights), UCL_SP_SCRIPT 
 import json, os, subprocess, sys, tempfile
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-STATE = {"framing": [], "sections": None, "words": [], "applied": [], "unhonoured": []}
+STATE = {"framing": [], "sections": None, "words": [], "applied": [], "unhonoured": [], "render_engine": "engine"}
 
 
 def _pop(a, k, d=None):
@@ -314,6 +314,8 @@ def install(eng, preset, spec=None):
         good = [(s, r) for s, r in shots if r.method == "facecam_screen" and r.cam is not None and r.window]
         if not good:
             d = orig_detect(path, times, hint); d["why"] = "router: no facecam_screen shot -> engine fallback; " + d.get("why", ""); rec["used"] = "engine_fallback"
+            if STATE.get("render_engine") == "repo":      # render.engine=repo draws the router geometry itself (bulk/render)
+                rec.update(src_w=sw, src_h=sh)
             return d
         # one output geometry per clip: the shot with the largest cam panel need decides cam_h; window = router window
         s0, r0 = good[0]
@@ -517,6 +519,60 @@ def install_endings(S):
     EPm.build_ffmpeg = build_ffmpeg
 
 
+def write_edl(plan, out, S, eng, renderer):
+    """<clip>.edl.json next to the clip (bulk/edl.py): built from the plan as it will be rendered + its framing record."""
+    from bulk import edl as E
+    from bulk import caption_styles as CS
+    e = E.build(plan, os.path.basename(out), _rec_for(plan), S, STATE.get("ending_cur"), renderer, fonts_dir=os.path.join(eng, "fonts"))
+    E.write(e, out[:-4] + ".edl.json")
+    return e
+
+
+def install_repo_renderer(eng, S, CS):
+    """spec render.engine=repo (owner option B, 2026-12-24): the engine still plans, frames, analyses and verifies; its final
+    compile step (editplan.compile_plan) is replaced by the EDL (bulk/edl.py) executed in bulk/render. A clip whose EDL holds
+    something the repo renderer cannot draw keeps the engine compile, and the reason is listed (spec_unhonoured)."""
+    import importlib
+    mods = []
+    for name in ("editplan", "ucl.editplan"):
+        try: mods.append(importlib.import_module(name))
+        except Exception: pass
+    for EPm in {id(m): m for m in mods}.values():
+        if getattr(EPm.compile_plan, "_ucl_repo", False) or not hasattr(EPm, "compile_plan"): continue
+        _c0 = EPm.compile_plan
+        def compile_plan(plan, out, *k, _c0=_c0, **kw):
+            from bulk import edl as E
+            from bulk.render import render as RR, Unsupported
+            STATE["repo_calls"] = STATE.get("repo_calls", 0) + 1
+            clip = os.path.basename(out); row = {"clip": clip}
+            try:
+                e = write_edl(plan, out, S, eng, "repo")
+                errs = E.validate(e); un = E.unsupported(e); row["unhonoured"] = e.get("unhonoured") or []
+                if errs or un: raise Unsupported("; ".join((errs + un)[:6]))
+                rep = RR(e, out, emoji_png=CS._engine_emoji_png())
+                row.update(renderer="repo", secs=rep["secs"], threads=rep["threads"], loudness=rep.get("loudness"), layout=e["layout"]["id"])
+                er = STATE.get("ending_cur")
+                if er is not None and er.get("enabled"):
+                    er.update(applied=bool(rep.get("fades", {}).get("afade")) or not er.get("audio_fade_s"), filters=rep.get("fades"),
+                              D_rendered=round(float(e["duration"]), 3), renderer="repo")
+                rec = _rec_for(plan)
+                if rec is not None and e["layout"]["id"] == "segments":
+                    rec["used"] = "repo_layout"; rec["repo_layouts"] = sorted({sg["layout"] for sg in e["layout"]["segments"]})
+                STATE.setdefault("repo_renders", []).append(row)
+                return {"renderer": "repo (bulk/render)", "secs": rep["secs"], "out": out, "threads": rep["threads"], "edl": os.path.basename(out[:-4]) + ".edl.json"}
+            except Exception as ex:
+                row.update(renderer="engine", why=f"{type(ex).__name__}: {ex}"[:300]); STATE.setdefault("repo_renders", []).append(row)
+                try:
+                    if os.path.exists(out[:-4] + ".edl.json"):
+                        with open(out[:-4] + ".edl.json") as f: d = json.load(f)
+                        d["renderer"] = "engine"; d["repo_fallback"] = row["why"]
+                        with open(out[:-4] + ".edl.json", "w") as f: json.dump(d, f, indent=1, default=str)
+                except Exception: pass
+                return _c0(plan, out, *k, **kw)
+        compile_plan._ucl_repo = True
+        EPm.compile_plan = compile_plan
+
+
 def _rec_for(plan):
     src = os.path.basename(((plan.get("sources") or {}).get("main") or {}).get("path", ""))
     return next((r for r in reversed(STATE["framing"]) if r.get("path") == src), None)
@@ -528,6 +584,7 @@ def main(argv):
     if specp and not os.path.exists(specp): raise SystemExit(f"--spec {specp}: file missing (resolve it with python -m bulk.spec)")
     S = json.load(open(specp, encoding="utf-8")) if specp else None
     P = legacy_view(S) if S else (json.load(open(preset)) if preset and os.path.exists(preset) else {})
+    STATE["render_engine"] = ((S or {}).get("render") or {}).get("engine") or "engine"
     if "--sections" in a: STATE["sections"] = json.load(open(a[a.index("--sections") + 1]))
     if words and os.path.exists(words):
         W = json.load(open(words)); STATE["words"] = W.get("words", []) if isinstance(W, dict) else W
@@ -553,6 +610,7 @@ def main(argv):
     if S:                                             # campaign spec: one transform per plan (bulk/spec_apply.py)
         from bulk import spec_apply as SA
         install_endings(S)
+        if STATE["render_engine"] == "repo": install_repo_renderer(eng, S, CS)
         _r0 = produce.render_one
         def render_one(plan, out, *k, **kw):
             new, rep = SA.apply(plan, S, _rec_for(plan), fonts_ok if fonts_ok is not None else set())
@@ -562,6 +620,9 @@ def main(argv):
                 try: rep["ending"] = ending_prepare(plan, out, S)
                 except Exception as ex: rep["ending"] = {"enabled": True, "applied": False, "error": f"{type(ex).__name__}: {ex}"[:300]}
             STATE["applied"].append(rep); STATE["ending_cur"] = rep.get("ending")
+            if STATE["render_engine"] != "repo":      # engine path: the EDL is written for reference only (QA hooks act on repo EDLs)
+                try: write_edl(plan, out, S, eng, "engine")
+                except Exception as ex: STATE.setdefault("errors", []).append(f"edl (reference) not written: {type(ex).__name__}: {ex}"[:300])
             try: return _r0(plan, out, *k, **kw)
             finally: STATE["ending_cur"] = None
         produce.render_one = render_one
@@ -604,7 +665,12 @@ def main(argv):
             os.makedirs(fo, exist_ok=True)
             un = sorted({u for r in STATE["applied"] for u in r.get("unhonoured", [])} |
                         {f"captions font {f!r} missing on the runner: engine font used" for f in CS.MISSING_FONTS})
+            if STATE["render_engine"] == "repo":
+                if not STATE.get("repo_calls"): un.append("render.engine=repo: the engine compile step was never reached, so the engine rendered")
+                un += [f"render.engine=repo: {r['clip']} rendered by the engine ({r['why']})" for r in STATE.get("repo_renders", []) if r.get("renderer") != "repo"]
+                un += sorted({u for r in STATE.get("repo_renders", []) for u in r.get("unhonoured", [])})
             out = {"preset": preset, "framing": STATE["framing"], "errors": STATE.get("errors", [])}
+            if S: out["render_engine"] = {"spec": STATE["render_engine"], "clips": STATE.get("repo_renders", [])}
             if S:
                 out.update(spec={"file": specp, "sha256": (S.get("_meta") or {}).get("sha256"), "layers": (S.get("_meta") or {}).get("layers")},
                            spec_unhonoured=un, spec_applied=STATE["applied"], fonts_installed=sorted(fonts_ok) if fonts_ok is not None else None)

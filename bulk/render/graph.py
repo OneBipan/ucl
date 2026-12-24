@@ -1,0 +1,159 @@
+"""EDL -> ffmpeg argv (one pass: video graph + audio graph + encode) and the audio-only loudness measurement pass.
+
+Video: each source span opened once (-ss in -t len -i src; a freeze span = one decoded frame looped to its length) ->
+setpts -> concat -> optional source crop / prescale -> layout (bulk/render/layouts.py) -> layer zoom / shake -> plan
+graphics (progress bar, flash) -> zoom_punch -> edit effects (render.fx) -> ASS (title, captions, text graphics) -> emoji
+PNG overlays -> [vo] (+ video fade of the ending).
+Audio: source spans (concat when back to back, else delayed + mixed) -> gain -> mutes -> SFX cues (ducked) -> music ->
+bleeps -> loudness master -> [ao] (+ audio fade of the ending). Loudness two-pass: pass 1 measures the mixed audio
+(-vn, loudnorm print_format=json), pass 2 applies loudnorm with the measured values (linear) then the limiter.
+Encode: libx264 veryfast crf 20 yuv420p, the plan fps, AAC 160k, +faststart, -t duration; all cores (threads)."""
+import os
+
+from . import fx as FX, layouts as LY
+
+
+class Inputs:
+    def __init__(self): self.args, self.keys = [], {}
+
+    def span(self, path, a, dur, still=False):
+        k = (path, round(a, 3), round(dur, 3), still, len(self.keys) if still else 0)
+        if k not in self.keys:
+            self.keys[k] = len(self.keys)
+            self.args += (["-ss", f"{a:.3f}", "-i", path] if still else ["-ss", f"{a:.3f}", "-t", f"{dur:.3f}", "-i", path])
+        return self.keys[k]
+
+    def file(self, path, loop=False):
+        k = (path, "file", loop)
+        if k not in self.keys:
+            self.keys[k] = len(self.keys); self.args += (["-loop", "1", "-i", path] if loop else ["-i", path])
+        return self.keys[k]
+
+
+def _len(c): return round(float(c["out"]) - float(c["in"]), 3)
+
+
+def contiguous(spans):
+    t = 0.0
+    for c in spans:
+        if abs(float(c["at"]) - t) > 0.002: return False
+        t += _len(c)
+    return True
+
+
+def video_graph(edl, I, ass_path=None, ems=()):
+    cv = edl["canvas"]; W, H, fps = cv["w"], cv["h"], cv["fps"]; D = float(edl["duration"]); V = edl["video"]; src = edl["source"]["path"]
+    if not contiguous(V["spans"]): raise ValueError("video spans must be back to back from 0 (layout layer)")
+    f = []
+    for k, c in enumerate(V["spans"]):
+        n = _len(c)
+        if c.get("freeze"):
+            i = I.span(src, float(c["in"]), n, still=True); nf = max(1, int(round(n * fps)))
+            f.append(f"[{i}:v]trim=end_frame=1,setpts=PTS-STARTPTS,loop=loop={nf - 1}:size=1:start=0,setpts=N/({fps}*TB)[v{k}]")
+        else:
+            i = I.span(src, float(c["in"]), n); f.append(f"[{i}:v]setpts=PTS-STARTPTS[v{k}]")
+    lc, ps = V.get("crop"), V.get("prescale")
+    f.append("".join(f"[v{k}]" for k in range(len(V["spans"]))) + f"concat=n={len(V['spans'])}:v=1:a=0"
+             + (f",crop={lc[2]}:{lc[3]}:{lc[0]}:{lc[1]}" if lc else "") + (f",scale={ps[0]}:{ps[1]}:flags=lanczos" if ps else "") + "[vc]")
+    f += LY.build(edl["layout"], fps, "vc", "st"); last = "st"
+    for k, op in enumerate(o for o in edl.get("effects") or [] if o["op"] == "layer_zoom"):
+        ch, last = FX.layer_motion(last, op, W, H, D, fps, f"lz{k}"); f += ch
+    gs = edl.get("graphics") or []
+    for gi, g in enumerate(gs):
+        if g["id"] == "progress_bar": ch, last = FX.progress_bar(last, g, W, D, fps, gi); f += ch
+        elif g["id"] == "flash": ch, last = FX.flash(last, g, W, H, fps, gi); f += ch
+    for gi, g in enumerate(gs):
+        if g["id"] == "zoom_punch": ch, last = FX.zoom_punch(last, g, W, H, fps, gi); f += ch
+    for k, op in enumerate(o for o in edl.get("effects") or [] if o["op"] in FX.EFFECT_OPS):
+        ch, last = FX.effect(last, op, W, H, fps, k); f += ch
+    if ass_path:
+        fd = edl.get("fonts_dir")
+        f.append(f"[{last}]ass='{ass_path}'" + (f":fontsdir='{fd}'" if fd else "") + "[txt]"); last = "txt"
+    em = [{"png": g["params"]["png"], "x": g["params"]["x"], "y": g["params"]["y"], "size": g["params"]["size"], "t0": g["t0"], "t1": g["t1"]}
+          for g in gs if g["id"] == "emoji_inline"] + list(ems)
+    ch, last = FX.overlays(last, em, I.file); f += ch
+    fade = float(((edl.get("audio") or {}).get("fade") or {}).get("video_s") or 0)
+    f.append(f"[{last}]null[vo]")
+    return f, fade
+
+
+def audio_graph(edl, I):
+    """-> (filter lines ending in [am] = the mixed, unmastered audio, D)."""
+    A = edl["audio"]; D = float(edl["duration"]); src = edl["source"]["path"]; f = []
+    spans = A["spans"]
+    if not spans: raise ValueError("no audio spans (silent clips are not supported)")
+    idx = [I.span(src, float(c["in"]), _len(c)) for c in spans]
+    if contiguous(spans):
+        for k, i in enumerate(idx): f.append(f"[{i}:a]asetpts=PTS-STARTPTS[a{k}]")
+        f.append("".join(f"[a{k}]" for k in range(len(idx))) + f"concat=n={len(idx)}:v=0:a=1,apad=whole_dur={D:.3f}[a0m]")
+    else:
+        for k, (i, c) in enumerate(zip(idx, spans)):
+            ms = int(round(float(c["at"]) * 1000)); n = _len(c)
+            f.append(f"[{i}:a]asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,afade=t=in:d=0.01,"
+                     f"afade=t=out:st={max(0, n - 0.01):.3f}:d=0.01,adelay={ms}|{ms}[a{k}]")
+        f.append("".join(f"[a{k}]" for k in range(len(idx))) + f"amix=inputs={len(idx)}:normalize=0:duration=longest,apad=whole_dur={D:.3f}[a0m]")
+    cur = "a0m"
+    if A.get("gain_db"): f.append(f"[{cur}]volume={float(A['gain_db']):.2f}dB[ag]"); cur = "ag"
+    if A.get("mutes"):
+        en = "+".join(f"between(t,{a:.3f},{b:.3f})" for a, b in A["mutes"]); f.append(f"[{cur}]volume=0:enable='{en}'[amu]"); cur = "amu"
+    ch, cur = FX.sfx_mix(cur, A.get("sfx") or [], I.file); f += ch
+    m = A.get("music")
+    if m:
+        i = I.file(m["file"])
+        f.append(f"[{i}:a]atrim=0:{D:.3f},aresample=48000,aformat=channel_layouts=stereo,volume={m.get('gain_db', -18):.1f}dB[mus]")
+        f.append(f"[{cur}][mus]amix=inputs=2:normalize=0:duration=first[amx]"); cur = "amx"
+    if A.get("bleeps"):
+        en = "+".join(f"between(t,{a:.3f},{b:.3f})" for a, b in A["bleeps"])
+        f.append(f"[{cur}]volume=0:enable='{en}'[abm]")
+        f.append(f"sine=frequency=1000:sample_rate=48000:duration={D:.3f},volume=2,volume='{en}':eval=frame[abp]")
+        f.append("[abm][abp]amix=inputs=2:normalize=0:duration=first[abx]"); cur = "abx"
+    f.append(f"[{cur}]anull[am]")
+    return f, D
+
+
+def master_filter(T, measured=None):
+    """Loudness master [am] -> [ao]. measured (pass 1 loudnorm json) -> linear second pass with those values."""
+    I, tp = float(T.get("lufs", -14)), float(T.get("tp", -1.5))
+    ln = f"loudnorm=I={I:g}:TP={tp:g}:LRA=11"
+    if measured:
+        ln += (f":measured_I={measured['input_i']}:measured_TP={measured['input_tp']}:measured_LRA={measured['input_lra']}"
+               f":measured_thresh={measured['input_thresh']}:offset={measured['target_offset']}:linear=true")
+    tail = ln + ",aresample=48000" + (f",volume={float(T['post_gain_db']):.2f}dB" if T.get("post_gain_db") else "")
+    return f"[am]{tail},alimiter=limit={T.get('limit', 0.75)}:level=false[ao]"
+
+
+def measure_cmd(edl):
+    """Pass 1: audio only, loudnorm analysis (json on stderr)."""
+    I = Inputs(); af, D = audio_graph(edl, I); T = (edl["audio"].get("target") or {})
+    af.append(f"[am]loudnorm=I={float(T.get('lufs', -14)):g}:TP={float(T.get('tp', -1.5)):g}:LRA=11:print_format=json[ao]")
+    vargs = []
+    for a in I.args: vargs.append(a)
+    return ["ffmpeg", "-hide_banner", "-nostats", "-y"] + vargs + ["-filter_complex", ";".join(af), "-map", "[ao]", "-t", f"{D:.3f}", "-vn", "-f", "null", "-"]
+
+
+def render_cmd(edl, out, threads, ass_path=None, ems=(), measured=None):
+    I = Inputs()
+    vf, vfade = video_graph(edl, I, ass_path, ems)
+    af, D = audio_graph(edl, I)
+    af.append(master_filter(edl["audio"].get("target") or {}, measured))
+    fps = edl["canvas"]["fps"]; th = str(int(threads))
+    cmd = ["ffmpeg", "-v", "error", "-y"] + I.args + ["-filter_complex", ";".join(vf + af), "-filter_complex_threads", th, "-threads", th,
+           "-map", "[vo]", "-map", "[ao]", "-t", f"{D:.3f}", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+           "-r", str(fps), "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", out]
+    fd = (edl.get("audio") or {}).get("fade") or {}
+    if float(fd.get("audio_s") or 0) > 0 or vfade > 0:
+        from .. import endings as EN
+        cmd, rep = EN.add_fades(cmd, D, float(fd.get("audio_s") or 0), vfade)
+    else: rep = {}
+    return cmd, rep
+
+
+def parse_loudnorm(stderr):
+    """Last JSON block of a loudnorm print_format=json run -> dict, or None."""
+    import json
+    k = stderr.rfind("{"); j = stderr.rfind("}")
+    if k < 0 or j < k: return None
+    try:
+        d = json.loads(stderr[k:j + 1])
+        return d if "input_i" in d else None
+    except ValueError: return None
