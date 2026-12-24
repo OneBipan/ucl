@@ -122,9 +122,9 @@ jobs:
           bash .github/engine.sh
           openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:UCL_KEY -in "jobs/$JOB.json.enc" -out "$RUNNER_TEMP/job.json"
           openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:UCL_KEY -in "packs/pack-$SRC.enc" | tar xz -C "$RUNNER_TEMP/job"
-          echo "decrypt $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"
+          { times > "$RUNNER_TEMP/cpu.t"; python3 "$GITHUB_WORKSPACE/bulk/cputime.py" add "$OUT/logs/cpu.txt" decrypt "$t0" "$RUNNER_TEMP/cpu.t" > /dev/null || true; }; echo "decrypt $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"
       - name: Install engine (ffmpeg static + venv + models, cached)
-        run: t0=$(date +%s); bash "$RUNNER_TEMP/engine/ci/install.sh"; echo "install $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"
+        run: t0=$(date +%s); bash "$RUNNER_TEMP/engine/ci/install.sh"; { times > "$RUNNER_TEMP/cpu.t"; python3 "$GITHUB_WORKSPACE/bulk/cputime.py" add "$OUT/logs/cpu.txt" install "$t0" "$RUNNER_TEMP/cpu.t" > /dev/null || true; }; echo "install $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"
       - name: Install audio-tag model (CED-tiny int8, sha256-pinned)
         run: |
           t0=$(date +%s)
@@ -133,7 +133,7 @@ jobs:
             echo "$CED_SHA256  /tmp/ced.tar.bz2" | sha256sum -c -
             tar xjf /tmp/ced.tar.bz2 -C /tmp "$CED_TAG/model.int8.onnx" "$CED_TAG/class_labels_indices.csv"; mv /tmp/$CED_TAG/* ~/ced/
           fi
-          ls -la ~/ced; echo "ced_install $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"
+          ls -la ~/ced; { times > "$RUNNER_TEMP/cpu.t"; python3 "$GITHUB_WORKSPACE/bulk/cputime.py" add "$OUT/logs/cpu.txt" ced_install "$t0" "$RUNNER_TEMP/cpu.t" > /dev/null || true; }; echo "ced_install $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"
       - name: Fetch low-res proxy of the whole source (signals only; deleted after this job's signal step)
         env:
           SRC: ${{ inputs.source }}
@@ -148,7 +148,7 @@ jobs:
           with yt_dlp.YoutubeDL(o) as y: y.download([s["url"]])
           PY
           ls -la "$RUNNER_TEMP/proxy.mp4" | awk '{print "proxy " $5 " bytes"}' | tee -a "$OUT/logs/proxy.txt"
-          echo "proxy_fetch $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"
+          { times > "$RUNNER_TEMP/cpu.t"; python3 "$GITHUB_WORKSPACE/bulk/cputime.py" add "$OUT/logs/cpu.txt" proxy_fetch "$t0" "$RUNNER_TEMP/cpu.t" > /dev/null || true; }; echo "proxy_fetch $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"
       - name: Signals (audio RMS/shout, CED-tiny laugh/shout/cheer, scene/motion, chat replay)
         env:
           SRC: ${{ inputs.source }}
@@ -158,7 +158,7 @@ jobs:
           echo "$DUR" > "$RUNNER_TEMP/dur"
           PYTHONPATH="$GITHUB_WORKSPACE:$RUNNER_TEMP/engine" UCL_CED_DIR=~/ced /usr/bin/time -v -o "$OUT/logs/signals.time" \
             .venv/bin/python -m bulk.signals "$RUNNER_TEMP/proxy.mp4" "$(cat "$RUNNER_TEMP/proxy.mp4.url")" "$DUR" "$OUT/signals.json" | tee "$OUT/logs/signals.log"
-          rm -f "$RUNNER_TEMP/proxy.mp4"; echo "signals $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"
+          rm -f "$RUNNER_TEMP/proxy.mp4"; { times > "$RUNNER_TEMP/cpu.t"; python3 "$GITHUB_WORKSPACE/bulk/cputime.py" add "$OUT/logs/cpu.txt" signals "$t0" "$RUNNER_TEMP/cpu.t" > /dev/null || true; }; echo "signals $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"
       - name: Discover (rank, de-duplicate, size to the stream, compliance, uncertain -> agent_request)
         env:
           SRC: ${{ inputs.source }}
@@ -169,7 +169,7 @@ jobs:
           PR=$(python3 -m bulk.presets resolve "$CAMPAIGN" discovery); echo "discovery preset: $PR"
           python3 -m bulk.discover "$RUNNER_TEMP/job/cache/${SRC}_words.json" "$(cat "$RUNNER_TEMP/dur")" "$OUT/signals.json" "$PR" "$OUT/discovery" \
             --job-id "$JOB" --fid "$SRC" --timeline "$RUNNER_TEMP/job/cache/timeline_$SRC.json" | tee "$OUT/logs/discover.log"
-          echo "discover $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"
+          { times > "$RUNNER_TEMP/cpu.t"; python3 "$GITHUB_WORKSPACE/bulk/cputime.py" add "$OUT/logs/cpu.txt" discover "$t0" "$RUNNER_TEMP/cpu.t" > /dev/null || true; }; echo "discover $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"
       - name: Plan (engine planner on the ranked candidates)
         env:
           SRC: ${{ inputs.source }}
@@ -188,7 +188,7 @@ jobs:
           cd "$RUNNER_TEMP/engine"
           PYTHONPATH="$GITHUB_WORKSPACE" .venv/bin/python -m bulk.plan "$RUNNER_TEMP/engine" "$RUNNER_TEMP/job" "$SRC" "$OUT/discovery/candidates.json" \
             "$OUT/plan_work" "$OUT/discovery/bulkplans.json" $PA 2>&1 | tail -5 | tee "$OUT/logs/plan.log"
-          echo "plan $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"; cat "$OUT/logs/times.txt"
+          { times > "$RUNNER_TEMP/cpu.t"; python3 "$GITHUB_WORKSPACE/bulk/cputime.py" add "$OUT/logs/cpu.txt" plan "$t0" "$RUNNER_TEMP/cpu.t" > /dev/null || true; }; echo "plan $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"; cat "$OUT/logs/times.txt"
       - name: Encrypt results
         if: always()
         env:
@@ -259,7 +259,7 @@ jobs:
           t0=$(date +%s); case "$CAMPAIGN" in *[!A-Za-z0-9_-]*|"") echo "bad campaign"; exit 1;; esac
           D=""; [ -s "$RUNNER_TEMP/dur" ] && D="--dur $(cat "$RUNNER_TEMP/dur")"
           python3 -m bulk.moments collect - "$OUT/inputs" --url-file "$RUNNER_TEMP/url" --campaign "$CAMPAIGN" --overrides-env OVR $D | tee "$OUT/logs/collect.log"
-          rm -f "$RUNNER_TEMP/url"; echo "collect $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"
+          rm -f "$RUNNER_TEMP/url"; { times > "$RUNNER_TEMP/cpu.t"; python3 "$GITHUB_WORKSPACE/bulk/cputime.py" add "$OUT/logs/cpu.txt" collect "$t0" "$RUNNER_TEMP/cpu.t" > /dev/null || true; }; echo "collect $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"
       - name: Score moments, fetch plan, candidates
         env:
           CAMPAIGN: ${{ inputs.campaign }}
@@ -269,8 +269,9 @@ jobs:
         run: |
           t0=$(date +%s)
           python3 -m bulk.moments run "$OUT/inputs" "$OUT/moments" --source "$SRC" --job-id "$JOB" --campaign "$CAMPAIGN" --overrides-env OVR | tee "$OUT/logs/moments.log"
-          echo "moments $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"; cat "$OUT/logs/times.txt"
+          { times > "$RUNNER_TEMP/cpu.t"; python3 "$GITHUB_WORKSPACE/bulk/cputime.py" add "$OUT/logs/cpu.txt" moments "$t0" "$RUNNER_TEMP/cpu.t" > /dev/null || true; }; echo "moments $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"; cat "$OUT/logs/times.txt"
           mkdir -p "$RUNNER_TEMP/pub"; cp "$OUT/moments/summary.json" "$RUNNER_TEMP/pub/summary.json"; cat "$RUNNER_TEMP/pub/summary.json"
+          python3 "$GITHUB_WORKSPACE/bulk/cputime.py" json "$OUT/logs/cpu.txt" > "$RUNNER_TEMP/pub/cpu.json" || true      # numbers only
       - name: Winpack shard plan (render from_moments only; LPT over N = ceil(cost / 40 s) <= 20 jobs; public = numbers only)
         id: shards
         if: inputs.stage == 'render' && inputs.from_moments == 'true'
@@ -347,9 +348,9 @@ jobs:
           openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:UCL_KEY -in "$RUNNER_TEMP/mart/moments.enc" | tar xz -C "$RUNNER_TEMP/m"
           rm -rf "$RUNNER_TEMP/m/inputs" "$RUNNER_TEMP/mart"
           test -s "$RUNNER_TEMP/m/moments/shards.json" || { echo "moments produced no shard plan"; exit 1; }
-          echo "decrypt $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"
+          { times > "$RUNNER_TEMP/cpu.t"; python3 "$GITHUB_WORKSPACE/bulk/cputime.py" add "$OUT/logs/cpu.txt" decrypt "$t0" "$RUNNER_TEMP/cpu.t" > /dev/null || true; }; echo "decrypt $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"
       - name: Install engine (cached)
-        run: t0=$(date +%s); bash "$RUNNER_TEMP/engine/ci/install.sh"; echo "install $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"
+        run: t0=$(date +%s); bash "$RUNNER_TEMP/engine/ci/install.sh"; { times > "$RUNNER_TEMP/cpu.t"; python3 "$GITHUB_WORKSPACE/bulk/cputime.py" add "$OUT/logs/cpu.txt" install "$t0" "$RUNNER_TEMP/cpu.t" > /dev/null || true; }; echo "install $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"
       - name: Fetch + analyse this shard's moment windows (engine section fetch, coarse map, ASR; next window prefetched)
         env:
           SRC: ${{ inputs.source }}
@@ -368,7 +369,7 @@ jobs:
           rm -rf "$RUNNER_TEMP/win" "$RUNNER_TEMP/job/footage"
           echo "winpack-shard $K rc $rc"; grep -o '^{"k": [0-9]*, "windows".*' "$OUT/logs/winshard.log" | tail -1 || true
           grep -o 'Maximum resident set size.*' "$OUT/logs/winshard.time" || true
-          echo "winshard $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"; exit $rc
+          { times > "$RUNNER_TEMP/cpu.t"; python3 "$GITHUB_WORKSPACE/bulk/cputime.py" add "$OUT/logs/cpu.txt" winshard "$t0" "$RUNNER_TEMP/cpu.t" > /dev/null || true; }; echo "winshard $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"; exit $rc
       - name: Encrypt shard rows + logs
         if: always()
         env:
@@ -489,10 +490,10 @@ jobs:
             mkdir -p "$OUT/logs/shard_$k"; cp -r "$RUNNER_TEMP/sh/$k/logs/." "$OUT/logs/shard_$k/" 2>/dev/null || true; n=$((n+1))
           done
           rm -rf "$RUNNER_TEMP/sh" "$RUNNER_TEMP/shards"; echo "shard artifacts: $n"
-          echo "decrypt $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"
+          { times > "$RUNNER_TEMP/cpu.t"; python3 "$GITHUB_WORKSPACE/bulk/cputime.py" add "$OUT/logs/cpu.txt" decrypt "$t0" "$RUNNER_TEMP/cpu.t" > /dev/null || true; }; echo "decrypt $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"
       - name: Install engine (cached)
         if: inputs.from_moments == 'true'
-        run: t0=$(date +%s); bash "$RUNNER_TEMP/engine/ci/install.sh"; echo "install $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"
+        run: t0=$(date +%s); bash "$RUNNER_TEMP/engine/ci/install.sh"; { times > "$RUNNER_TEMP/cpu.t"; python3 "$GITHUB_WORKSPACE/bulk/cputime.py" add "$OUT/logs/cpu.txt" install "$t0" "$RUNNER_TEMP/cpu.t" > /dev/null || true; }; echo "install $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"
       - name: Join the shards -> window pack, candidates (bulk.moments winpack-join)
         if: inputs.from_moments == 'true'
         env:
@@ -508,7 +509,7 @@ jobs:
           echo "winpack-join rc $rc"
           python3 -c "import json,sys; print(json.dumps(json.load(open(sys.argv[1]))))" "$RUNNER_TEMP/m/moments/winpack.json" 2>/dev/null || echo "no winpack.json"
           rm -rf "$RUNNER_TEMP/rows"
-          echo "winpack_join $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"; exit $rc
+          { times > "$RUNNER_TEMP/cpu.t"; python3 "$GITHUB_WORKSPACE/bulk/cputime.py" add "$OUT/logs/cpu.txt" winpack_join "$t0" "$RUNNER_TEMP/cpu.t" > /dev/null || true; }; echo "winpack_join $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"; exit $rc
       - name: Plan (engine planner on the window candidates) + clamp to the analysed windows
         if: inputs.from_moments == 'true'
         env:
@@ -533,7 +534,7 @@ jobs:
           cd "$GITHUB_WORKSPACE"; python3 -m bulk.moments clamp "$OUT/bulkplans.json" "$RUNNER_TEMP/job" "$SRC" | tee "$OUT/logs/clamp.json"
           N=$(python3 -c "import json,sys; print(sum(len(x['answer']['clips']) for x in json.load(open(sys.argv[1]))['items']))" "$OUT/bulkplans.json")
           echo "clips planned: $N"; echo "$N" > "$OUT/logs/clips_planned.txt"
-          echo "plan $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"; cat "$OUT/logs/times.txt"
+          { times > "$RUNNER_TEMP/cpu.t"; python3 "$GITHUB_WORKSPACE/bulk/cputime.py" add "$OUT/logs/cpu.txt" plan "$t0" "$RUNNER_TEMP/cpu.t" > /dev/null || true; }; echo "plan $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"; cat "$OUT/logs/times.txt"
           [ "$N" -ge 1 ] || { echo "no clip planned from the moment windows"; exit 1; }
       - name: Public summary (counts and seconds only)
         if: always() && inputs.from_moments == 'true'
@@ -547,6 +548,8 @@ jobs:
           w["times"] = dict(l.split()[:2] for l in (rd(sys.argv[4], "") or "").splitlines() if len(l.split()) >= 2)
           json.dump(w, open(sys.argv[5], "w"), indent=1); print(json.dumps(w))
           PY
+          # CPU per step (wall, user, sys, %CPU; numbers only): this job's steps (logs.*) and every shard job's (shard_<k>.*)
+          python3 "$GITHUB_WORKSPACE/bulk/cputime.py" json "$OUT/logs/cpu.txt" "$OUT"/logs/shard_*/cpu.txt --prefix-dirs > "$RUNNER_TEMP/pub/cpu.json" || true
       - uses: actions/upload-artifact@v4
         if: always() && inputs.from_moments == 'true'
         with:
@@ -696,9 +699,9 @@ jobs:
           meta = [m for m in x["meta"] if "rank" in m][j]; json.dump(meta, open(f"{rt}/meta.json", "w"))
           open(f"{rt}/profile.txt", "w").write(x.get("profile") or "")
           PY
-          echo "decrypt $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"
+          { times > "$RUNNER_TEMP/cpu.t"; python3 "$GITHUB_WORKSPACE/bulk/cputime.py" add "$OUT/logs/cpu.txt" decrypt "$t0" "$RUNNER_TEMP/cpu.t" > /dev/null || true; }; echo "decrypt $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"
       - name: Install engine (cached)
-        run: t0=$(date +%s); bash "$RUNNER_TEMP/engine/ci/install.sh"; echo "install $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"
+        run: t0=$(date +%s); bash "$RUNNER_TEMP/engine/ci/install.sh"; { times > "$RUNNER_TEMP/cpu.t"; python3 "$GITHUB_WORKSPACE/bulk/cputime.py" add "$OUT/logs/cpu.txt" install "$t0" "$RUNNER_TEMP/cpu.t" > /dev/null || true; }; echo "install $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"
       - name: Install ScreenParser (only on cache miss; pinned, weights sha256-checked)
         run: |
           t0=$(date +%s)
@@ -709,12 +712,12 @@ jobs:
           fi
           mkdir -p ~/sp-weights; [ -s ~/sp-weights/screenparser.pt ] || curl -fsSL --retry 3 -o ~/sp-weights/screenparser.pt "https://huggingface.co/docling-project/ScreenParser/resolve/$SP_REV/best.pt"
           echo "$SP_SHA256  $HOME/sp-weights/screenparser.pt" | sha256sum -c -
-          echo "screenparser_install $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"
+          { times > "$RUNNER_TEMP/cpu.t"; python3 "$GITHUB_WORKSPACE/bulk/cputime.py" add "$OUT/logs/cpu.txt" screenparser_install "$t0" "$RUNNER_TEMP/cpu.t" > /dev/null || true; }; echo "screenparser_install $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"
       - name: Install title + caption fonts from the checkout (fonts/, OFL/Apache, sha256-pinned; no download; a failure falls back with a warning)
         run: |
           t0=$(date +%s)
           python3 -m bulk.fonts "$RUNNER_TEMP/engine/fonts" "$OUT/logs/fonts.json" || echo "::warning::font install step failed; engine font / DejaVu fallback only"
-          echo "fonts $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"
+          { times > "$RUNNER_TEMP/cpu.t"; python3 "$GITHUB_WORKSPACE/bulk/cputime.py" add "$OUT/logs/cpu.txt" fonts "$t0" "$RUNNER_TEMP/cpu.t" > /dev/null || true; }; echo "fonts $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"
       - name: Resolve campaign spec (once per job; sha256 logged)
         env:
           CAMPAIGN: ${{ inputs.campaign }}
@@ -740,7 +743,7 @@ jobs:
           if [ -s ~/seg/sections.json ]; then echo "segment cache hit"; echo "cache_hit 1" >> "$OUT/logs/times.txt"
           else .venv/bin/python ucl/sections.py fetch "$RUNNER_TEMP/job.json" "$SRC" "$RUNNER_TEMP/job" "$FID" "$RUNNER_TEMP/answer.json" ~/seg > "$OUT/logs/fetch.json"; fi
           cp ~/seg/sections.json "$OUT/logs/sections.json"
-          echo "fetch $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"
+          { times > "$RUNNER_TEMP/cpu.t"; python3 "$GITHUB_WORKSPACE/bulk/cputime.py" add "$OUT/logs/cpu.txt" fetch "$t0" "$RUNNER_TEMP/cpu.t" > /dev/null || true; }; echo "fetch $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"
       - name: Render (engine produce + framing router) and verify
         env:
           FID: ${{ matrix.item.fid }}
@@ -759,7 +762,7 @@ jobs:
             --words "$RUNNER_TEMP/job/cache/${FID}_words.json" --framing-out "$OUT/framing" > "$OUT/logs/produce.log" 2>&1; rc=$?
           echo "produce rc $rc; engine verification: $(grep -o '"verification": "[A-Z ]*"' "$OUT/logs/produce.log" | sort | uniq -c | tr '\n' ' ')"
           [ $rc -ne 0 ] && tail -30 "$OUT/logs/produce.log" | cut -c1-300
-          echo "render $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"; exit $rc
+          { times > "$RUNNER_TEMP/cpu.t"; python3 "$GITHUB_WORKSPACE/bulk/cputime.py" add "$OUT/logs/cpu.txt" render "$t0" "$RUNNER_TEMP/cpu.t" > /dev/null || true; }; echo "render $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"; exit $rc
       - name: Output QA (face in cam, black gap, window edges, caption layer, cut edges) + verdict
         if: always()
         env:
@@ -841,7 +844,7 @@ jobs:
                "diag": cut(qa.get("diag"), 6000)}
           json.dump(v, open(out, "w"), indent=1); print(json.dumps({k: v[k] for k in ("clip", "final", "engine", "output_qa", "reasons")}))
           PY
-          echo "qa_output $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"; cat "$OUT/logs/times.txt"
+          { times > "$RUNNER_TEMP/cpu.t"; python3 "$GITHUB_WORKSPACE/bulk/cputime.py" add "$OUT/logs/cpu.txt" qa_output "$t0" "$RUNNER_TEMP/cpu.t" > /dev/null || true; }; echo "qa_output $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"; cat "$OUT/logs/times.txt"
       - name: Public results (owner rule 2026-12-22) - verdict.json, PASS clip with audio, one still per REVIEW clip; nothing else
         if: always()
         env:
@@ -864,6 +867,8 @@ jobs:
           if v["final"] == "PASS" and sys.argv[3] != "ok": v["final"] = "REVIEW"; v["reasons"].append(f"publish:audio={sys.argv[3]}")
           json.dump(v, open(sys.argv[2], "w"), indent=1); print(json.dumps({k: v[k] for k in ("clip", "final", "audio")}))
           PY
+          # CPU per step of this clip job (wall, user, sys, %CPU; numbers only, bulk/cputime.py reads back numeric lines only)
+          python3 "$GITHUB_WORKSPACE/bulk/cputime.py" json "$OUT/logs/cpu.txt" > "$P/cpu_c$N.json" || true
           PUB=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['final'])" "$P/verdict_c$N.json")
           if [ "$PUB" = PASS ]; then cp "$mp4" "$P/${FID}_c$N.mp4"
           elif [ "$PUB" = REVIEW ] && [ -s "$mp4" ]; then
