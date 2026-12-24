@@ -37,7 +37,12 @@ Dispatch `stage=render job=<job> source=<id> campaign=<campaign> profile=<as the
 from_moments=true`. Jobs: tests -> moments -> winpack (fetch + analyse ONLY the moment windows: ASR + coarse map, a pack
 in the analyze layout, candidates rebuilt on the window words, compliance-flagged ones dropped, bulk/plan.py, clamp to the
 analysed windows) -> warm / matrix / render / output QA / verdict unchanged. No whole-source analyze pack and no committed
-`jobs/<job>_bulkplans.json.enc` are needed. Artifacts: `winpack-summary` (winpack.json: windows, seconds analysed,
+`jobs/<job>_bulkplans.json.enc` are needed. Since 2026-12-24 winpack runs as a MATRIX of shard jobs: the moments job
+plans the shards (`python -m bulk.moments shards`: cost 3 s + 0.125 s per analysed second per window, N = ceil(total /
+40 s) <= 20, longest-first LPT; public `moments-summary/shards.json`), each `winpack (k)` job analyses its windows with the
+next one prefetched and uploads `winshard-<k>` (encrypted rows), and the existing `matrix` job joins them
+(`winpack-join`), plans, clamps and uploads `winpack.enc` / `winpack-summary` as before. A failed shard does not stop
+the run: its windows are listed as missing in winpack.json `shards.missing_windows`. Artifacts: `winpack-summary` (winpack.json: windows, seconds analysed,
 words count, candidates, clips planned, times; no text, no url), `winpack.enc` (pack, plans, moments, logs; encrypted),
 then the usual `public-<n>` / `clip-<n>`. Uncertain-but-compliant candidates are planned; their questions are in
 winpack.enc `moments/agent_request_win.json` for a later look. With from_moments=false (default) render is unchanged.

@@ -47,6 +47,7 @@ class TestSwitch(unittest.TestCase):
         self.assertIn("## Renderer (`render.engine`", txt); self.assertIn("| `render.engine` | engine |", txt)
         self.assertIn("drawn by bulk/render when render.engine=repo", txt)
 
+    @unittest.skipUnless(os.path.exists(os.path.join(REPO, ".github", "workflows", "bulk.yml")), "tests job sparse checkout has no .github")
     def test_workflow_input(self):
         y = open(os.path.join(REPO, ".github", "workflows", "bulk.yml"), encoding="utf-8").read()
         self.assertIn("render_engine:", y); self.assertIn('default: ""', y.split("render_engine:")[1][:400])

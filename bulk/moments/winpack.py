@@ -163,12 +163,8 @@ def recandidates(mdir, words, S):
     return C
 
 
-def run(engine, job_json, mdir, jd, source, S, work, fetch=None, coarse=None, asr=None, job_files=None, log=None):
-    """Runner: fetch + analyse every window, write the pack, candidates_win.json, signals_win.json, winpack.json.
-    fetch(src, a, b, out) -> {"a", "b", "path"}; coarse(path) -> (map, _); asr(path, cache_path) -> words; job_files(spec, jd)."""
+def _engine_fns(engine, fetch, coarse, asr, job_files):
     if engine and engine not in sys.path: sys.path.insert(0, engine)
-    job_json, mdir, jd, work = (os.path.abspath(x) for x in (job_json, mdir, jd, work))
-    if log: log = os.path.abspath(log)
     if engine: os.chdir(engine)                       # same cwd as analyze.yml runs ucl/analyze.py (engine root)
     if fetch is None:
         import ucl.sections as SEC; fetch = SEC.fetch_section
@@ -178,33 +174,58 @@ def run(engine, job_json, mdir, jd, source, S, work, fetch=None, coarse=None, as
         import universal as UV; asr = UV.get_words
     if job_files is None and engine:
         import ucl.analyze as AN; job_files = AN._job_files
-    job = load_json(job_json); src = next(s for s in job["sources"] if s["id"] == source)
-    fsrc = dict(src, production_format=src.get("analysis_format", ANALYSIS_FORMAT))     # low-res: analysis only
-    mj = load_json(os.path.join(mdir, "moments.json")); plan = load_json(os.path.join(mdir, "fetch_plan.json"))
-    dur = float(mj["dur"]); os.makedirs(work, exist_ok=True); rows = []; errs = []
-    for w in merge_windows(plan, tail=tail_pad(S), dur=dur):
-        r = {"i": w["i"], "a": w["a"], "b": w["b"], "moments": w["moments"], "keys": w["keys"], "status": "ok", "secs": {}}
-        out = os.path.join(work, f"{source}_mw{w['i'] + 1:02d}.mp4")
-        try:
-            t = time.time(); got = fetch(fsrc, w["a"], w["b"], out); r["secs"]["fetch"] = round(time.time() - t, 1)
-            a0 = float(got.get("a", w["a"])); b0 = float(got.get("b", w["b"])); path = got.get("path", out)
-            r["a"], r["b"], r["bytes"] = round(a0, 2), round(min(dur, b0), 2), got.get("bytes")
-            t = time.time(); m, _ = coarse(path); r["secs"]["coarse"] = round(time.time() - t, 1)
-            src_info = m.get("source") or {}
-            r["probe"] = {k: src_info.get(k) for k in ("w", "h", "fps", "has_audio")}
-            r["cuts"] = [round(float(c) + a0, 2) for c in m.get("cuts") or []]
-            r["silences"] = [[round(float(s) + a0, 2), round(float(e) + a0, 2)] for s, e in (m.get("audio") or {}).get("silences") or []]
-            r["db_10hz"] = list((m.get("audio") or {}).get("db_10hz") or [])
-            t = time.time(); lw = asr(path, os.path.join(work, f"{source}_mw{w['i'] + 1:02d}_words.json")); r["secs"]["asr"] = round(time.time() - t, 1)
-            r["words"] = shift_words(lw, a0, hi=min(dur, b0))
-        except Exception as ex:                       # message may carry a url / page text: encrypted log only
-            r["status"] = f"failed: {type(ex).__name__}"; errs.append({"window": w["i"], "error": f"{type(ex).__name__}: {ex}"[:2000]})
-        finally:
-            for p in (out, out + ".d"):
+    return fetch, coarse, asr, job_files
+
+
+def analyse(windows, fsrc, source, dur, work, fetch, coarse, asr, prefetch=True):
+    """Fetch + coarse + ASR each window (source time). prefetch: window i+1 downloads (network-bound, one thread) while
+    window i is analysed (CPU). -> (rows, errors). A failed window keeps the others; its message goes to errors only."""
+    from concurrent.futures import ThreadPoolExecutor
+    os.makedirs(work, exist_ok=True); rows, errs = [], []
+    outp = lambda w: os.path.join(work, f"{source}_mw{w['i'] + 1:02d}.mp4")
+    def get(w):
+        t = time.time(); g = fetch(fsrc, w["a"], w["b"], outp(w)); return g, round(time.time() - t, 1)
+    ex = ThreadPoolExecutor(max_workers=1) if prefetch else None
+    fut = ex.submit(get, windows[0]) if (ex and windows) else None
+    try:
+        for n, w in enumerate(windows):
+            r = {"i": w["i"], "a": w["a"], "b": w["b"], "moments": w.get("moments", []), "keys": w.get("keys", []), "status": "ok", "secs": {}}
+            out = outp(w)
+            try:
+                if ex:
+                    cur = fut; fut = ex.submit(get, windows[n + 1]) if n + 1 < len(windows) else None
+                    got, r["secs"]["fetch"] = cur.result()
+                else: got, r["secs"]["fetch"] = get(w)
+                a0 = float(got.get("a", w["a"])); b0 = float(got.get("b", w["b"])); path = got.get("path", out)
+                r["a"], r["b"], r["bytes"] = round(a0, 2), round(min(dur, b0), 2), got.get("bytes")
+                t = time.time(); m, _ = coarse(path); r["secs"]["coarse"] = round(time.time() - t, 1)
+                src_info = m.get("source") or {}
+                r["probe"] = {k: src_info.get(k) for k in ("w", "h", "fps", "has_audio")}
+                r["cuts"] = [round(float(c) + a0, 2) for c in m.get("cuts") or []]
+                r["silences"] = [[round(float(s) + a0, 2), round(float(e) + a0, 2)] for s, e in (m.get("audio") or {}).get("silences") or []]
+                r["db_10hz"] = list((m.get("audio") or {}).get("db_10hz") or [])
+                t = time.time(); lw = asr(path, os.path.join(work, f"{source}_mw{w['i'] + 1:02d}_words.json")); r["secs"]["asr"] = round(time.time() - t, 1)
+                r["words"] = shift_words(lw, a0, hi=min(dur, b0))
+            except Exception as e:                    # message may carry a url / page text: encrypted log only
+                r["status"] = f"failed: {type(e).__name__}"; errs.append({"window": w["i"], "error": f"{type(e).__name__}: {e}"[:2000]})
+            finally:
+                for p in (out, out + ".d"):
+                    if os.path.isdir(p): shutil.rmtree(p, ignore_errors=True)
+                    elif os.path.exists(p): os.remove(p)
+            rows.append(r)
+    finally:
+        if ex: ex.shutdown(wait=True)
+        for w in windows:                             # a prefetched window never analysed (error path): delete it too
+            for p in (outp(w), outp(w) + ".d"):
                 if os.path.isdir(p): shutil.rmtree(p, ignore_errors=True)
                 elif os.path.exists(p): os.remove(p)
-        rows.append(r)
-    if log: dump_json(errs, log)
+    return rows, errs
+
+
+def finish(rows, mdir, jd, source, S, dur, job=None, job_files=None):
+    """Analysed rows (all windows, any order) -> pack in jd, signals_win.json, candidates_win.json, agent_request_win.json,
+    winpack.json (verdict-style). -> summary."""
+    rows = sorted(rows, key=lambda r: r["i"])
     an, words = build_pack(jd, source, dur, rows, job, source, job_files)
     dump_json({"version": "ucl-signals-1", "series": {"audio_db": per_second_db([(r["a"], r.get("db_10hz")) for r in rows if r["status"] == "ok"], dur)},
                "sources": {"audio_db": "moment windows only (bulk/moments/winpack.py); None outside them"}},
@@ -215,6 +236,63 @@ def run(engine, job_json, mdir, jd, source, S, work, fetch=None, coarse=None, as
     rq = D.agent_request(C, "winpack", source)
     if rq: dump_json(rq, os.path.join(mdir, "agent_request_win.json"))
     summ = summary(rows, an, C, dur)
+    dump_json(summ, os.path.join(mdir, "winpack.json"))
+    return summ
+
+
+def _setup(engine, job_json, mdir, source, S):
+    job = load_json(job_json); src = next(s for s in job["sources"] if s["id"] == source)
+    fsrc = dict(src, production_format=src.get("analysis_format", ANALYSIS_FORMAT))     # low-res: analysis only
+    mj = load_json(os.path.join(mdir, "moments.json")); plan = load_json(os.path.join(mdir, "fetch_plan.json"))
+    dur = float(mj["dur"])
+    return job, fsrc, plan, dur
+
+
+def run(engine, job_json, mdir, jd, source, S, work, fetch=None, coarse=None, asr=None, job_files=None, log=None, prefetch=True):
+    """Serial (one job): fetch + analyse every window, write the pack, candidates_win.json, signals_win.json, winpack.json.
+    fetch(src, a, b, out) -> {"a", "b", "path"}; coarse(path) -> (map, _); asr(path, cache_path) -> words; job_files(spec, jd)."""
+    job_json, mdir, jd, work = (os.path.abspath(x) for x in (job_json, mdir, jd, work))
+    if log: log = os.path.abspath(log)
+    fetch, coarse, asr, job_files = _engine_fns(engine, fetch, coarse, asr, job_files)
+    job, fsrc, plan, dur = _setup(engine, job_json, mdir, source, S)
+    rows, errs = analyse(merge_windows(plan, tail=tail_pad(S), dur=dur), fsrc, source, dur, work, fetch, coarse, asr, prefetch)
+    if log: dump_json(errs, log)
+    return finish(rows, mdir, jd, source, S, dur, job, job_files)
+
+
+def run_shard(engine, job_json, mdir, k, out_dir, source, S, work, fetch=None, coarse=None, asr=None, prefetch=True):
+    """One shard of shards.json (bulk/moments/shards.py): analyse its windows only -> out_dir/winrows_<k>.json (rows with
+    words: encrypted artifact) + winerr_<k>.json. -> {"k", "windows", "ok", "secs"} (counts only)."""
+    from . import shards as SH
+    job_json, mdir, out_dir, work = (os.path.abspath(x) for x in (job_json, mdir, out_dir, work))
+    fetch, coarse, asr, _ = _engine_fns(engine, fetch, coarse, asr, False)
+    job, fsrc, plan, dur = _setup(engine, job_json, mdir, source, S)
+    sh = SH.load(mdir); mine = SH.windows_of(sh, k)
+    t = time.time(); rows, errs = analyse(mine, fsrc, source, dur, work, fetch, coarse, asr, prefetch)
+    os.makedirs(out_dir, exist_ok=True)
+    dump_json({"version": SH.VERSION, "k": k, "rows": rows}, os.path.join(out_dir, f"winrows_{k}.json"), indent=None)
+    dump_json(errs, os.path.join(out_dir, f"winerr_{k}.json"))
+    return {"k": k, "windows": len(mine), "ok": sum(r["status"] == "ok" for r in rows), "secs": round(time.time() - t, 1),
+            "timing_s": {x: round(sum((r.get("secs") or {}).get(x, 0) for r in rows), 1) for x in ("fetch", "coarse", "asr")}}
+
+
+def join(engine, job_json, mdir, jd, rows_dir, source, S, job_files=None):
+    """Join the shard rows (rows_dir/winrows_*.json) -> the same pack + files as run(). A window of shards.json with no row
+    (its shard job failed or uploaded nothing) is recorded as failed ('shard missing'); the others are kept."""
+    from . import shards as SH
+    job_json, mdir, jd, rows_dir = (os.path.abspath(x) for x in (job_json, mdir, jd, rows_dir))
+    _, _, _, job_files = _engine_fns(engine, False, False, False, job_files)
+    job, _, plan, dur = _setup(engine, job_json, mdir, source, S)
+    got = {}
+    for f in sorted(os.listdir(rows_dir)) if os.path.isdir(rows_dir) else []:
+        if re.fullmatch(r"winrows_\d+\.json", f):
+            for r in load_json(os.path.join(rows_dir, f)).get("rows") or []: got[r["i"]] = r
+    sh = SH.load(mdir); rows = []
+    for w in SH.all_windows(sh):
+        rows.append(got.get(w["i"]) or {"i": w["i"], "a": w["a"], "b": w["b"], "moments": w.get("moments", []), "keys": w.get("keys", []),
+                                       "status": "failed: shard missing", "secs": {}})
+    summ = finish(rows, mdir, jd, source, S, dur, job, job_files)
+    summ["shards"] = {"n": sh["n"], "rows_found": len(got), "missing_windows": [r["i"] for r in rows if r["status"] == "failed: shard missing"]}
     dump_json(summ, os.path.join(mdir, "winpack.json"))
     return summ
 
@@ -271,4 +349,29 @@ def main(a):
     if not (S.get("moments") or {}).get("enabled"):
         print(f"moments.enabled is false for campaign {S.get('campaign')!r}", file=sys.stderr); return 2
     summ = run(eng, jj, mdir, jd, src, S, opt("--work", os.path.join(jd, "footage")), log=opt("--log"))
+    print(json.dumps(summ)); return 0 if summ["verdict"] == "OK" else 1
+
+
+def _spec_src(a):
+    from .. import spec as SP
+    opt = lambda k, d=None: a[a.index(k) + 1] if k in a else d
+    src = opt("--source")
+    if not src or not SP._name_ok(src): raise SystemExit("bad --source")
+    ov = os.environ.get(opt("--overrides-env"), "") if opt("--overrides-env") else opt("--overrides", "")
+    return SP.resolve(opt("--campaign", "_default"), None, ov), src, opt
+
+
+def main_shard(a):
+    """winpack-shard <engine> <job.json> <moments_dir> <k> <out_dir> --source ID --campaign C [--overrides-env V] [--work D]"""
+    if len(a) < 5: print(main_shard.__doc__); return 2
+    S, src, opt = _spec_src(a); eng, jj, mdir, k, od = a[:5]
+    r = run_shard(eng, jj, mdir, int(k), od, src, S, opt("--work", os.path.join(od, "work")))
+    print(json.dumps(r)); return 0
+
+
+def main_join(a):
+    """winpack-join <engine> <job.json> <moments_dir> <job_dir> <rows_dir> --source ID --campaign C [--overrides-env V]"""
+    if len(a) < 5: print(main_join.__doc__); return 2
+    S, src, opt = _spec_src(a); eng, jj, mdir, jd, rd = a[:5]
+    summ = join(eng, jj, mdir, jd, rd, src, S)
     print(json.dumps(summ)); return 0 if summ["verdict"] == "OK" else 1

@@ -10,6 +10,13 @@
                                                   runner only (engine + network): fetch + analyse ONLY the moment windows ->
                                                   pack in <job_dir>, candidates_win.json, signals_win.json, winpack.json
                                                   (bulk/moments/winpack.py; render path stage=render from_moments=true)
+  shards <moments_dir> [--campaign C] [--overrides-env VAR] [--github-output F]
+                                                  winpack shard plan (LPT over N = ceil(cost / 40 s) <= 20 jobs) -> shards.json,
+                                                  shards_public.json; F gets shards=[0, 1, ...] (bulk/moments/shards.py)
+  winpack-shard <engine_dir> <job.json> <moments_dir> <k> <out_dir> --source ID [--campaign C] [--overrides-env VAR]
+                                                  runner: analyse shard k's windows (next window prefetched) -> winrows_<k>.json
+  winpack-join <engine_dir> <job.json> <moments_dir> <job_dir> <rows_dir> --source ID [--campaign C] [--overrides-env VAR]
+                                                  runner: all shard rows -> the same pack + files as winpack
   clamp <plans.json> <job_dir> <fid>               after bulk/plan.py on a window pack: trim / drop beats outside the analysed
                                                   windows (never lengthens)
   summary <out_dir>                               print summary.json (verdict-style: counts, seconds, scores; no text, no url)
@@ -111,6 +118,15 @@ def main(a):
         if a[0] == "winpack":
             from . import winpack as WP
             return WP.main(a[1:])
+        if a[0] == "shards":
+            from . import shards as SH
+            return SH.main(a[1:])
+        if a[0] == "winpack-shard":
+            from . import winpack as WP
+            return WP.main_shard(a[1:])
+        if a[0] == "winpack-join":
+            from . import winpack as WP
+            return WP.main_join(a[1:])
         if a[0] == "clamp" and len(a) >= 4:
             from . import winpack as WP
             print(json.dumps(WP.clamp_plans(a[1], a[2], a[3]))); return 0
