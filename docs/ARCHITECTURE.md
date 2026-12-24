@@ -1,0 +1,122 @@
+# UCL architecture (2026-12-24)
+
+Long VOD (Kick / Twitch / YouTube) -> short vertical clips 1080x1920 with audio. GitHub Actions (`.github/workflows/bulk.yml`)
+does the heavy work; an agent (any AI or a human, `AGENT.md`) only answers what the system asks (uncertain moments, hook
+titles, REVIEW stills). Everything a stage needs is a file; every stage can be re-run alone from its input files.
+Secrets: `UCL_KEY` lives only as a repo secret on the runner. `*.enc` = AES-256-CBC PBKDF2 200 000 (job specs, packs,
+plans, results, the engine). Public artifacts are verdict-style only (verdict.json, summary.json, PASS clips, one still
+per REVIEW clip); everything else is uploaded encrypted.
+
+Which switch is on where: `docs/SWITCHES.md` (generated). One campaign's health: `python -m bulk.doctor <campaign>`.
+Every spec key: `docs/CAMPAIGN_SPEC.md`.
+
+## 1. Stages and their JSON contracts
+
+| # | stage | code | input | output | runs where |
+|---|---|---|---|---|---|
+| 0 | analyze | analyze.yml + engine `ucl/analyze.py` | `jobs/<job>.json.enc` `{"job_id","sources":[{"id","kind":"ytdlp","url",...}]}` | `packs/pack-<src>.enc` (tar: `decisions/analysis_<src>.json` {dur, ...}, `cache/<src>_words.json` [{w,s,e}], `cache/timeline_<src>.json`) | analyze.yml |
+| 1a | discover (whole source) | `bulk/signals.py`, `bulk/discover.py` | low-res proxy of the whole VOD, chat replay, viewer clips, pack words | `signals.json` (`ucl-signals-1`: per-second series + sources), `discovery/candidates.json` (`ucl-discover-2`), `agent_request.json` (`ucl-agent-request-1`, only when uncertain) | bulk.yml stage=discover |
+| 1b | **moments (moment-first, no video)** | `bulk/moments/` | url (from the encrypted job), spec `moments.*`, optional pack words + duration | `inputs/` (info.json, chat.json, clip_spans.json, captions.json3 / words.json, audio_db.json, collect.json), `moments.json` (`ucl-moments-1`), `fetch_plan.json` (`ucl-moments-fetch-1`), `fetch_answer.json`, `fetch_sections.sh`, `candidates.json` (`ucl-moments-candidates-1` = discover format), `agent_request.json`, `summary.json` | bulk.yml stage=moments |
+| 2 | agent (only if asked) | `AGENT.md` | `agent_request.json` | `agent_response.json` (`ucl-agent-response-1`: accept / reject_clip) | any agent |
+| 3 | plan | `bulk/plan.py` + engine planner | candidates.json, pack, spec (`resolve <c> any`) | `bulkplans.json` {items:[{source, fid, answer:{clips:[{beats:[{span:"a-b"}], title, ...}]}}], meta:[...]} -> `jobs/<job>_bulkplans.json.enc` | bulk.yml discover (Plan step) |
+| 4 | render matrix | bulk.yml `matrix` (+ `bulk.refinish`) | bulkplans | one item per clip {i, j, n, source, fid, seg} | bulk.yml stage=render |
+| 5 | fetch | engine `ucl/sections.py fetch` | job.json, answer.json (the clip) | `sections.json` {windows:[{a,b,path,bytes}], clips:[index]} | render job |
+| 6 | render | `bulk/render_bridge.py` (framing router + spec_apply + caption styles) -> engine produce + verify | spec.json, plan, sections, words | `clips/<fid>_c<n>.mp4`, `.plan.json`, `framing/framing.json`, engine `produce_<fid>.json` | render job |
+| 7 | output QA | `bulk/qa_output.py` (checks in `bulk/qa_registry.py` order) | mp4, plan, framing.json, words, meta, spec | `<fid>_c<n>.qa_output.json` {overall, checks:[{id,status,evidence}], reasons, advisory} | render job |
+| 8 | verdict | bulk.yml inline (explicit settle rules only) | engine checks + output QA | `verdict.json` {final PASS/REVIEW/FAIL, reasons, spec_sha256, spec_unhonoured, output_checks, engine_checks}; public: verdict, PASS mp4, REVIEW still | render job |
+
+The spec (`bulk/spec.py resolve`) is resolved once per job, written to `spec.json`, its sha256 logged and stored in every
+verdict / moments.json. `spec_unhonoured` lists every key the run could not honour (nothing pretends to work).
+
+### Moment-first ingest (bulk/moments)
+`collect` (network) -> `series` (one 0..1 series per switched-on signal) -> `score` (weighted fusion over the signals that
+have data, peaks >= `min_score` and `peak_gap_s` apart, support bonus, window = peak - `pad_before_s` .. + `pad_after_s`
+grown to a covering viewer clip, held in `min_window_s..max_window_s`, fetch budget `max_fetch_share` x duration, windows
+closer than `merge_gap_s` merged) -> `fetchplan` (seg-v1 keys, sections-fetch input, yt-dlp lines, candidates).
+Signals (`bulk/moments/__init__.py SIGNALS`, each `moments.signals.<name>.enabled` + `weight` + its settings):
+viewer_clips, youtube_heatmap, chat_velocity, comment_timestamps (+ loose description timestamps), chapters,
+transcript_keywords (platform captions or pack words), audio_energy (audio-only, off by default).
+`python -m bulk.moments signals --campaign <c>` shows them on/off with weights.
+
+## 2. Cache keys (actions/cache)
+
+| key | holds | made by |
+|---|---|---|
+| `seg-v1-<sha1("<source>:<a:.2f>-<b:.2f>")[:12]>` | one clip's footage section(s) + sections.json | render job (a, b = min / max of the clip's beat spans after refinish); `bulk.util.seg_key` is the same formula; moments `fetch_plan.json` writes it per window |
+| `ucl-tools-v2-<hash requirements.lock>` | ffmpeg static, engine models | render / discover |
+| `sp-venv-v1-py312-<torch>-<ultralytics>-<SP_REV>-<hash constraints>` | ScreenParser venv + weights | warm job, restored by every render job |
+| `ced-<CED_TAG>` | CED-tiny audio-tag model | discover |
+| pip cache (`requirements.lock`) | engine venv wheels | setup-python |
+Cache entries expire after 7 days unused. A moment window is the render cache entry only when a clip's beats span exactly
+that window; endings / finish_thought usually change the span, so render then fetches its own (smaller) section.
+
+## 3. Re-running one stage alone (local or runner)
+
+- spec: `python -m bulk.spec resolve <campaign> <footage|any> [--overrides S] --out spec.json`; `validate <c>`; `keys`.
+- health: `python -m bulk.doctor <campaign> [--overrides S] [--json]`; switches doc: `python -m bulk.switches --write|--check`.
+- moments: `python -m bulk.moments collect <url|-> <inputs> [--url-file F]` (network) then `python -m bulk.moments run <inputs> <out> --source <id> --campaign <c>` (pure, seconds).
+- discover: `python -m bulk.discover <words.json> <dur> <signals.json|-> <preset.json> <out_dir>`.
+- plan: `python -m bulk.plan <engine_dir> <job_dir> <fid> <candidates.json> <work> <plans_out.json> --spec spec.json` (engine needed).
+- endings on old plans: `python -m bulk.refinish <plans.json> <words_dir> <spec.json>`.
+- output QA on a rendered clip: `python -m bulk.qa_output <engine> <mp4> <plan.json> <framing.json> <words> <meta> <out> --spec spec.json`.
+- feedback -> preset: `python -m bulk.presets feedback ...`.
+On GitHub one run = one stage (`stage=discover|render|moments`); no automatic retries.
+
+## 4. Registries (one list each; everything else derives from them)
+
+| registry | file | used by |
+|---|---|---|
+| spec schema + defaults | `presets/_default/campaign.json` (a key not there is an error) | bulk/spec.py, doctor, switches |
+| campaign types | `presets/_types/<type>/campaign.json` (react_facecam_screen, irl, podcast, gaming, talking_head, sports) | spec layer between _default and the campaign |
+| on-screen elements | `bulk/overlays.py` OVERLAYS (switch, kind, built, QA checks) | spec GRAPHIC_SWITCHES / NOT_IMPLEMENTED, spec_apply, switches |
+| QA checks | `bulk/qa_registry.py` CHECKS (run order), LOCKED_REQUIRED | qa_output.main, spec validation, switches, doctor |
+| layouts | `bulk/layouts.py` LAYOUTS (render status) + `framing/registry.py` LAYOUT_FUNCS | framing router, spec validation |
+| moment signals | `bulk/moments/__init__.py` SIGNALS + `series.BUILDERS` | bulk/moments, switches, doctor |
+| caption / title styles, fonts, emoji | `presets/_default/caption_styles.json`, `text_styles.json`, `fonts.json`, `emoji_map.json` | spec `_registry`, caption_styles |
+| shared helpers | `bulk/util.py` (robust_z, smooth, seg_key, timestamps, platform) | discover, moments |
+
+Layer order: `_default` <- `_types/<type>` <- legacy campaign files <- `presets/<campaign>/campaign.json` <- `by_footage.<ft>`
+(default, type, campaign) <- run `overrides`. TJR = type react_facecam_screen (resolved values identical to before the
+type layer, frozen in `bulk/tests/test_types.py`).
+
+## 5. Real vs stub (2026-12-24)
+
+Real and proven on runs: discover (Kick chat replay, CED-tiny tags, scene / motion), plan, facecam_screen layout with
+zoom-to-focus + centred content, caption / title styles, endings, output QA (13 checks + 2 conditional), verdict + public
+results.
+Real, tested offline only (no run yet): bulk/moments (parsers, scoring, budget, fetch plan, candidates; `collect` network
+path never run on GitHub; YouTube comments / captions, Twitch chat inside the moments job (needs the engine `chat` module,
+not decrypted there -> recorded as failed) untested); layouts full_frame, podcast_split, gaming_facecam, passthrough,
+sports_follow compute geometry into framing.json but render_bridge does not draw them (engine framing + REVIEW
+framing_fallback).
+Not wired yet: moments -> render. moments `candidates.json` has the discover format, but `bulk/plan.py` needs a pack
+(engine analysis + words) for the source; with moments the next step is an analyze of only the fetched windows. Until then
+moments output is for review and for the fetch plan.
+Reserved (switch exists, listed in spec_unhonoured when on): watermark, CTA, intro hook, music, sfx control, punch-in,
+HUD avoidance, logo blur, translation, required text, spoken-word bleeping, non-9:16 output (docs/SWITCHES.md RESERVED).
+
+## 6. How to add ...
+
+- **a campaign**: `presets/<campaign>/campaign.json` with `"type": "<type>"` and only what differs, plus `discovery.json`
+  compliance; `python -m bulk.doctor <campaign>`; `python -m bulk.switches --write` (adds its column); tests.
+- **a campaign type**: `presets/_types/<type>/campaign.json` (`_doc`, the keys every campaign of that kind shares: captions,
+  lengths, `moments.signals.*` weights, `framing.layout_for` + enabled layouts); `python -m bulk.spec validate-types`;
+  `python -m bulk.switches --write`; a case in `bulk/tests/test_types.py`.
+- **a layout**: `framing/methods/<name>.py` `frame(shot, footage_type, **ctx) -> FramingResult`, entry in `bulk/layouts.py`
+  (render: geometry until render_bridge draws it, then bridge), `LAYOUT_FUNCS` in `framing/registry.py`,
+  `framing.layouts.<name>` {enabled, settings} in `_default/campaign.json`, map it in a type's `framing.layout_for`;
+  tests in `framing/tests/test_layouts.py`; regenerate SWITCHES.md.
+- **a moment signal**: builder `b_<name>(inputs, dur, sig_cfg, spec) -> (series 0..1 | None, reason)` in
+  `bulk/moments/series.py` + `BUILDERS`, entry in `SIGNALS` (family, platforms, needs, status), fetch in `collect.py` if it
+  needs network, `moments.signals.<name>` {enabled, weight, ...} in `_default/campaign.json` + RANGES in spec.py + a row in
+  CAMPAIGN_SPEC.md; a fixture test in `bulk/tests/test_moments.py`; regenerate SWITCHES.md.
+- **a QA check**: function in `bulk/qa_output.py` returning `c(id, status, **evidence)`, entry in `bulk/qa_registry.py` CHECKS
+  (run position), its lambda in qa_output.main's table, `qa.checks.<id>: "required"` in `_default/campaign.json`, a test;
+  regenerate SWITCHES.md. Checks are never weakened to reach PASS; advisory only turns FAIL into REVIEW.
+- **an on-screen element**: entry in `bulk/overlays.py`, `<id>.enabled` section in `_default/campaign.json`, drawing code
+  (caption_styles or engine), the QA check that measures it, a test.
+- **a spec key**: `_default/campaign.json` + CHOICES / RANGES in `bulk/spec.py` + a row in CAMPAIGN_SPEC.md + a reader (or
+  NOT_IMPLEMENTED); `python -m bulk.switches --write` when it is a switch.
+
+Tests (stdlib + optional numpy/cv2): `python -m unittest discover -s bulk/tests -t .` and `-s framing/tests`; the bulk.yml
+`tests` job runs both before any other job. `bulk/tests/test_switches.py` fails when docs/SWITCHES.md is stale.

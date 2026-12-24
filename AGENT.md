@@ -23,6 +23,16 @@ then rebuild plans without the rejected candidates: drop the clips whose `meta[]
 `bulkplans.json` (or rerun `python -m bulk.plan ... --response agent_response.json` with the pack). Uncertain = near the
 score floor, a single signal family, or a campaign flag (e.g. possible negative portrayal).
 
+## 2b. Moments (moment-first ingest, optional; no video download)
+Dispatch `bulk.yml` with `stage=moments job=<job> source=<id> campaign=<campaign>` (needs `moments.enabled` for the
+campaign: on for every campaign type, off in `_default`). One job: metadata / Most replayed / comment timestamps /
+chapters / captions, chat replay, viewer clips (each signal a switch with a weight: `python -m bulk.moments signals
+--campaign <c>`) -> artifact `moments-summary` (summary.json: counts, seconds, scores, window times, cache keys; no
+text, no url) + `moments.enc` (moments.json, fetch_plan.json with seg-v1 keys, fetch_answer.json = the input
+`ucl/sections.py fetch` takes, fetch_sections.sh, candidates.json in the discover format, agent_request.json).
+Offline: `python -m bulk.moments run <inputs_dir> <out_dir> --source <id> --campaign <c>`. It renders nothing; the
+render path still starts from discover + plan (docs/ARCHITECTURE.md "Real vs stub").
+
 ## 3. Render (one run, one job per clip)
 Encrypt the (edited) `bulkplans.json` to `jobs/<job>_bulkplans.json.enc`, commit, dispatch `stage=render` with the same
 job/source/campaign (optional `overrides`, e.g. `captions.enabled=false`; every render job resolves the spec once and logs
@@ -40,7 +50,13 @@ Free-text reasons are kept in `history[]`. Approved styles are listed in `approv
 No automatic retries; a failed stage is diagnosed before one more run. Campaign compliance wins over ranking. A clip
 whose framing confidence is < 0.6 is rendered but marked REVIEW (`framing_handoff`). Do not edit code to fix one clip.
 
-## 6. Architecture (2026-12-22, universal campaign spec)
+## 6. Architecture (2026-12-22, universal campaign spec; 2026-12-24 types, registries, moments)
+Full picture: docs/ARCHITECTURE.md (stages + JSON contracts, cache keys, re-run one stage alone, registries, real vs stub,
+how to add a campaign / type / layout / signal / QA check). Every switch and where it is on: docs/SWITCHES.md (generated,
+`python -m bulk.switches --write`; a test fails when stale). Check a campaign before a run: `python -m bulk.doctor <campaign>`
+(validates every layer for every footage type; lists switches on/off, reserved ones switched on, layouts and their
+render status, QA policies, moment signals). Campaign types: `presets/_types/<type>/` (`python -m bulk.spec types`);
+a campaign sets `"type"` and only what differs.
 Data flow: job -> **discover** (bulk/signals.py, bulk/discover.py: ranked candidates) -> **plan** (bulk/plan.py: engine
 planner, length restore, finish_thought, hashtags; spec `resolve <campaign> any`) -> **spec resolve** per render job
 (bulk/spec.py -> spec.json, sha logged) -> **render_bridge** (bulk/render_bridge.py: router framing + zoom, spec_apply,
@@ -52,7 +68,8 @@ graphics on/off, unhonoured list); `bulk/placement.py` free-space text placement
 `bulk/caption_styles.py` data-driven caption styles (presets/_default/caption_styles.json), title box + emoji overlays,
 graphics; title styles in presets/_default/text_styles.json; `bulk/fonts.py` installs the vendored font library (fonts/, ids in presets/_default/fonts.json, lookups `bulk/fontlib.py`); `framing/` router (classify, registry,
 methods/facecam_screen.py incl. zoom-to-focus with framing/focus.py: per-segment crops, render_bridge.segments_filter); `bulk/qa_output.py` output checks (incl. `ending`, `zoom`);
-`bulk/presets.py` legacy presets + owner feedback.
+`bulk/presets.py` legacy presets + owner feedback; `bulk/overlays.py`, `bulk/qa_registry.py`, `bulk/layouts.py` registries;
+`bulk/moments/` moment-first ingest; `bulk/util.py` shared helpers; `bulk/doctor.py`, `bulk/switches.py`.
 
 Extension points: new footage method -> `framing/methods/<type>.py` + `framing/registry.py METHODS`; new caption style ->
 `caption_styles.json` (campaign file for campaign-only styles); new graphic -> `bulk/caption_styles.py GRAPHICS` (+
@@ -71,8 +88,10 @@ has an on/off switch; table with override syntax in docs/CAMPAIGN_SPEC.md "On-sc
 (2026-12-23): 20 title styles, 22 caption styles, 42 OFL/Apache fonts; pick with title.style / captions.style / title.font /
 captions.font (docs/CAMPAIGN_SPEC.md "Fonts and text styles", previews docs/style_library/*.jpg). TJR: captions off by default.
 
-NOT built yet (reserved keys, listed in spec_unhonoured when switched on): proper framing methods for talking_head,
-podcast_multi (speaker switching), gameplay (HUD avoidance), irl, vertical, slides (all use the marked engine fallback);
+NOT built yet (reserved keys, listed in spec_unhonoured when switched on): rendering of the layouts full_frame,
+podcast_split, gaming_facecam, passthrough, sports_follow (geometry computed into framing.json, clip rendered with engine
+framing + REVIEW framing_fallback); slides and unmapped footage types use the marked engine fallback; HUD avoidance;
+moments -> render (candidates need a pack of the fetched windows first);
 per-shot spec by footage type inside one clip (render resolves facecam_screen); output aspects 1:1 / 16:9; watermark,
 CTA, intro hook card, music bed, spec control of sfx, peak punch-in; caption translation / language choice; spoken
 banned-word bleeping from the spec, required on-screen text, logo blur; LLM emoji tags beyond what the planner already
