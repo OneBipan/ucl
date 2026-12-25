@@ -111,6 +111,31 @@ class TestRender(unittest.TestCase):
         I = float(r.stderr.rsplit("I:", 1)[1].split("LUFS")[0])
         self.assertLess(abs(I - (-14.0)), 1.5, f"integrated loudness {I}")
 
+    def test_audio_follows_timestamps_on_a_skewed_source(self):
+        """Offline render-job sim 2026-12-25: a source whose audio packets hold more samples than their timestamps span made
+        the repo render's audio outlast the clip (+0.47 s on 28.3 s), late against the video, with the ending fade on the
+        wrong sound (output QA ending REVIEW). Each span is now laid on its timestamps (graph.A_SYNC)."""
+        p = os.path.join(TMP, "skew.mp4")
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=red:s=1920x1080:r=10:d=4", "-f", "lavfi", "-i",
+                        "sine=frequency=440:duration=4.4:sample_rate=48000", "-filter_complex", "[1:a]asetpts=N/SR/TB*0.94[a]",
+                        "-map", "0:v", "-map", "[a]", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-t", "4", p], check=True)
+        P = plan(); P["output"]["fps"] = 10
+        P["video"][0]["clips"] = [{"in": 0.2, "out": 1.6, "at": 0.0}, {"in": 1.8, "out": 3.4, "at": 1.4}]
+        P["audio"]["layers"][0]["clips"] = [dict(c) for c in P["video"][0]["clips"]]; P["duration"] = 3.0
+        P["sources"]["main"]["path"] = p
+        e = E.build(P, "skew.mp4", renderer="repo", ending={"enabled": True, "audio_fade_s": 0.12, "video_fade_s": 0.0})
+        self.assertEqual(E.validate(e), [])
+        out = os.path.join(TMP, "skew_out.mp4"); RR(e, out, threads=2)
+        wav = os.path.join(TMP, "skew_out.wav")
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", out, "-ac", "1", "-ar", "48000", "-c:a", "pcm_s16le", wav], check=True)
+        import array, math, wave
+        w = wave.open(wav); n = w.getnframes(); a = array.array("h", w.readframes(n))
+        self.assertAlmostEqual(n / 48000, 3.0, delta=0.06, msg=f"decoded audio {n / 48000:.3f} s for a 3.0 s clip")
+        tail = a[-int(0.03 * 48000):]; body = a[int(1.0 * 48000):int(1.5 * 48000)]
+        db = lambda x: 20 * math.log10(math.sqrt(sum(v * v for v in x) / len(x)) / 32768 + 1e-9)
+        self.assertLess(db(tail), db(body) - 12, f"ending fade not on the last samples: tail {db(tail):.1f} dB, body {db(body):.1f} dB")
+        self.assertIn(GR.A_SYNC, " ".join(GR.render_cmd(e, out, 2)[0]))
+
     def test_geometry_layouts_drawn(self):
         p = src(); W, H = 1920, 1080
         cases = {

@@ -77,6 +77,14 @@ def video_graph(edl, I, ass_path=None, ems=()):
     return f, fade
 
 
+# each source span's audio is laid on its own timestamps: a source whose audio packets carry more (or fewer) samples than
+# their timestamps span (overlapping / gapped packet times, seen in a cut segment of the sim source 2026-12-25: 19.06 s of
+# samples in an 18.54 s span) otherwise reaches the mux with extra samples: audio runs late against the video, the clip's
+# audio outlasts its duration and the ending fade lands on the wrong sound. async=1 pads / drops to the timestamps (a
+# clean source is unchanged: its samples already match).
+A_SYNC = "aresample=48000:async=1:first_pts=0"
+
+
 def audio_graph(edl, I):
     """-> (filter lines ending in [am] = the mixed, unmastered audio, D)."""
     A = edl["audio"]; D = float(edl["duration"]); src = edl["source"]["path"]; f = []
@@ -84,12 +92,12 @@ def audio_graph(edl, I):
     if not spans: raise ValueError("no audio spans (silent clips are not supported)")
     idx = [I.span(src, float(c["in"]), _len(c)) for c in spans]
     if contiguous(spans):
-        for k, i in enumerate(idx): f.append(f"[{i}:a]asetpts=PTS-STARTPTS[a{k}]")
+        for k, i in enumerate(idx): f.append(f"[{i}:a]asetpts=PTS-STARTPTS,{A_SYNC}[a{k}]")
         f.append("".join(f"[a{k}]" for k in range(len(idx))) + f"concat=n={len(idx)}:v=0:a=1,apad=whole_dur={D:.3f}[a0m]")
     else:
         for k, (i, c) in enumerate(zip(idx, spans)):
             ms = int(round(float(c["at"]) * 1000)); n = _len(c)
-            f.append(f"[{i}:a]asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,afade=t=in:d=0.01,"
+            f.append(f"[{i}:a]asetpts=PTS-STARTPTS,{A_SYNC},aformat=channel_layouts=stereo,afade=t=in:d=0.01,"
                      f"afade=t=out:st={max(0, n - 0.01):.3f}:d=0.01,adelay={ms}|{ms}[a{k}]")
         f.append("".join(f"[a{k}]" for k in range(len(idx))) + f"amix=inputs={len(idx)}:normalize=0:duration=longest,apad=whole_dur={D:.3f}[a0m]")
     cur = "a0m"
