@@ -845,7 +845,7 @@ jobs:
           json.dump(v, open(out, "w"), indent=1); print(json.dumps({k: v[k] for k in ("clip", "final", "engine", "output_qa", "reasons")}))
           PY
           { times > "$RUNNER_TEMP/cpu.t"; python3 "$GITHUB_WORKSPACE/bulk/cputime.py" add "$OUT/logs/cpu.txt" qa_output "$t0" "$RUNNER_TEMP/cpu.t" > /dev/null || true; }; echo "qa_output $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"; cat "$OUT/logs/times.txt"
-      - name: Public results (owner rule 2026-12-22) - verdict.json, PASS clip with audio, one still per REVIEW clip; nothing else
+      - name: Public results (owner rule 2026-12-22) - verdict.json, PASS clip with audio, stills of REVIEW and FAIL clips; nothing else
         if: always()
         env:
           FID: ${{ matrix.item.fid }}
@@ -871,9 +871,24 @@ jobs:
           python3 "$GITHUB_WORKSPACE/bulk/cputime.py" json "$OUT/logs/cpu.txt" > "$P/cpu_c$N.json" || true
           PUB=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['final'])" "$P/verdict_c$N.json")
           if [ "$PUB" = PASS ]; then cp "$mp4" "$P/${FID}_c$N.mp4"
-          elif [ "$PUB" = REVIEW ] && [ -s "$mp4" ]; then
-            D=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$mp4")
-            ffmpeg -v error -ss "$(python3 -c "print(float('${D:-0}' or 0)/2)")" -i "$mp4" -frames:v 1 -q:v 3 "$P/${FID}_c${N}_review.jpg" || true
+          elif { [ "$PUB" = REVIEW ] || [ "$PUB" = FAIL ]; } && [ -s "$mp4" ]; then
+            # one frame of the rendered clip at its middle (REVIEW and, since 2026-12-25, FAIL: run 51808525751 c2 / c3 had no still)
+            # + for FAIL one frame inside each failing span the engine reports (freeze / black), at most 3; frames only
+            D=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$mp4"); LOW=$(echo "$PUB" | tr 'A-Z' 'a-z')
+            ffmpeg -v error -ss "$(python3 -c "print(float('${D:-0}' or 0)/2)")" -i "$mp4" -frames:v 1 -q:v 3 "$P/${FID}_c${N}_${LOW}.jpg" || true
+            if [ "$PUB" = FAIL ]; then
+              for T in $(python3 -c "
+          import json,sys
+          v=json.load(open(sys.argv[1])); ts=[]
+          for c in v.get('engine_checks') or []:
+              ev=c.get('evidence') or {}
+              if c.get('status')!='FAIL' or not isinstance(ev,dict): continue
+              for x in (ev.get('frozen_fail') or [])+(ev.get('black_frames') or []):
+                  if isinstance(x,dict): ts.append(round((float(x.get('start',x.get('t',0)))+float(x.get('end',x.get('t',0))))/2,2))
+          print(' '.join(str(t) for t in ts[:3]))" "$P/verdict_c$N.json"); do
+                ffmpeg -v error -ss "$T" -i "$mp4" -frames:v 1 -q:v 3 "$P/${FID}_c${N}_fail_at_${T}s.jpg" || true
+              done
+            fi
           fi
           ls -la "$P" | awk 'NR>1{print $5, $9}'
       - uses: actions/upload-artifact@v4
