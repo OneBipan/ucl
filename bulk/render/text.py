@@ -183,7 +183,7 @@ def headline(g, M):
     return out
 
 
-TEXT_GRAPHICS = {"title_box", "quote_line", "number_pop", "headline"}
+TEXT_GRAPHICS = {"title_box", "quote_line", "number_pop", "headline", "text_item"}
 
 
 def header(M, W, H, basic=None):
@@ -228,9 +228,11 @@ def build_ass(edl, path, M=None, emoji_png=None, emoji_box=1.0):
             if cap.get("ucl_style") in CS.SPEC:
                 l, e = CS.draw(cap, D, hide, W, emoji_png); ev += l; ems += e; rep["drawn"].append("captions:" + cap["ucl_style"])
             elif cap.get("style") == "seam_highlight":
-                l, e = seam_highlight(cap, D, M, W, hide, emoji_png, emoji_box); ev += l; ems += e; rep["drawn"].append("captions:seam_highlight")
+                Wc = 2 * int(cap["xc"]) if cap.get("xc") is not None else W     # captions x position (custom): centre = Wc / 2
+                l, e = seam_highlight(cap, D, M, Wc, hide, emoji_png, emoji_box); ev += l; ems += e; rep["drawn"].append("captions:seam_highlight")
             else:
-                basic = cap; ev += seam_basic(cap, M, W); rep["drawn"].append("captions:seam_basic")
+                Wc = 2 * int(cap["xc"]) if cap.get("xc") is not None else W
+                basic = cap; ev += seam_basic(cap, M, Wc); rep["drawn"].append("captions:seam_basic")
     finally:
         CS._G_OVERRIDE.pop()
     if not ev: return None, ems, rep

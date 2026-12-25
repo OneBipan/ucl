@@ -351,3 +351,214 @@ def loop_pick(D, last_word, next_word, P, frame_at, step=1 / 15):
     return {"ok": ok, "end": best[1], "sim": round(best[0], 3),
             "why": (f"loop: end frame similarity {best[0]:.3f} at {best[1]} s" if ok else
                     f"loop: no end frame close to the first frame (best {best[0]:.3f} < {P['loop_min_sim']}); clean ending used")}
+
+
+# ------------------------------------------------------------------ snap (cuts.ending.snap, repo renderer, before render)
+SNAP_DEFAULTS = {"enabled": False, "start": True, "end": True, "max_move_s": 2.5, "quiet_db": 14.0}
+START_LEAD_S = 0.06          # the clip starts at least this long before its first word
+
+
+def snap_params(spec):
+    p = dict(SNAP_DEFAULTS); p.update((((spec or {}).get("cuts") or {}).get("ending") or {}).get("snap") or {}); return p
+
+
+def audio_env(path, a, b, rate=100):
+    """Source audio a..b s -> (t0, [dBFS per 1/rate s]) or None (ffmpeg / file missing). Stdlib (array of int16)."""
+    import array, math, subprocess
+    if not path or not os.path.exists(path) or b <= a: return None
+    r = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{max(0.0, a):.3f}", "-t", f"{b - max(0.0, a):.3f}", "-i", path, "-vn", "-ac", "1",
+                        "-ar", "16000", "-f", "s16le", "-"], capture_output=True)
+    if r.returncode or len(r.stdout) < 3200: return None
+    x = array.array("h"); x.frombytes(r.stdout[: len(r.stdout) // 2 * 2]); n = 16000 // rate; out = []
+    for k in range(0, len(x) - n + 1, n):
+        s = sum(v * v for v in x[k:k + n]) / n
+        out.append(round(10 * math.log10(s / (32768.0 ** 2) + 1e-12), 1))
+    return max(0.0, a), out
+
+
+def _level(env, t0, t1):
+    if not env: return None
+    a, v = env; i, j = int((t0 - a) * 100), int((t1 - a) * 100) + 1
+    seg = v[max(0, i):max(0, j)]
+    return max(seg) if seg else None
+
+
+def _speech_db(env):
+    if not env: return None
+    v = sorted(env[1]); return v[int(len(v) * 0.8)] if v else None
+
+
+def _src_dur(path):
+    import subprocess
+    try:
+        r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path], capture_output=True, text=True)
+        return float(r.stdout.strip())
+    except Exception: return None
+
+
+def end_problems(ws, cut, P):
+    """-> list of reasons the clip end at source time `cut` is not clean (the ending QA rules, word-based)."""
+    last = [w for w in ws if w["e"] <= cut + 0.02]; nxt = [w for w in ws if w["s"] >= cut - 0.02 and w["e"] > cut + 0.02]
+    why = []
+    if any(w["s"] + 0.02 < cut < w["e"] - 0.02 for w in ws): why.append("cut inside a word")
+    if last and cut - last[-1]["e"] < P["min_tail_s"] - 0.005: why.append(f"tail {cut - last[-1]['e']:.2f} s < min_tail_s")
+    if nxt and nxt[0]["s"] - cut < P["guard_s"] - 0.005: why.append(f"next word {nxt[0]['s'] - cut:.2f} s after the cut < guard_s")
+    return why
+
+
+def snap_end_cut(ws, cut, P, SP, lex, env=None, lo=None, hi=None):
+    """Nearest clean end (source clock) for a cut that breaks the ending rules: a word gap that holds min_tail_s + guard_s
+    after the last word, inside [lo, hi] and within max_move_s, quiet in the audio when measured (quiet_db below speech);
+    sentence ends (punctuation / pause, not dangling) first, then distance. -> (new cut, row) or (None, row)."""
+    sp_db = _speech_db(env); row = {"old": round(cut, 3), "problems": end_problems(ws, cut, P), "cands": 0}
+    lo = cut - SP["max_move_s"] if lo is None else max(lo, cut - SP["max_move_s"]); hi = cut + SP["max_move_s"] if hi is None else min(hi, cut + SP["max_move_s"])
+    C = []
+    for i, w in enumerate(ws):
+        nx = ws[i + 1]["s"] if i + 1 < len(ws) else w["e"] + 10.0
+        a, b = w["e"] + P["min_tail_s"] + 0.01, nx - P["guard_s"] - 0.01
+        if b < a or b < lo or a > hi: continue
+        a, b = max(a, lo), min(b, hi)
+        c = min(b, w["e"] + max(P["min_tail_s"] + 0.01, min(P["tail_s"], (nx - w["e"]) / 2)))
+        c = max(a, min(b, c))
+        if env:                                            # the quietest 10 ms in the allowed range, then the check
+            best = None; t = a
+            while t <= b + 1e-6:
+                lv = _level(env, t - 0.02, t + 0.02)
+                if lv is not None and (best is None or lv < best[0] - 0.5): best = (lv, t)
+                t += 0.01
+            if best: c = round(best[1], 3)
+            lv = _level(env, c - 0.03, c + 0.03)
+            if sp_db is not None and lv is not None and lv > sp_db - SP["quiet_db"]: continue
+        complete = (bool(END_PUNCT.search(w["w"].strip())) or nx - w["e"] >= P["sentence_gap_s"]) and not dangling(ws, i, lex)
+        C.append({"cut": round(c, 3), "complete": complete, "dist": abs(c - cut), "word_end": w["e"], "gap": round(nx - w["e"], 3)})
+    row["cands"] = len(C)
+    if not C: row["why"] = "no clean pause within max_move_s"; return None, row
+    pick = min(C, key=lambda x: (not x["complete"], x["dist"]))
+    row.update(new=pick["cut"], complete=pick["complete"], moved=round(pick["cut"] - cut, 3), gap=pick["gap"])
+    return pick["cut"], row
+
+
+def snap_start_cut(ws, s0, P, SP, env=None, lo=0.0, hi=None):
+    """Nearest clean start (source clock): the previous word ends >= guard_s before it (no bleed in), it is in a pause
+    (no word straddles it), the first word starts >= START_LEAD_S after it; sentence starts first. -> (cut, row)."""
+    def bad(s):
+        why = []
+        if any(w["s"] + 0.02 < s < w["e"] - 0.02 for w in ws): why.append("start inside a word")
+        prev = [w for w in ws if w["e"] <= s + 0.02]
+        if prev and s - prev[-1]["e"] < P["guard_s"] - 0.005: why.append("previous word bleeds in")
+        return why
+    row = {"old": round(s0, 3), "problems": bad(s0)}
+    if not row["problems"]: return None, row
+    hi = s0 + SP["max_move_s"] if hi is None else min(hi, s0 + SP["max_move_s"]); lo = max(lo, s0 - SP["max_move_s"]); sp_db = _speech_db(env); C = []
+    for i, w in enumerate(ws):
+        pe = ws[i - 1]["e"] if i else w["s"] - 10.0
+        a, b = pe + P["guard_s"] + 0.01, w["s"] - START_LEAD_S
+        if b < a or b < lo or a > hi: continue
+        a, b = max(a, lo), min(b, hi); c = b
+        if env:
+            lv = _level(env, c - 0.03, c + 0.03)
+            if sp_db is not None and lv is not None and lv > sp_db - SP["quiet_db"]: continue
+        sent = i == 0 or bool(END_PUNCT.search(ws[i - 1]["w"].strip())) or w["s"] - pe >= P["sentence_gap_s"]
+        C.append({"cut": round(c, 3), "sentence": sent, "dist": abs(c - s0)})
+    if not C: row["why"] = "no clean pause within max_move_s"; return None, row
+    pick = min(C, key=lambda x: (not x["sentence"], x["dist"]))
+    row.update(new=pick["cut"], moved=round(pick["cut"] - s0, 3), sentence=pick["sentence"]); return pick["cut"], row
+
+
+def extend_plan_end(plan, d):
+    """Lengthen the plan's end by d s (output clock) when its last clip can show more source: video / audio last clip,
+    duration, last beat, whole-clip graphics, the last window segment. Never used with captions (their words would be
+    missing). -> d applied."""
+    D = float(plan.get("duration") or 0)
+    if d <= 0: return 0.0
+    for L in (plan.get("video") or [])[:1] + [A for A in (plan.get("audio") or {}).get("layers") or []]:
+        cl = L.get("clips") or []
+        if not cl: continue
+        last = max(cl, key=lambda c: float(c["at"])); last["out"] = round(float(last["out"]) + d, 3)
+    for L in plan.get("video") or []:
+        win = (((L.get("layout") or {}).get("panel") or {}).get("win") or {})
+        if win.get("segs_out"): win["segs_out"][-1]["t1"] = round(float(win["segs_out"][-1]["t1"]) + d, 3)
+    bs = (plan.get("director") or {}).get("beats") or []
+    if bs: b = max(bs, key=lambda x: x.get("at") or 0); b["e"] = round(b["e"] + d, 3)
+    for g in plan.get("graphics") or []:
+        if g.get("t1") is not None and abs(float(g["t1"]) - D) < 0.05: g["t1"] = round(D + d, 3)
+    plan["duration"] = round(D + d, 3)
+    return round(d, 3)
+
+
+def shift_plan_start(plan, d):
+    """Move the clip start by d s of source (d > 0 trims the opening, d < 0 shows d s more before it, when the first clip's
+    source has them). Every output-clock time shifts by -d: clips, beats, graphics, caption words, sfx, mutes / bleeps,
+    window segments and keys, cam keys. -> d applied (0 when impossible)."""
+    V = plan.get("video") or []
+    if not V or not V[0].get("clips"): return 0.0
+    first = min(V[0]["clips"], key=lambda c: float(c["at"]))
+    n = float(first["out"]) - float(first["in"])
+    if d >= n - 0.3 or float(first["in"]) + d < 0: return 0.0
+    sh = lambda t: round(max(0.0, float(t) - d), 3)
+    for L in V[:1] + [A for A in (plan.get("audio") or {}).get("layers") or []]:
+        for c in L.get("clips") or []:
+            if abs(float(c["at"]) - float(first["at"])) < 1e-6 and abs(float(c["in"]) - float(first["in"])) < 1e-6: c["in"] = round(float(c["in"]) + d, 3)
+            else: c["at"] = sh(c["at"])
+    for L in V:
+        lay = L.get("layout") or {}; pn = lay.get("panel") or {}; win = pn.get("win") or {}
+        if win.get("segs_out"):
+            for k, g in enumerate(win["segs_out"]):
+                g["t0"] = 0.0 if k == 0 else sh(g["t0"]); g["t1"] = sh(g["t1"])
+                g["keys"] = [[sh(t), x, y] for t, x, y in g.get("keys") or []]
+                if g["keys"]: g["keys"][0][0] = g["t0"]
+            win["segs_out"] = [g for g in win["segs_out"] if g["t1"] > g["t0"] + 1e-3] or win["segs_out"][-1:]
+        if pn.get("keys"): pn["keys"] = [[sh(t), x, y] for t, x, y in pn["keys"]]
+        cam = lay.get("cam") or {}
+        if cam.get("cam_keys"): cam["cam_keys"] = [[sh(t), x, y] for t, x, y in cam["cam_keys"]]
+    bs = (plan.get("director") or {}).get("beats") or []
+    for b in bs:
+        if abs(float(b.get("at") or 0) - float(first["at"])) < 1e-6: b["s"] = round(b["s"] + d, 3)
+        else: b["at"] = sh(b.get("at") or 0)
+    D = float(plan.get("duration") or 0)
+    for g in plan.get("graphics") or []:
+        if "t0" in g: g["t0"] = sh(g["t0"])
+        if g.get("t1") is not None: g["t1"] = sh(g["t1"]) if abs(float(g["t1"]) - D) > 0.05 else round(D - d, 3)
+    cap = plan.get("captions")
+    if cap and cap.get("words"):
+        cap["words"] = [dict(w, s=sh(w["s"]), e=sh(w["e"])) for w in cap["words"] if isinstance(w, dict) and float(w["e"]) - d > 0.02]
+    au = plan.get("audio") or {}
+    au["sfx"] = [dict(x, t=sh(x["t"])) for x in au.get("sfx") or [] if float(x.get("t", 0)) - d >= 0]
+    for k in ("bleeps", "mutes"):
+        if au.get(k): au[k] = [[sh(a), sh(b)] for a, b in au[k] if float(b) - d > 0]
+    plan["duration"] = round(D - d, 3)
+    return round(d, 3)
+
+
+def snap_plan(plan, words, spec, src_path=None):
+    """cuts.ending.snap on one plan before render (render_bridge, render.engine=repo): end then start moved to clean pauses
+    when the word / audio rules say they are not. Words = the clip's local words (same clock as the beats). -> report
+    (times, classes; no text)."""
+    P = params(spec); SP = snap_params(spec); rep = {"enabled": bool(SP.get("enabled") and P.get("enabled"))}
+    if not rep["enabled"] or not words: rep["why"] = "off" if not rep["enabled"] else "no words"; return rep
+    beats = (plan.get("director") or {}).get("beats") or []
+    if not beats: rep["why"] = "no beats"; return rep
+    ws = sorted(words, key=lambda w: w["s"]); lex = lexicon((spec or {}).get("campaign") or "_default")
+    caps = bool((plan.get("captions") or {}).get("words"))
+    if SP.get("end", True):
+        b = max(beats, key=lambda x: x.get("at") or 0); cut = float(b["e"])
+        if end_problems(ws, cut, P):
+            sd = _src_dur(src_path) if src_path else None
+            room = 0.0 if caps or sd is None else max(0.0, sd - 0.05 - (float(b["e"]) + 0.0))
+            env = audio_env(src_path, cut - SP["max_move_s"] - 0.3, cut + room + 0.3) if src_path else None
+            ml = float(((spec or {}).get("cuts") or {}).get("min_len", 0)); D = float(plan.get("duration") or 0)
+            lo = max(float(b["s"]) + 1.0, cut - max(0.0, D - ml))            # never shorter than cuts.min_len
+            new, row = snap_end_cut(ws, cut, P, SP, lex, env, lo=lo, hi=cut + room)
+            row["audio"] = bool(env)
+            if new is not None and new < cut - 1e-3: row["applied_s"] = -shrink_plan_end(plan, round(float(plan["duration"]) - (cut - new), 3))
+            elif new is not None and new > cut + 1e-3: row["applied_s"] = extend_plan_end(plan, round(new - cut, 3))
+            rep["end"] = row
+        else: rep["end"] = {"old": round(cut, 3), "problems": [], "why": "clean"}
+    if SP.get("start", True):
+        b = min(beats, key=lambda x: x.get("at") or 0); s0 = float(b["s"])
+        env = audio_env(src_path, s0 - SP["max_move_s"] - 0.3, s0 + SP["max_move_s"] + 0.3) if src_path else None
+        ml = float(((spec or {}).get("cuts") or {}).get("min_len", 0)); D = float(plan.get("duration") or 0)
+        new, row = snap_start_cut(ws, s0, P, SP, env, lo=0.0, hi=min(float(b["e"]) - 1.0, s0 + max(0.0, D - ml)))
+        if new is not None and abs(new - s0) > 1e-3: row["applied_s"] = shift_plan_start(plan, round(new - s0, 3))
+        rep["start"] = row
+    return rep

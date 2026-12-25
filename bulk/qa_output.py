@@ -381,6 +381,46 @@ def centre_frame(p, thr=22, line_thr=4, bridge_px=24, min_share=0.01, flat_min=0
             "lines": outside_lines, "foreign": foreign}
 
 
+def is_chart(p, min_lines=4, min_labels=8):
+    """A price chart, not a page (run 51808525751 c5: a TradingView chart on a white background read as a page; its cursor
+    / crosshair lines were taken for dividers and the chart's own left part for a 'sidebar sliver'). True only when BOTH:
+      - >= min_lines thin (<= 5 px) horizontal lines run across >= 60 % of the panel and end at the same x (+-12 px):
+        price levels / grid lines stopping at the price axis; and
+      - right of that x (the next 36 px) a strip of >= min_labels short label rows at a regular pitch (70 % of the gaps within
+        +-25 % of the median, median 14..70 px): the axis labels.
+    A page's separators end at the column edge with no labelled axis behind them, so pages keep being measured."""
+    import numpy as np
+    Hh, Ww = p.shape
+    hist = np.bincount((p[::2, ::2].astype(np.int32) // 4).ravel(), minlength=64); bg = float(hist.argmax() * 4 + 2)
+    d = np.abs(p - bg); ink = d > 4
+    full = ink.mean(axis=1) > 0.6; ends = []
+    i = 0
+    while i < Hh:
+        if not full[i]: i += 1; continue
+        j = i
+        while j < Hh and full[j]: j += 1
+        if j - i <= 5:
+            r = ink[i:j].any(axis=0)
+            gaps = np.where(~r[int(0.3 * Ww):])[0]          # the line's right end: its first break after 30 % of the width
+            ends.append(int(0.3 * Ww) + int(gaps[0]) if gaps.size else Ww)
+        i = j
+    if len(ends) < min_lines: return False
+    xe = int(np.median(ends))
+    if sum(1 for e in ends if abs(e - xe) <= 12) < 0.6 * len(ends) or xe > Ww - 20: return False
+    strip = d[:, xe + 2:min(Ww, xe + 38)] > 40               # the labels start at the axis line (a sidebar may follow)
+    if strip.shape[1] < 16: return False
+    rows = strip.mean(axis=1) > 0.05; cen = []; i = 0
+    while i < Hh:
+        if not rows[i]: i += 1; continue
+        j = i
+        while j < Hh and rows[j]: j += 1
+        if 3 <= j - i <= 24: cen.append((i + j) / 2.0)
+        i = j
+    if len(cen) < min_labels: return False
+    gp = np.diff(cen); med = float(np.median(gp))
+    return 14 <= med <= 70 and float((np.abs(gp - med) <= 0.25 * med).mean()) >= 0.7
+
+
 def content_centered(F, seam, P=None, rec=None, mask_rows=()):
     """Owner 2026-12-23 (run 51380791886 c6): the lower panel's content must be centred with equal margins, nothing beyond
     the margin (no sidebar, no divider, no empty page), nothing touching an edge. Per sampled frame (centre_frame), on
@@ -390,7 +430,8 @@ def content_centered(F, seam, P=None, rec=None, mask_rows=()):
       - a page line (divider / card border) between the content and a side, within CENTER_EDGE_ZONE of it -> 'divider'
       - other content between the main content and a side within CENTER_EDGE_ZONE of it (a sidebar sliver, a
         neighbour column) -> 'sliver'
-    Frames whose lower panel is no page (full-screen video, fit-inside blurred fill, chart) are skipped. REVIEW when
+    Frames whose lower panel is no page (full-screen video, fit-inside blurred fill, a dark chart: flat background share;
+    a light price chart: is_chart) are skipped. REVIEW when
     >= 2 checked frames (or every checked frame, when fewer than 2) show an issue; SKIPPED with why when no frame is a page.
     Vertical margins are not measured (a page column runs on above / below the crop by design)."""
     import numpy as np
@@ -406,6 +447,7 @@ def content_centered(F, seam, P=None, rec=None, mask_rows=()):
         if p.shape[0] < 100: continue
         m = centre_frame(p)
         if m is None: per.append({"t": t, "page": False}); continue
+        if is_chart(p): per.append({"t": t, "page": False, "chart": True}); continue      # a light price chart: no page to centre
         checked += 1; Ww = p.shape[1]; zone = CENTER_EDGE_ZONE * Ww; tol = max(CENTER_TOL_PX, CENTER_TOL_FRAC * Ww)
         issues = []
         if abs(m["left"] - m["right"]) > tol: issues.append(f"off-centre: margins {m['left']} / {m['right']} px (tol {tol:.0f})")
@@ -593,8 +635,10 @@ def zoom_check(P, spec):
 
 
 def text_placement(fr, clip_name):
-    """Placement report of this clip (framing.json spec_applied, bulk/spec_apply.py): captions or title over a face or the
-    focus target, or the title over the captions -> REVIEW (evidence: level, band, kinds covered)."""
+    """Placement report of this clip (framing.json spec_applied, bulk/spec_apply.py; for repo-rendered clips with text
+    auto-avoid / another output format, the positions bulk/render resolved and measured): captions or title over a face
+    or the focus target, over page / tweet text or a chart (page_text: only measured by the repo renderer's probe), owner
+    text items over any of these, or the title over the captions -> REVIEW (evidence: level, band, kinds covered)."""
     rep = next((r for r in (fr.get("spec_applied") or []) if r.get("clip") == clip_name), None)
     if not rep: return c("text_placement", "SKIPPED", why="no placement report for this clip (no spec / not rendered by the bridge)")
     pl = rep.get("placement") or {}; issues = []; ev = {}
@@ -602,9 +646,14 @@ def text_placement(fr, clip_name):
         r = pl.get(k) or {}
         if not r: continue
         ev[k] = {"level": r.get("level"), "mode": r.get("mode"), "band": r.get("band"), "over": r.get("over")}
-        hard = [o for o in (r.get("over") or []) if o.startswith("face") or o == "focus"]
+        if r.get("moved_px") is not None: ev[k].update(requested=r.get("requested"), moved_px=r.get("moved_px"), busy=r.get("busy"))
+        hard = [o for o in (r.get("over") or []) if o.startswith("face") or o in ("focus", "page_text")]
         if hard: issues.append(f"{k} over {', '.join(hard)}")
         if k == "title" and "extra" in (r.get("over") or []): issues.append("title over the captions")
+    for r in pl.get("items_resolved") or pl.get("items") or []:
+        hard = [o for o in (r.get("over") or []) if o.startswith("face") or o in ("focus", "page_text")]
+        ev.setdefault("items", []).append({"item": r.get("item"), "band": r.get("band"), "over": r.get("over")})
+        if hard: issues.append(f"text item {r.get('item')} over {', '.join(hard)}")
     return c("text_placement", "REVIEW" if issues else "PASS", issues=issues, **ev)
 
 
@@ -618,6 +667,8 @@ def title_text(P, words, meta, spec, screen_txt=""):
         elif spec and (not T.get("enabled", True) or T.get("text_source") == "none"): why = "title.enabled=false (spec)"
         else: why = "no title drawn (title gate found no passing title, or the planner gave none)"
         return c("title_text", "SKIPPED", why=why + "; not applicable")
+    if tg.get("owner_text"):            # the owner wrote it (title.text_source fixed / per-clip text): the gate judges automatic titles
+        return c("title_text", "SKIPPED", title=tg.get("text"), why="owner-written title (title.text_source fixed / per-clip text): not an automatic hook title; not judged")
     beats = (P.get("director") or {}).get("beats") or []
     said = " ".join(w["w"] for b in beats for w in words if b["s"] - 0.05 <= w["s"] and w["e"] <= b["e"] + 0.05)
     if not said: said = " ".join(str(w.get("w", "")) for w in ((P.get("captions") or {}).get("words") or []) if isinstance(w, dict))
@@ -754,7 +805,7 @@ def _module():
     return {"file": f, "sha256_12": hashlib.sha256(open(f, "rb").read()).hexdigest()[:12], "version": QA_VERSION}
 
 
-QA_VERSION = "qa_output 2026-12-24 EDL hooks (caption_layer edl cues, caption_ocr, intentional freezes) + 2026-12-23d ending (cuts.ending: sentence, tail, bleed, fade) + edge_band + window_edges output clock + content_centered"
+QA_VERSION = "qa_output 2026-12-25 text_placement page_text + output_format + light-chart skip in content_centered + owner title SKIPPED; 2026-12-24 EDL hooks (caption_layer edl cues, caption_ocr, intentional freezes) + 2026-12-23d ending (cuts.ending: sentence, tail, bleed, fade) + edge_band + window_edges output clock + content_centered"
 MODULE = _module()
 
 
@@ -873,6 +924,10 @@ def main(a):
     if edl and edl.get("renderer") == "repo" and (edl.get("captions") or {}).get("enabled"):
         try: checks.append(caption_ocr(mp4, edl))
         except Exception as ex: checks.append(c("caption_ocr", "REVIEW", error=f"{type(ex).__name__}: {ex}"))
+    if edl and edl.get("renderer") == "repo" and ((edl.get("canvas") or {}).get("w"), (edl.get("canvas") or {}).get("h")) != (1080, 1920):
+        cv = edl["canvas"]
+        checks.append(c("output_format", "REVIEW", format=cv.get("format"), canvas=[cv.get("w"), cv.get("h")],
+                        why="output format other than 9:16: the panel / seam geometry these checks measure is the 9:16 one; a look is needed"))
     advisory = apply_policy(checks, spec)
     overall = max((x["status"] for x in checks), key=lambda s: RANK.get(s, 1)) if checks else "REVIEW"
     if F:

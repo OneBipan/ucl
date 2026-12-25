@@ -32,12 +32,15 @@ FOOTAGE_TYPES = ("facecam_screen", "talking_head", "podcast_multi", "gameplay", 
 LOCKED_REQUIRED = QR.LOCKED_REQUIRED     # never advisory (compliance / hard faults); one list: bulk/qa_registry.py
 
 CHOICES = {
-    "output.aspect": ("9:16", "1:1", "16:9"),
+    "output.aspect": ("9:16", "16:9", "1:1", "4:5"),
     "captions.case": ("style", "upper", "lower", "sentence", "asis"),
-    "captions.position": ("auto", "seam", "bottom", "top"),
+    "captions.position": ("auto", "seam", "top", "upper_third", "center", "lower_third", "bottom", "custom"),
+    "captions.mode": ("style", "word_highlight", "phrase", "plain"),
+    "title.position": ("auto", "top", "upper_third", "center", "lower_third", "bottom", "custom"),
+    "output.facecam_screen_by_format.*": ("stack", "full_source"),
     "captions.emoji.source": ("keywords", "llm_tag", "none"),
     "captions.animation": ("style", "none", "pop", "bounce", "fade", "karaoke"),
-    "title.text_source": ("hook", "none"),
+    "title.text_source": ("hook", "auto", "fixed", "none"),
     "title.case": ("style", "as_is", "upper", "lower", "sentence", "title"),
     "title.weight": ("style", "regular", "medium", "semibold", "bold", "extrabold", "black"),
     "captions.weight": ("style", "regular", "medium", "semibold", "bold", "extrabold", "black"),
@@ -79,7 +82,13 @@ RANGES = {
     "title.rules.min_score": (-20, 50), "title.rules.support_min": (0, 1),
     "number_pop.hold_s": (0.3, 10), "quote_line.max_words": (1, 20), "watermark.opacity": (0, 1), "hashtags.max": (0, 30),
     "music.volume_db": (-60, 0),
-    "framing.zoom.max": (1.0, 3.0), "framing.zoom.min": (1.0, 3.0), "framing.zoom.margin_px": (0, 200),
+    "framing.zoom.max": (1.0, 3.0), "framing.zoom.min": (1.0, 3.0), "framing.zoom.margin_px": (0, 200), "framing.zoom.min_fit": (0.5, 1.0),
+    "captions.x_pct": (0, 100), "captions.y_pct": (0, 100), "captions.max_lines": (1, 3), "captions.max_words": (0, 12),
+    "title.x_pct": (0, 100), "title.y_pct": (0, 100), "output.cam_max_share": (0.15, 0.7),
+    "text.margin_pct": (0, 20), "text.avoid.probe_frames": (2, 24), "text.avoid.busy_max": (0.0, 0.6), "text.avoid.step_px": (2, 64),
+    "render.static_motion.zoom": (1.005, 1.2), "render.static_motion.speed_px_s": (4, 80), "render.static_motion.min_static_s": (0.3, 5),
+    "render.static_motion.diff_max": (0.05, 2),
+    "cuts.ending.snap.max_move_s": (0.1, 6), "cuts.ending.snap.quiet_db": (3, 40),
     "framing.header_max_px": (0, 600), "framing.header_pad_px": (0, 400),
     "framing.focus.page_wide_frac": (0.3, 1.0), "framing.focus.image_max_frac": (0.2, 1.0), "framing.focus.margin_frac": (0, 0.3),
     "framing.focus.header_px": (0, 400), "framing.focus.header_min_px": (0, 400), "framing.focus.header_max_px": (0, 400),
@@ -103,7 +112,8 @@ RANGES = {
     "render.fx.grade.saturation": (0, 3), "render.fx.grade.gamma": (0.3, 3), "render.sfx.gain_db": (-40, 6),
 }
 WILD_RANGES = ((re.compile(r"moments\.signals\.[a-z_]+\.weight"), (0, 5)),)
-OPEN = ("compliance", "discovery.extra_cues", "platform.safe_zones", "platform.length_targets", "qa.checks", "framing.layout_for")
+OPEN = ("compliance", "discovery.extra_cues", "platform.safe_zones", "platform.length_targets", "qa.checks", "framing.layout_for",
+        "text.clips", "text.positions")      # text.*: checked by bulk/textspec.py validate()
 # keys the renderer cannot do yet: enabled -> listed in spec_unhonoured (never silently pretended)
 NOT_IMPLEMENTED = OV.not_implemented()          # bulk/overlays.py (one list)
 
@@ -204,6 +214,8 @@ def check_layer(layer, schema, where, path="", errors=None):
             lo, hi = rg
             if not lo <= v <= hi: errors.append(f"{where}: {p} = {v} out of range [{lo}, {hi}]")
         if p in CHOICES and v not in CHOICES[p]: errors.append(f"{where}: {p} = {v!r}: must be one of {CHOICES[p]}")
+        wc = (path + ".*") if path else None
+        if wc in CHOICES and wc != "qa.checks.*" and v not in CHOICES[wc]: errors.append(f"{where}: {p} = {v!r}: must be one of {CHOICES[wc]}")
         if kv == "list":
             ch = CHOICES.get(p + "[]")
             for x in v:
@@ -269,6 +281,8 @@ def check_resolved(S):
     for k, v in (S.get("qa", {}).get("checks") or {}).items():
         if k in LOCKED_REQUIRED and v != "required": e.append(f"qa.checks.{k} must stay 'required' (compliance / hard fault; cannot be advisory)")
     e += check_layouts(S) + check_moments(S)
+    from . import textspec as TS
+    e += TS.validate(S)
     return e
 
 
@@ -510,7 +524,8 @@ def sha(S): return (S.get("_meta") or {}).get("sha256") or hashlib.sha256(json.d
 def not_implemented_enabled(S):
     """Reserved keys switched on in this spec -> ['watermark.enabled: watermark not built', ...]."""
     out = [f"{k}: {why}" for k, why in NOT_IMPLEMENTED.items() if get(S, k) is True]
-    if get(S, "output.aspect") not in (None, "9:16"): out.append(f"output.aspect {get(S, 'output.aspect')}: only 9:16 is rendered")
+    if get(S, "output.aspect") not in (None, "9:16") and (get(S, "render.engine") or "engine") != "repo":
+        out.append(f"output.aspect {get(S, 'output.aspect')}: the engine renders 9:16 only (render.engine=repo draws 16:9 / 1:1 / 4:5)")
     if (get(S, "language.translate_to") or ""): out.append("language.translate_to: translation not built")
     if (get(S, "compliance.banned_words_spoken") or []): out.append("compliance.banned_words_spoken: not enforced at render (discovery banned_patterns are)")
     if (get(S, "compliance.required_text") or []): out.append("compliance.required_text: not drawn yet")

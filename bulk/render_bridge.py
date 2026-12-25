@@ -50,6 +50,8 @@ def fit_tail(src, out, w, h, pw, ph, fit):
     letterbox bars, no flat pad rows). -> filter lines ending in [out]."""
     s_ = float(fit["s"]); fw, fh = max(2, int(round(w * s_)) // 2 * 2), max(2, int(round(h * s_)) // 2 * 2)
     fw, fh = min(fw, pw), min(fh, ph)
+    if fit.get("fill") == "page":         # a page / chart shown whole (framing.zoom.min_fit): the page colour around it, no band
+        return [f"[{src}]scale={fw}:{fh}:flags=lanczos,pad={pw}:{ph}:({pw}-{fw})/2:({ph}-{fh})/2:color={_fill_hex(fit.get('color') or [255, 255, 255])},setsar=1[{out}]"]
     return [f"[{src}]split[{out}fa][{out}fb]",
             f"[{out}fa]scale={pw}:{ph}:force_original_aspect_ratio=increase:flags=bilinear,crop={pw}:{ph},boxblur=24:2,eq=brightness=-0.06:saturation=0.9[{out}bg]",
             f"[{out}fb]scale={fw}:{fh}:flags=lanczos[{out}fg]",
@@ -200,6 +202,29 @@ def FR_simplify(keys, tol=2):
     out.append(keys[-1]); return out
 
 
+BORDER_MAX_PX, BORDER_STD = 24, 4.0
+
+
+def frame_border(grays, max_px=BORDER_MAX_PX, std_max=BORDER_STD, share=0.8):
+    """Source border at each frame edge from the sampled stills (grey arrays): the leading lines that are uniform (std <
+    std_max) in >= share of the stills, at most max_px, followed by a line with picture in it. -> {top, bottom, left,
+    right} (px, only sides > 0) or {}. A wide flat area (sky, a dark scene) runs past max_px and is no border."""
+    import numpy as np
+    if not grays: return {}
+    out = {}
+    for side in ("top", "bottom", "left", "right"):
+        ns = []
+        for g in grays:
+            a = g.astype(np.float32)
+            lines = {"top": a, "bottom": a[::-1], "left": a.T, "right": a.T[::-1]}[side]
+            n = 0
+            while n <= max_px and n < lines.shape[0] and float(lines[n].std()) < std_max: n += 1
+            ns.append(n)
+        ns.sort(); n = ns[int(len(ns) * (1 - share))] if len(ns) > 1 else ns[0]
+        if 0 < n <= max_px and sum(1 for x in ns if x >= n) >= share * len(ns): out[side] = int(n)
+    return out
+
+
 def regions_for(stills):
     """-> {still_path: [Box]} from ScreenParser, or {} when it is not installed (router then works from faces only)."""
     from framing.interface import Box
@@ -250,6 +275,9 @@ def install(eng, preset, spec=None):
     from framing.run import window_at
     fp = (preset or {}).get("framing") or {}
     cfg = (spec or {}).get("framing")                   # spec framing section -> facecam_screen (zoom, header, follow, cam)
+    if cfg and STATE.get("render_engine") != "repo" and float(((cfg.get("zoom") or {}).get("min_fit", 1.0))) < 1.0:
+        import copy                                     # framing.zoom.min_fit is a repo-renderer switch: the engine path keeps zoom.min
+        cfg = copy.deepcopy(cfg); cfg["zoom"]["min_fit"] = 1.0
     FS.PAN_PX_S = fp.get("pan_px_s", FS.PAN_PX_S); FS.HOLD_PX = fp.get("hold_px", FS.HOLD_PX); FS.MAX_CAM_FRAC = fp.get("max_cam_frac", FS.MAX_CAM_FRAC)
     orig_detect, orig_window, orig_follow, orig_split = FR.detect, FR.window, FR.follow_keys, layouts.split
 
@@ -310,6 +338,11 @@ def install(eng, preset, spec=None):
                         for t, p, _ in stills for b in regs.get(p, [])
                         if (b.label in ("Image", "Video") and b.w < 0.6 * sw) or b.label == "Window"]
         rec["faces"] = face_rec[:200]                   # live faces per still (source px): text placement keeps clear of them
+        if STATE.get("render_engine") == "repo":        # uniform rows / columns at the frame edge (a source border): the repo
+            try:                                        # renderer's whole-frame layouts cut them off (run 51808525751 c1 top band)
+                b_ = frame_border([cv2.cvtColor(im, cv2.COLOR_BGR2GRAY) for _, _, im in stills])
+                if b_: rec["src_border"] = b_
+            except Exception as ex: STATE.setdefault("errors", []).append(f"frame_border: {type(ex).__name__}: {ex}"[:200])
         STATE["framing"].append(rec)
         good = [(s, r) for s, r in shots if r.method == "facecam_screen" and r.cam is not None and r.window]
         if not good:
@@ -479,9 +512,15 @@ def ending_prepare(plan, out, S):
     (times only) that the build_ffmpeg wrapper completes with the filters it added; framing.json spec_applied[].ending."""
     from bulk import endings as EN
     cfg = dict(STATE["ending_cfg"]); P = EN.params(S)
-    words = _local_words(out, plan); D = float(plan.get("duration") or 0)
+    words = _local_words(out, plan)
+    snap = None
+    if STATE.get("render_engine") == "repo" and EN.snap_params(S).get("enabled"):   # cuts.ending.snap: repo renderer only
+        try: snap = EN.snap_plan(plan, words, S, ((plan.get("sources") or {}).get("main") or {}).get("path"))
+        except Exception as ex: snap = {"enabled": True, "error": f"{type(ex).__name__}: {ex}"[:300]}
+    D = float(plan.get("duration") or 0)
     lw, nx = EN.last_word_out(plan, words)
     rep = dict(cfg, applied=False, words=len(words), D_planned=round(D, 3), last_word_out=lw, next_word_out=nx, notes=[])
+    if snap is not None: rep["snap"] = snap
     if nx is not None and D > nx - P["guard_s"] and (lw is None or nx - P["guard_s"] > lw + 0.02):
         rep["bleed_trim_s"] = EN.shrink_plan_end(plan, round(nx - P["guard_s"], 3)); D = float(plan["duration"])
         rep["notes"].append("end moved before the next word (guard_s)")
@@ -550,7 +589,10 @@ def install_repo_renderer(eng, S, CS):
                 errs = E.validate(e); un = E.unsupported(e); row["unhonoured"] = e.get("unhonoured") or []
                 if errs or un: raise Unsupported("; ".join((errs + un)[:6]))
                 rep = RR(e, out, emoji_png=CS._engine_emoji_png())
-                row.update(renderer="repo", secs=rep["secs"], threads=rep["threads"], loudness=rep.get("loudness"), layout=e["layout"]["id"])
+                E.write(e, out[:-4] + ".edl.json")          # the EDL as drawn (text positions, static_motion spans the renderer added)
+                row.update(renderer="repo", secs=rep["secs"], threads=rep["threads"], loudness=rep.get("loudness"), layout=e["layout"]["id"],
+                           canvas=[e["canvas"]["w"], e["canvas"]["h"]], picture=rep.get("picture"), static_motion_after=rep.get("static_motion_after"))
+                placement_from_render(clip, e)
                 er = STATE.get("ending_cur")
                 if er is not None and er.get("enabled"):
                     er.update(applied=bool(rep.get("fades", {}).get("afade")) or not er.get("audio_fade_s"), filters=rep.get("fades"),
@@ -571,6 +613,23 @@ def install_repo_renderer(eng, S, CS):
                 return _c0(plan, out, *k, **kw)
         compile_plan._ucl_repo = True
         EPm.compile_plan = compile_plan
+
+
+def placement_from_render(clip, edl):
+    """Text positions the repo renderer resolved (auto-avoid / other formats) -> this clip's spec_applied placement report,
+    the one QA text_placement reads: band, mode, and what the text still covers (face_*, focus, page_text; another text
+    -> 'extra'), so the check measures what was drawn."""
+    res = ((edl.get("text") or {}).get("resolved")) or []
+    rep = next((r for r in reversed(STATE["applied"]) if r.get("clip") == clip), None)
+    if not rep or not res: return
+    pl = rep.setdefault("placement", {})
+    for r in res:
+        k = {"title": "title", "captions": "captions"}.get(r["kind"])
+        d = {"y": r["cy"], "band": r["band"], "mode": f"auto_avoid:{r['mode']}", "level": "auto_avoid" if r["mode"] != "fixed" else "renderer",
+             "over": sorted({("extra" if o == "text" else o) for o in r.get("over") or []}), "why": r.get("why"), "moved_px": r.get("moved_px"),
+             "requested": r.get("requested"), "busy": r.get("busy")}
+        if k: pl[k] = d
+        else: pl.setdefault("items_resolved", []).append(dict(d, item=r.get("ref")))
 
 
 def _rec_for(plan):
@@ -613,7 +672,7 @@ def main(argv):
         if STATE["render_engine"] == "repo": install_repo_renderer(eng, S, CS)
         _r0 = produce.render_one
         def render_one(plan, out, *k, **kw):
-            new, rep = SA.apply(plan, S, _rec_for(plan), fonts_ok if fonts_ok is not None else set())
+            new, rep = SA.apply(plan, S, _rec_for(plan), fonts_ok if fonts_ok is not None else set(), clip=os.path.basename(out))
             plan.clear(); plan.update(new)            # in place: produce keeps (and saves) the same plan object
             rep["clip"] = os.path.basename(out)
             if STATE.get("ending_cfg", {}).get("enabled"):

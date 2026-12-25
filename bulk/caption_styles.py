@@ -114,6 +114,8 @@ def _style(name, cap=None):
     if o.get("highlight") not in (None, "style"): cols["highlight"] = o["highlight"]
     if o.get("key"): cols["key"] = o["key"]
     sp["colours"] = cols
+    if o.get("highlight_mode") in ("word", "fill", "box", "wordbox", "none"): sp["highlight"] = o["highlight_mode"]   # captions.mode
+    if int(o.get("max_lines") or 1) > 1 and sp["highlight"] != "wordbox": sp["max_lines"] = min(3, int(o["max_lines"]))
     if sp["animation"] == "pop" and not sp.get("pop"): sp["pop"] = [80, 112, 120]
     return sp
 
@@ -247,8 +249,19 @@ def _fit_size(G, sp, txt, path, ratio, room):
     return size
 
 
+def _split_lines(ks, n):
+    """word list -> word index where each new line starts (n lines, balanced by characters); [] = one line."""
+    if n < 2 or len(ks) < 2 * n - 1: return []
+    tot = len(" ".join(ks)); cuts, acc = [], 0
+    for i, k in enumerate(ks[:-1]):
+        acc += len(k) + 1
+        if len(cuts) < n - 1 and acc >= tot * (len(cuts) + 1) / n: cuts.append(i + 1)
+    return cuts
+
+
 def draw(cap, dur, hide=(), W=1080, emoji_png=None, style=None):
     G = _g(); name = style or cap.get("ucl_style"); sp = _style(name, cap); col = sp["colours"]
+    if cap.get("xc") is not None: W = 2 * int(cap["xc"])           # text centre x (captions.position custom): W / 2 = xc below
     y0 = cap.get("y", 760); hl = PALETTE.get(col.get("highlight") or "yellow", PALETTE["yellow"])
     keyc = PALETTE.get(col.get("key") or "red", PALETTE["red"]); txtc = PALETTE.get(col.get("text") or "white", PALETTE["white"])
     outc = PALETTE.get(col.get("outline") or "black", PALETTE["black"]); boxtc = PALETTE.get(col.get("box_text") or col.get("text") or "white", PALETTE["white"])
@@ -260,6 +273,9 @@ def draw(cap, dur, hide=(), W=1080, emoji_png=None, style=None):
     pl = sp.get("plate")
     for p in _pages(cap, dur, sp):
         ks = _case([_clean(w["w"]) for w in p["ws"]], sp["case"]); line = " ".join(ks)
+        brk = _split_lines(ks, int(sp.get("max_lines", 1)))          # captions.max_lines / mode phrase: page drawn on 2-3 lines
+        nl = len(brk) + 1
+        if brk: line = max((" ".join(ks[a:b]) for a, b in zip([0] + brk, brk + [len(ks)])), key=len)
         emo = None
         if emo_on and emoji_png:
             emo = next((emo_map[k.upper()] for k in ks if k.upper() in emo_map), None) or (pick_emoji(ks, limit=1) or [None])[0]
@@ -272,8 +288,9 @@ def draw(cap, dur, hide=(), W=1080, emoji_png=None, style=None):
             if e - s < 0.01: continue
             bx = sp["box"]; bc = PALETTE.get(bx.get("colour", "white"), PALETTE["white"]); al = bx.get("alpha", "&H00&")
             fad = "\\fad(60,0)" if anim == "fade" else ""
+            bline = "\\N".join(" ".join(ks[a:b]) for a, b in zip([0] + brk, brk + [len(ks)])) if brk else line
             lines.append(f"Dialogue: 2,{G.T(s)},{G.T(e)},CapBox,,0,0,0,,{{\\an5\\pos({W // 2},{y})\\fs{fsz}{fn}\\c{txtc}\\3c{bc}\\3a{al}\\bord{bx.get('pad', 16)}{fad}}}"
-                         + G.esc(line))
+                         + "\\N".join(G.esc(x) for x in bline.split("\\N")))
             if emo:
                 eb = int(size * 1.1)
                 ems.append({"png": emoji_png(emo), "x": int(W / 2 + tw / 2 + 24), "y": int(y0 - eb / 2), "size": eb, "t0": round(s, 3), "t1": round(e, 3)})
@@ -284,7 +301,7 @@ def draw(cap, dur, hide=(), W=1080, emoji_png=None, style=None):
             s, e = _clip_hide(p["s"] - 0.04, p["e"] - 0.04, hide)
             if e - s >= 0.01:
                 px, py = int(pl.get("pad_x", 24)), int(pl.get("pad_y", 12)); ew = (int(size * 1.15) + 8) if emo else 0
-                bw, bh = int(tw + ew + 2 * px), int(ih + 2 * py)
+                bw, bh = int(tw + ew + 2 * px), int(ih * nl + (nl - 1) * size * 0.25 + 2 * py)
                 lines.append(f"Dialogue: 1,{G.T(s)},{G.T(e)},Cap,,0,0,0,,{{\\an7\\pos({int(W / 2 - tw / 2 - px)},{int(y0 - bh / 2)})\\p1\\bord0\\shad0"
                              f"\\c{PALETTE.get(pl.get('colour', 'black'), PALETTE['black'])}\\1a{pl.get('alpha', '&H40&')}}}" + _rounded(bw, bh, pl.get("radius", 20)) + "{\\p0}")
         x_line = W / 2 - tw / 2
@@ -311,11 +328,11 @@ def draw(cap, dur, hide=(), W=1080, emoji_png=None, style=None):
                     tag = tag[:-1] + f"\\fscx{a}\\fscy{a}\\t(0,{ms // 2},\\fscx{b}\\fscy{b})\\t({ms // 2},{ms},\\fscx100\\fscy100)}}"
                 elif anim == "bounce" and j == i:
                     tag = tag[:-1] + "\\fscy100\\t(0,70,\\fscy124)\\t(70,150,\\fscy100)}"
-                parts.append(tag + G.esc(k) + f"{{\\fscx100\\fscy100\\bord{sp['outline_px'] / 2:g}\\3c{outc}}}")
+                parts.append(("\\N" if j in brk else "") + tag + G.esc(k) + f"{{\\fscx100\\fscy100\\bord{sp['outline_px'] / 2:g}\\3c{outc}}}")
             fad = "\\fad(80,0)" if anim == "fade" and i == 0 else ""
             blur = f"\\blur{sp['shadow_blur']}" if sp.get("shadow_blur") and sp.get("outline_px", 0) > 0 else ""   # libass blurs the fill when there is no border
             lines.append(f"Dialogue: 2,{G.T(s)},{G.T(e)},Cap,,0,0,0,,{{\\an5\\pos({W // 2},{y})\\fs{fsz}{fn}\\bord{sp['outline_px'] / 2:g}\\3c{outc}"
-                         f"\\shad0\\yshad{sp.get('shadow_y', 0)}\\4c&H000000&\\4a&H40&{blur}{fad}}}{' '.join(parts)}")
+                         f"\\shad0\\yshad{sp.get('shadow_y', 0)}\\4c&H000000&\\4a&H40&{blur}{fad}}}{' '.join(parts).replace(' \\N', '\\N')}")
             if emo:
                 eb = int(size * 1.1)
                 ems.append({"png": emoji_png(emo), "x": int(W / 2 + tw / 2 + 16), "y": int(y0 - eb / 2), "size": eb, "t0": round(s, 3), "t1": round(e, 3)})
@@ -466,7 +483,9 @@ def title_geometry(g, G, W=1080):
     bw = tw + 2 * int(st.get("pad_x", 0)); bh = len(ln) * lh + 2 * int(st.get("pad_y", 0))
     if g.get("yc") is not None: cy = int(g["yc"])
     else: cy = int(g.get("y", 760) - 8 - bh / 2)                # old rule: box bottom at y - 8
-    return {"lines": ln, "size": size, "emoji": emo, "box": [int(W / 2 - bw / 2), int(cy - bh / 2), int(bw), int(bh)], "cx": W // 2, "cy": cy,
+    cx = int(g["xc"]) if g.get("xc") is not None else W // 2     # position custom (x_pct): the card stays inside the frame
+    if g.get("xc") is not None: cx = int(min(max(cx, bw / 2 + 10), W - bw / 2 - 10))
+    return {"lines": ln, "size": size, "emoji": emo, "box": [int(cx - bw / 2), int(cy - bh / 2), int(bw), int(bh)], "cx": cx, "cy": cy,
             "style": st, "tag": tag, "path": path, "family": fam, "lh": lh, "ratio": ratio}
 
 
@@ -517,7 +536,7 @@ def title_emoji(g, G, W=1080, emoji_png=None):
     last = ln[-1].replace("\\h", ""); sp = _measure(G, m["path"], " ", size) or size * 0.28
     tw = _measure(G, m["path"], last, size) + sp * TITLE_EMOJI_SPACES * len(emo)
     eb = int(size * 1.15); n = len(ln); cy = m["cy"] + (n - 1) * m["lh"] / 2
-    x = W / 2 + tw / 2 - sp * TITLE_EMOJI_SPACES * len(emo) + sp * 0.5
+    x = m["cx"] + tw / 2 - sp * TITLE_EMOJI_SPACES * len(emo) + sp * 0.5
     return [{"png": emoji_png(e), "x": int(x + k * sp * TITLE_EMOJI_SPACES), "y": int(cy - eb / 2), "size": eb, "t0": g["t0"], "t1": g["t1"]}
             for k, e in enumerate(emo)]
 
@@ -533,7 +552,13 @@ def number_pop(g, G, W=1080):
             f"\\fscx60\\fscy60\\t(0,60,\\fscx115\\fscy115)\\t(60,120,\\fscx100\\fscy100)\\fad(0,150)}}" + G.esc(str(g["text"]))]
 
 
-GRAPHICS = {"title_box": title_box, "quote_line": quote_line, "number_pop": number_pop}
+def text_item(g, G, W=1080):
+    """{id: text_item, text, t0, t1, yc, xc?, style (a title style), ucl {size, colour ...}}: an owner text item (spec
+    text.items / per-clip texts, bulk/textspec.py), drawn like the title card in its own style; never gated."""
+    return title_box(g, G, W)
+
+
+GRAPHICS = {"title_box": title_box, "quote_line": quote_line, "number_pop": number_pop, "text_item": text_item}
 GRAPHIC_OVERLAYS = {"title_box": title_emoji}
 
 

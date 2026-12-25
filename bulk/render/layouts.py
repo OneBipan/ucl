@@ -1,20 +1,30 @@
 """Video layouts of the repo renderer: EDL `layout` -> ffmpeg filter lines from [vc] (the concatenated source spans at source
-size, output clock) to a 1080 x 1920 picture.
+size, output clock) to the canvas W x H (EDL canvas: 9:16 1080x1920 by default, 16:9 / 1:1 / 4:5 with spec output.aspect).
+The EDL already holds the geometry for its canvas (bulk/edl.py adapts the router's 9:16 geometry); these functions only
+draw it. At 1080 x 1920 every filter string is the same as before the canvas became a parameter (tests compare them).
 
   facecam_screen  cam crop on top (one size, a position per beat), router window below (native / zoom-to-focus segments /
                   fit inside / padded). Same filter text as bulk/render_bridge.py split() (the engine path today), built
                   from the same helpers (window_filter, segments_filter, fit_tail, expr).
-  full_frame      9:16 crop following the main face, scaled to 1080 x 1920 (router path, eased keys on the output clock).
+  full_source     the whole source frame (minus a measured border) fitted inside the canvas over a blurred fill of itself
+                  (facecam_screen at 16:9: the cam is already in the source picture).
+  face_crop       the engine's single-speaker layout drawn here: a canvas-aspect crop of the full (border-trimmed) source
+                  height centred on the face x (one value or per shot [[t_out, cx], ...]), scaled to the canvas. The source
+                  border (uniform rows / columns at the frame edge, render_bridge measures them) is never shown.
+  blur_fit        the engine's wide-shot layout drawn here: whole (border-trimmed) frame fitted to the canvas width over a
+                  blurred, darkened copy of itself.
+  full_frame      canvas-aspect crop following the main face (router path, eased keys on the output clock).
   sports_follow   same drawing as full_frame (the router's path follows the action).
-  podcast_split   split: two seat crops stacked 1080 x 960 each; active_speaker: a 9:16 crop that cuts (no ease) between
-                  the speakers.
+  podcast_split   split: seat crops stacked (portrait canvas) or side by side (landscape); active_speaker: a crop that cuts
+                  (no ease) between the speakers.
   gaming_facecam  cam crop panel (cam_h) on top or bottom + gameplay crop (path) for the rest; no cam = gameplay only.
-  passthrough     whole frame scaled to 1080 wide: centre crop when taller than 9:16, blurred (or black) pad when shorter.
+  passthrough     whole frame scaled to the canvas width: centre crop when taller, blurred (or black) pad when shorter.
 Several shots with different layouts in one clip: one chain per output segment (split + trim + setpts), then concat."""
 from ..render_bridge import expr, fit_tail, segments_filter, window_filter
 
 OUT_W, OUT_H = 1080, 1920
 DRAWN = ("facecam_screen", "full_frame", "sports_follow", "podcast_split", "gaming_facecam", "passthrough")
+WHOLE = ("full_source", "face_crop", "blur_fit")          # whole-clip layouts drawn here (no router segments)
 
 
 def even(v): return int(v) // 2 * 2
@@ -38,7 +48,7 @@ def pad_chain(inp, out, win, pw, ph, keys=None):
             f"[{out}g][{out}f]overlay=x=(W-w)/2:y=(H-h)/2[{out}]"]
 
 
-def facecam_screen(inp, out, L, fps):
+def facecam_screen(inp, out, L, fps, W=OUT_W, H=OUT_H):
     """L: {seam, cam: {w, h, keys [(t, x, y)]}, window: {...}, keys, segments}. -> filter lines [inp] -> [out]."""
     seam = int(L["seam"]); cam = L["cam"]; cw, ch = int(cam["w"]), int(cam["h"])
     ck = cam.get("keys") or [(0, cam.get("x", 0), cam.get("y", 0))]
@@ -46,13 +56,65 @@ def facecam_screen(inp, out, L, fps):
         ex = lambda i: "'" + "".join(f"if(lt(t\\,{t1:.3f})\\,{a[i]}\\," for a, (t1, _, _) in zip(ck, ck[1:])) + str(ck[-1][i]) + ")" * (len(ck) - 1) + "'"
         cx, cy = ex(1), ex(2)
     else: cx, cy = ck[0][1], ck[0][2]
-    win = L["window"]; ph = OUT_H - seam
-    if L.get("segments"): low = segments_filter(f"{out}c2", f"{out}gm", L["segments"], OUT_W, ph)
-    elif win.get("pad"): low = pad_chain(f"{out}c2", f"{out}gm", win, OUT_W, ph, L.get("keys"))
-    else: low = window_filter(f"{out}c2", f"{out}gm", win, ph, L.get("keys"))
+    win = L["window"]; ph = H - seam
+    if L.get("segments"): low = segments_filter(f"{out}c2", f"{out}gm", L["segments"], W, ph)
+    elif win.get("pad"): low = pad_chain(f"{out}c2", f"{out}gm", win, W, ph, L.get("keys"))
+    else: low = window_filter(f"{out}c2", f"{out}gm", win, ph, L.get("keys"), W)
     return [f"[{inp}]fps={fps},split[{out}c1][{out}c2]",
-            f"[{out}c1]crop={cw}:{ch}:{cx}:{cy},scale={OUT_W}:{seam}:flags=lanczos,unsharp=5:5:0.7:5:5:0,eq=contrast=1.05:saturation=1.1[{out}cam]",
+            f"[{out}c1]crop={cw}:{ch}:{cx}:{cy},scale={W}:{seam}:flags=lanczos,unsharp=5:5:0.7:5:5:0,eq=contrast=1.05:saturation=1.1[{out}cam]",
             *low, f"[{out}cam][{out}gm]vstack[{out}]"]
+
+
+def _border_crop(L):
+    """Source rect without the measured border: (x, y, w, h) even, or None (no border)."""
+    b = L.get("border") or {}; sw, sh = int(L["src_w"]), int(L["src_h"])
+    l, t = -(-int(b.get("left", 0)) // 2) * 2, -(-int(b.get("top", 0)) // 2) * 2
+    r, bo = -(-int(b.get("right", 0)) // 2) * 2, -(-int(b.get("bottom", 0)) // 2) * 2
+    if not (l or t or r or bo): return None
+    return l, t, even(sw - l - r), even(sh - t - bo)
+
+
+def _fit_over_blur(inp, out, W, H, sw, sh):
+    """[inp] (sw x sh) shown whole, centred, over a blurred darkened cover of itself -> [out] W x H."""
+    s = min(W / float(sw), H / float(sh)); fw, fh = min(W, max(2, even(sw * s))), min(H, max(2, even(sh * s)))
+    if (fw, fh) == (W, H): return [f"[{inp}]scale={W}:{H}:flags=lanczos,setsar=1[{out}]"]
+    return [f"[{inp}]split[{out}a][{out}b]",
+            f"[{out}a]scale={W}:{H}:force_original_aspect_ratio=increase:flags=bilinear,crop={W}:{H},boxblur=24:2,eq=brightness=-0.06:saturation=0.9[{out}bg]",
+            f"[{out}b]scale={fw}:{fh}:flags=lanczos[{out}fg]",
+            f"[{out}bg][{out}fg]overlay=({W}-{fw})/2:({H}-{fh})/2,setsar=1[{out}]"]
+
+
+def full_source(inp, out, L, fps, W=OUT_W, H=OUT_H):
+    bc = _border_crop(L); sw, sh = (bc[2], bc[3]) if bc else (int(L["src_w"]), int(L["src_h"]))
+    pre = [f"[{inp}]fps={fps}" + (f",crop={bc[2]}:{bc[3]}:{bc[0]}:{bc[1]}" if bc else "") + f"[{out}s]"]
+    return pre + _fit_over_blur(f"{out}s", out, W, H, sw, sh)
+
+
+def face_crop(inp, out, L, fps, W=OUT_W, H=OUT_H):
+    """Canvas-aspect crop of the full source height (border trimmed) at the face x; per-shot x when faces_cx is a list."""
+    bc = _border_crop(L) or (0, 0, even(int(L["src_w"])), even(int(L["src_h"])))
+    bx, by, bw, bh = bc
+    cw = even(round(bh * W / float(H))); ch = bh
+    if cw > bw: cw = bw; ch = even(round(cw * H / float(W)))
+    X = lambda c: int(max(bx, min(bx + bw - cw, float(c) - cw / 2)))
+    fc = L.get("faces_cx")
+    if isinstance(fc, (list, tuple)) and fc and isinstance(fc[0], (list, tuple)):
+        segs = sorted((float(t), float(c)) for t, c in fc); x = str(X(segs[-1][1]))
+        for (t, c), (t2, _) in reversed(list(zip(segs, segs[1:]))): x = f"if(lt(t\\,{t2:.3f})\\,{X(c)}\\,{x})"
+        x = f"'{x}'"
+    else: x = X(fc if fc is not None else bx + bw / 2)
+    y = by + (bh - ch) // 2 // 2 * 2
+    return [f"[{inp}]fps={fps},crop={cw}:{ch}:{x}:{y},scale={W}:{H}:flags=lanczos[{out}]"]
+
+
+def blur_fit(inp, out, L, fps, W=OUT_W, H=OUT_H):
+    """Whole (border-trimmed) frame at the canvas width, centred over a blurred, darkened cover of itself."""
+    bc = _border_crop(L); sw, sh = (bc[2], bc[3]) if bc else (int(L["src_w"]), int(L["src_h"]))
+    fh = min(H, max(2, even(sh * W / float(sw))))
+    return [f"[{inp}]fps={fps}" + (f",crop={bc[2]}:{bc[3]}:{bc[0]}:{bc[1]}" if bc else "") + f",split[{out}a][{out}b]",
+            f"[{out}a]scale=-2:{H},crop={W}:{H},boxblur=24:2,eq=brightness=-0.08[{out}bg]",
+            f"[{out}b]scale={W}:{fh}:flags=lanczos[{out}fg]",
+            f"[{out}bg][{out}fg]overlay=x=0:y=(H-h)/2[{out}]"]
 
 
 def _crop_keys(seg):
@@ -68,59 +130,143 @@ def follow_crop(inp, out, seg, pw=OUT_W, ph=OUT_H, hard=False):
     return [f"[{inp}]crop={even(seg['w'])}:{even(seg['h'])}:{xs}:{ys},scale={pw}:{ph}:flags=lanczos,setsar=1[{out}]"]
 
 
-def passthrough(inp, out, seg):
-    W, H = int(seg["src_w"]), int(seg["src_h"])
+def passthrough(inp, out, seg, W=OUT_W, H=OUT_H):
+    sw, sh = int(seg["src_w"]), int(seg["src_h"])
     if seg.get("fit") == "crop":
-        return [f"[{inp}]crop={even(W)}:{even(seg['h'])}:0:{even(seg.get('y', 0))},scale={OUT_W}:{OUT_H}:flags=lanczos,setsar=1[{out}]"]
-    fh = min(OUT_H, max(2, even(H * OUT_W / W)))
+        return [f"[{inp}]crop={even(sw)}:{even(seg['h'])}:0:{even(seg.get('y', 0))},scale={W}:{H}:flags=lanczos,setsar=1[{out}]"]
+    fh = min(H, max(2, even(sh * W / sw)))
     if seg.get("fit") == "black_pad":
-        return [f"[{inp}]scale={OUT_W}:{fh}:flags=lanczos,pad={OUT_W}:{OUT_H}:0:(oh-ih)/2:color=black,setsar=1[{out}]"]
+        return [f"[{inp}]scale={W}:{fh}:flags=lanczos,pad={W}:{H}:0:(oh-ih)/2:color=black,setsar=1[{out}]"]
     return [f"[{inp}]split[{out}a][{out}b]",
-            f"[{out}a]scale={OUT_W}:{OUT_H}:force_original_aspect_ratio=increase:flags=bilinear,crop={OUT_W}:{OUT_H},boxblur=24:2,eq=brightness=-0.06:saturation=0.9[{out}bg]",
-            f"[{out}b]scale={OUT_W}:{fh}:flags=lanczos[{out}fg]",
-            f"[{out}bg][{out}fg]overlay=0:({OUT_H}-{fh})/2,setsar=1[{out}]"]
+            f"[{out}a]scale={W}:{H}:force_original_aspect_ratio=increase:flags=bilinear,crop={W}:{H},boxblur=24:2,eq=brightness=-0.06:saturation=0.9[{out}bg]",
+            f"[{out}b]scale={W}:{fh}:flags=lanczos[{out}fg]",
+            f"[{out}bg][{out}fg]overlay=0:({H}-{fh})/2,setsar=1[{out}]"]
 
 
-def podcast_split(inp, out, seg):
-    if seg.get("mode") == "active_speaker": return follow_crop(inp, out, seg, hard=True)
+def podcast_split(inp, out, seg, W=OUT_W, H=OUT_H):
+    if seg.get("mode") == "active_speaker": return follow_crop(inp, out, seg, W, H, hard=True)
     ps = seg["panels"]; n = len(ps); lines = [f"[{inp}]split={n}" + "".join(f"[{out}p{k}]" for k in range(n))]
+    side = W > H                                                     # landscape canvas: seats side by side
     for k, p in enumerate(ps):
         x1, y1, x2, y2 = [int(v) for v in p["box"]]; o = p["out"]
-        lines.append(f"[{out}p{k}]crop={even(x2 - x1)}:{even(y2 - y1)}:{even(x1)}:{even(y1)},scale={OUT_W}:{int(o[3]) - int(o[1])}:flags=lanczos,setsar=1[{out}q{k}]")
-    lines.append("".join(f"[{out}q{k}]" for k in range(n)) + f"vstack=inputs={n}[{out}]")
+        size = f"{int(o[2]) - int(o[0])}:{H}" if side else f"{W}:{int(o[3]) - int(o[1])}"
+        lines.append(f"[{out}p{k}]crop={even(x2 - x1)}:{even(y2 - y1)}:{even(x1)}:{even(y1)},scale={size}:flags=lanczos,setsar=1[{out}q{k}]")
+    lines.append("".join(f"[{out}q{k}]" for k in range(n)) + f"{'hstack' if side else 'vstack'}=inputs={n}[{out}]")
     return lines
 
 
-def gaming_facecam(inp, out, seg):
+def gaming_facecam(inp, out, seg, W=OUT_W, H=OUT_H):
     cam_h = int(seg.get("cam_h") or 0)
-    if not cam_h or not seg.get("cam"): return follow_crop(inp, out, seg)
-    x1, y1, x2, y2 = [int(v) for v in seg["cam"]]; ph = OUT_H - cam_h
+    if not cam_h or not seg.get("cam"): return follow_crop(inp, out, seg, W, H)
+    x1, y1, x2, y2 = [int(v) for v in seg["cam"]]; ph = H - cam_h
     lines = [f"[{inp}]split[{out}c1][{out}c2]",
-             f"[{out}c1]crop={even(x2 - x1)}:{even(y2 - y1)}:{even(x1)}:{even(y1)},scale={OUT_W}:{cam_h}:flags=lanczos,setsar=1[{out}cam]",
-             *follow_crop(f"{out}c2", f"{out}gp", seg, OUT_W, ph)]
+             f"[{out}c1]crop={even(x2 - x1)}:{even(y2 - y1)}:{even(x1)}:{even(y1)},scale={W}:{cam_h}:flags=lanczos,setsar=1[{out}cam]",
+             *follow_crop(f"{out}c2", f"{out}gp", seg, W, ph)]
     top, bot = (f"[{out}gp]", f"[{out}cam]") if seg.get("cam_position") == "bottom" else (f"[{out}cam]", f"[{out}gp]")
     return lines + [f"{top}{bot}vstack[{out}]"]
 
 
-def segment_chain(inp, out, seg, fps):
+def segment_chain(inp, out, seg, fps, W=OUT_W, H=OUT_H):
     k = seg["layout"]
-    if k == "facecam_screen": return facecam_screen(inp, out, seg, fps)
-    if k in ("full_frame", "sports_follow"): return follow_crop(inp, out, seg)
-    if k == "podcast_split": return podcast_split(inp, out, seg)
-    if k == "gaming_facecam": return gaming_facecam(inp, out, seg)
-    if k == "passthrough": return passthrough(inp, out, seg)
+    if k == "facecam_screen": return facecam_screen(inp, out, seg, fps, W, H)
+    if k in ("full_frame", "sports_follow"): return follow_crop(inp, out, seg, W, H)
+    if k == "podcast_split": return podcast_split(inp, out, seg, W, H)
+    if k == "gaming_facecam": return gaming_facecam(inp, out, seg, W, H)
+    if k == "passthrough": return passthrough(inp, out, seg, W, H)
     raise ValueError(f"layout {k!r} is not drawn by the repo renderer")
 
 
-def build(L, fps, inp="vc", out="st"):
-    """EDL layout -> filter lines [inp] -> [out] (1080 x 1920)."""
-    if L["id"] == "facecam_screen": return facecam_screen(inp, out, L, fps)
+def build(L, fps, inp="vc", out="st", W=OUT_W, H=OUT_H):
+    """EDL layout -> filter lines [inp] -> [out] (W x H, the EDL canvas)."""
+    if L["id"] == "facecam_screen": return facecam_screen(inp, out, L, fps, W, H)
+    if L["id"] == "full_source": return full_source(inp, out, L, fps, W, H)
+    if L["id"] == "face_crop": return face_crop(inp, out, L, fps, W, H)
+    if L["id"] == "blur_fit": return blur_fit(inp, out, L, fps, W, H)
     segs = L["segments"]
-    if len(segs) == 1: return [f"[{inp}]fps={fps}[{out}in]"] + segment_chain(f"{out}in", out, segs[0], fps)
+    if len(segs) == 1: return [f"[{inp}]fps={fps}[{out}in]"] + segment_chain(f"{out}in", out, segs[0], fps, W, H)
     n = len(segs); lines = [f"[{inp}]fps={fps},split={n}" + "".join(f"[{out}i{k}]" for k in range(n))]
     for k, sg in enumerate(segs):
         tr = f"trim=start={sg['t0']:.3f}" + (f":end={segs[k + 1]['t0']:.3f}" if k < n - 1 else "")
         lines.append(f"[{out}i{k}]{tr},setpts=PTS-STARTPTS[{out}t{k}]")
-        lines += segment_chain(f"{out}t{k}", f"{out}s{k}", dict(sg, keys=[(t - sg["t0"], x, y) for t, x, y in sg.get("keys") or []] or None), fps)
+        lines += segment_chain(f"{out}t{k}", f"{out}s{k}", dict(sg, keys=[(t - sg["t0"], x, y) for t, x, y in sg.get("keys") or []] or None), fps, W, H)
     lines.append("".join(f"[{out}s{k}]" for k in range(n)) + f"concat=n={n}:v=1:a=0[{out}]")
     return lines
+
+
+# ------------------------------------------------------------------ geometry for another canvas (bulk/edl.py adapt)
+def _clamp(v, lo, hi): return max(lo, min(hi, v))
+
+
+def adapt_crop(w, h, keys, sw, sh, W, H, rect=None, anchor="centre", keep="h"):
+    """A crop (w x h source px, keys [(t, x, y)]) re-cut to the aspect W / H: same centre (anchor top: same top), inside
+    rect (x, y, w, h; default the source). keep h: the height is kept when the new width fits (a follow crop of the full
+    frame); keep w: the width (the content) is kept when the new height fits (a window over a page column); keep inside:
+    never larger than the old crop on either side (a cam crop: no neighbour pixels). -> (w', h', keys')."""
+    rx, ry, rw, rh = rect or (0, 0, sw, sh)
+    if keep == "inside":
+        if w / float(h) < W / float(H): nw = even(w); nh = even(round(nw * H / float(W)))
+        else: nh = even(h); nw = even(round(nh * W / float(H)))
+    elif keep == "w":
+        nw = min(even(w), even(rw)); nh = even(round(nw * H / float(W)))
+        if nh > rh: nh = even(rh); nw = min(even(rw), even(round(nh * W / float(H))))
+    else:
+        nh = min(even(h), even(rh)); nw = even(round(nh * W / float(H)))
+        if nw > rw: nw = even(rw); nh = min(even(rh), even(round(nw * H / float(W))))
+    out = []
+    for t, x, y in keys or [(0.0, 0, 0)]:
+        cx = x + w / 2.0; ny = (y if anchor == "top" else y + (h - nh) / 2.0)
+        out.append((t, even(_clamp(cx - nw / 2.0, rx, rx + rw - nw)), even(_clamp(ny, ry, ry + rh - nh))))
+    return nw, nh, out
+
+
+def adapt_facecam(L, W, H, sw, sh, cam_max_share=0.42):
+    """facecam_screen geometry (9:16) -> the same layout stacked on W x H: cam panel height = the cam crop's own height at
+    the canvas width, capped at cam_max_share x H (the crop is cut to the new panel aspect around its centre); window /
+    segment crops keep their source width (their content) and get the new panel height (top kept for page columns,
+    centre for media); fit-inside segments get a new fit scale."""
+    import copy
+    L = copy.deepcopy(L); cam = L["cam"]; cw, ch = int(cam["w"]), int(cam["h"])
+    cam_h = min(even(W * ch / float(cw)), even(cam_max_share * H))
+    ncw, nch, ck = adapt_crop(cw, ch, [tuple(k) for k in cam.get("keys") or [(0.0, cam.get("x", 0), cam.get("y", 0))]], sw, sh, W, cam_h, keep="inside")
+    cam.update(w=ncw, h=nch, keys=[list(k) for k in ck]); L["seam"] = cam_h; ph = H - cam_h
+    def recut(sg):
+        w, h = int(sg["w"]), int(sg["h"]); top = sg.get("kind") not in ("Video", "Media", "Image")
+        nw, nh, ks = adapt_crop(w, h, [tuple(k) for k in sg.get("keys") or [(0.0, sg.get("x", 0), sg.get("y", 0))]], sw, sh, W, ph,
+                                anchor="top" if top else "centre", keep="w")
+        if sg.get("fit"):                                        # shown whole: same crop, new fit scale inside the new panel
+            s = min(W / float(w), ph / float(h), float(sg.get("s") or 9)); sg["fit"] = dict(sg["fit"], s=round(s, 4))
+            sg["s"] = round(s, 4); return sg
+        sg.update(w=nw, h=nh, keys=[list(k) for k in ks], s=round(W / float(nw), 4))
+        if sg.get("side_fill") and nw != w: sg["side_fill"] = None    # page-colour fill was sized for the old width
+        return sg
+    if L.get("segments"): L["segments"] = [recut(dict(sg)) for sg in L["segments"]]
+    win = dict(L.get("window") or {})
+    if win.get("w"):
+        k0 = [tuple(k) for k in (L.get("keys") or [(0.0, win.get("x", 0), win.get("y", 0))])]
+        r = recut(dict(win, keys=k0, kind="Column"))
+        win.update(w=r["w"], h=r["h"], s=r.get("s"), fit=r.get("fit"), side_fill=r.get("side_fill"), dw=W, dh=ph, pad=False)
+        if r.get("keys"): win.update(x=r["keys"][0][1], y=r["keys"][0][2]); L["keys"] = r["keys"] if L.get("keys") else None
+        L["window"] = win
+    L["adapted"] = {"canvas": [W, H], "cam_h": cam_h, "from_seam": int((L.get("adapted") or {}).get("from_seam") or 0)}
+    return L
+
+
+def adapt_segment(sg, W, H, rect=None):
+    """A router geometry segment (9:16) -> canvas W x H."""
+    import copy
+    sg = copy.deepcopy(sg); sw, sh = int(sg["src_w"]), int(sg["src_h"]); k = sg["layout"]
+    if k in ("full_frame", "sports_follow") or (k == "podcast_split" and sg.get("mode") == "active_speaker") or (k == "gaming_facecam" and not sg.get("cam")):
+        nw, nh, ks = adapt_crop(int(sg["w"]), int(sg["h"]), [tuple(x) for x in sg.get("keys") or [(0.0, 0, 0)]], sw, sh, W, H, rect)
+        sg.update(w=nw, h=nh, keys=[list(x) for x in ks])
+    elif k == "podcast_split":
+        n = len(sg["panels"]); side = W > H; pw, ph = (W // n // 2 * 2, H) if side else (W, H // n // 2 * 2)
+        for i, p in enumerate(sg["panels"]):
+            x1, y1, x2, y2 = [int(v) for v in p["box"]]
+            nw, nh, ks = adapt_crop(x2 - x1, y2 - y1, [(0.0, x1, y1)], sw, sh, pw, ph, rect)
+            p["box"] = [ks[0][1], ks[0][2], ks[0][1] + nw, ks[0][2] + nh]
+            p["out"] = [i * pw, 0, (i + 1) * pw, H] if side else [0, i * ph, W, (i + 1) * ph]
+    elif k == "gaming_facecam":
+        cam_h = min(even(int(sg.get("cam_h") or 0) * H / 1920.0), even(0.5 * H)); sg["cam_h"] = cam_h
+        nw, nh, ks = adapt_crop(int(sg["w"]), int(sg["h"]), [tuple(x) for x in sg.get("keys") or [(0.0, 0, 0)]], sw, sh, W, H - cam_h, rect)
+        sg.update(w=nw, h=nh, keys=[list(x) for x in ks])
+    return sg

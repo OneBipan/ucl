@@ -55,6 +55,16 @@ def check(campaign, overrides=""):
         if not any(SIGNALS[k]["family"] == "audience" for k in on): out["warnings"].append("moments: no audience signal on (viewer clips / Most replayed / comment timestamps)")
         if (m.get("signals") or {}).get("audio_energy", {}).get("allow_video_fallback"):
             out["warnings"].append("moments.signals.audio_energy.allow_video_fallback=true: a platform without audio-only streams downloads the lowest video")
+    from . import textspec as TS
+    out["text"] = TS.summary(S)
+    for what in ("title", "captions"):
+        if (S.get(what) or {}).get("auto_avoid") and eng != "repo":
+            out["warnings"].append(f"{what}.auto_avoid on: applied by the repo renderer only (render.engine=repo); the engine path keeps the placement rule")
+    if TS.aspect(S) != "9:16":
+        out["warnings"].append(f"output.aspect {TS.aspect(S)}: " + ("drawn by bulk/render; QA output_format REVIEW (QA geometry is 9:16)" if eng == "repo"
+                                                                    else "the engine renders 9:16 only: set render.engine=repo (or the run input render_engine=repo)"))
+    if float(((S.get("framing") or {}).get("zoom") or {}).get("min_fit", 1.0)) < 1.0 and eng != "repo":
+        out["warnings"].append("framing.zoom.min_fit < 1: repo renderer only; the engine path keeps zoom.min")
     if out["unhonoured"]: out["warnings"].append(f"{len(out['unhonoured'])} switch(es) on that are not built (spec_unhonoured)")
     return out
 
@@ -67,6 +77,7 @@ def text(r):
     L += ["switches off: " + ", ".join(r["off"])]
     if r["unhonoured"]: L += ["", "ON but not built (will be listed in spec_unhonoured):"] + [f"  {x}" for x in r["unhonoured"]]
     L += ["", f"final video: render.engine={r.get('render_engine')}"]
+    L += ["", "text layer (docs/TEXT.md):"] + [f"  {x}" for x in r.get("text") or []]
     L += ["", "layouts (footage type -> layout, render):"] + [f"  {ft:16s} {d['layout']:22s} {d['render']}" for ft, d in r["layouts"].items()]
     L += ["", "QA checks: " + ", ".join(f"{i}={p}{'*' if i in QR.LOCKED_REQUIRED else ''}" for i, p in r["qa"].items()) + "   (* locked)"]
     mo = r["moments"]

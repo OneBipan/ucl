@@ -301,7 +301,7 @@ def free_regions(cam, W, H):
 
 
 def crop_for(focus_box, content, cam, W, H, aspect, zmax=2.0, zmin=1.0, margin_frac=0.04, size=None, out_w=1080, keep_video=True, wall_x=None,
-             fit=None, centre=None, margin_pct=0.03, min_margin_px=6):
+             fit=None, centre=None, margin_pct=0.03, min_margin_px=6, fit_wide=1.0):
     """Crop rect (source px) for one target. aspect = panel w / h (1080 / (1920 - cam_h)).
     content = target + header (+ the post column's width for a post media). Width = content + margins, widened to hold
     the content height at the panel aspect, never narrower than out_w / zmax (zoom cap), never wider than out_w / zmin,
@@ -313,6 +313,9 @@ def crop_for(focus_box, content, cam, W, H, aspect, zmax=2.0, zmin=1.0, margin_f
     the rest of the panel a blurred fill of the same crop (render_bridge.segments_filter). size=(w, h) = fixed crop size
     (inside a segment); fit=True keeps a segment's fit mode; only the position follows. -> dict x, y, w, h, scale, fits,
     region, fit (None or dict).
+    fit_wide < 1 (spec framing.zoom.min_fit, repo renderer only; run 51808525751 c5: a 1126 px chart column in a 1080 px
+    window lost its price axis): ANY target wider than the window at scale 1 is shown whole the same way (fit inside, the
+    content box + margins, s = min(out_w / w, panel_h / h, zmax)) when s >= fit_wide; below that it is cut as before.
     centre = content_extent() of the post column (owner 2026-12-23, run 51380791886 c6): the crop is centred on the
     content's exact x-extent with a symmetric margin m = centre_margin(colw, margin_pct, min_margin_px) on each side (crop
     w = colw + 2 m, wider only for the zoom cap / the content height at the panel aspect). Source pixels are taken only
@@ -351,6 +354,14 @@ def crop_for(focus_box, content, cam, W, H, aspect, zmax=2.0, zmin=1.0, margin_f
         cw = min(int(-(-cw // 2)) * 2, rw); ch = _even(cw / aspect)     # round up: never over zoom.max
         if ch > rh: ch = rh; cw = _even(ch * aspect)
         whole = cw >= focus_box.w + 2 and ch >= focus_box.h + 2
+        if fit_wide < 1.0 and cw < focus_box.w + 2 and not (keep_video and focus_box.label in FIT_KINDS):
+            cx1, cx2 = min(content.x1, focus_box.x1), max(content.x2, focus_box.x2)
+            me = max(0.0, min(m, cx1 - rx1, rx2 - cx2))              # equal side margins (the cam / frame edge limits one side)
+            fx1, fx2 = cx1 - me, cx2 + me
+            fy1, fy2 = max(ry1, min(content.y1, focus_box.y1) - m), min(ry2, max(content.y2, focus_box.y2) + m)
+            ncw, nch = min(rw, ceil_even(fx2 - fx1)), min(rh, ceil_even(fy2 - fy1))
+            if ncw >= focus_box.w and min(out_w / ncw, panel_h / nch, zmax) >= fit_wide - 1e-6:
+                fit_mode = True; cw, ch = ncw, nch                   # too wide at scale 1: shown whole, scaled down
         if keep_video and focus_box.label in FIT_KINDS and not whole:
             fit_mode = True                                          # cannot hold it at the panel aspect: show it whole
             fx1, fx2 = max(rx1, min(content.x1, focus_box.x1) - m), min(rx2, max(content.x2, focus_box.x2) + m)
@@ -375,6 +386,8 @@ def crop_for(focus_box, content, cam, W, H, aspect, zmax=2.0, zmin=1.0, margin_f
     if fit_mode:
         s_ = min(out_w / cw, panel_h / ch, zmax)
         fit_d = {"s": round(s_, 4), "ox": int(round((out_w - cw * s_) / 2)), "oy": int(round((panel_h - ch * s_) / 2)), "fill": "blur"}
+        if fit_wide < 1.0 and focus_box.label not in FIT_KINDS and centre and (centre.get("bg_rgb") or centre.get("bg") is not None):
+            fit_d.update(fill="page", color=list(centre.get("bg_rgb") or [centre.get("bg")] * 3))   # a page / chart: page-colour fill (no band)
         scale = round(s_, 4)
     return {"x": int(x), "y": int(y), "w": int(cw), "h": int(ch), "scale": scale, "fits": bool(fits),
             "region": reg.label, "region_h": int(reg.h), "want_w": round(want, 1) if want else None, "fit": fit_d,

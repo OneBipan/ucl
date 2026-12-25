@@ -1,7 +1,8 @@
 """EDL -> ffmpeg argv (one pass: video graph + audio graph + encode) and the audio-only loudness measurement pass.
 
 Video: each source span opened once (-ss in -t len -i src; a freeze span = one decoded frame looped to its length) ->
-setpts -> concat -> optional source crop / prescale -> layout (bulk/render/layouts.py) -> layer zoom / shake -> plan
+setpts -> concat -> optional source crop / prescale -> layout (bulk/render/layouts.py, canvas W x H of the EDL: 9:16,
+16:9, 1:1, 4:5) -> static_motion (still spans drift) -> layer zoom / shake -> plan
 graphics (progress bar, flash) -> zoom_punch -> edit effects (render.fx) -> ASS (title, captions, text graphics) -> emoji
 PNG overlays -> [vo] (+ video fade of the ending).
 Audio: source spans (concat when back to back, else delayed + mixed) -> gain -> mutes -> SFX cues (ducked) -> music ->
@@ -55,7 +56,9 @@ def video_graph(edl, I, ass_path=None, ems=()):
     lc, ps = V.get("crop"), V.get("prescale")
     f.append("".join(f"[v{k}]" for k in range(len(V["spans"]))) + f"concat=n={len(V['spans'])}:v=1:a=0"
              + (f",crop={lc[2]}:{lc[3]}:{lc[0]}:{lc[1]}" if lc else "") + (f",scale={ps[0]}:{ps[1]}:flags=lanczos" if ps else "") + "[vc]")
-    f += LY.build(edl["layout"], fps, "vc", "st"); last = "st"
+    f += LY.build(edl["layout"], fps, "vc", "st", W, H); last = "st"
+    for k, op in enumerate(o for o in edl.get("effects") or [] if o["op"] == "static_motion"):   # on the picture, under every graphic
+        ch, last = FX.static_motion(last, op, W, H, fps, k); f += ch
     for k, op in enumerate(o for o in edl.get("effects") or [] if o["op"] == "layer_zoom"):
         ch, last = FX.layer_motion(last, op, W, H, D, fps, f"lz{k}"); f += ch
     gs = edl.get("graphics") or []
@@ -64,7 +67,7 @@ def video_graph(edl, I, ass_path=None, ems=()):
         elif g["id"] == "flash": ch, last = FX.flash(last, g, W, H, fps, gi); f += ch
     for gi, g in enumerate(gs):
         if g["id"] == "zoom_punch": ch, last = FX.zoom_punch(last, g, W, H, fps, gi); f += ch
-    for k, op in enumerate(o for o in edl.get("effects") or [] if o["op"] in FX.EFFECT_OPS):
+    for k, op in enumerate(o for o in edl.get("effects") or [] if o["op"] in FX.EFFECT_OPS and o["op"] != "static_motion"):
         ch, last = FX.effect(last, op, W, H, fps, k); f += ch
     if ass_path:
         fd = edl.get("fonts_dir")

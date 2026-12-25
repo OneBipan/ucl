@@ -8,7 +8,10 @@
  "output": {
   "aspect": "9:16",
   "width": 1080,
-  "height": 1920
+  "height": 1920,
+  "_aspect_doc": "output format of the repo renderer (render.engine=repo): 9:16 (1080x1920), 16:9 (1920x1080), 1:1 (1080x1080), 4:5 (1080x1350). Layouts adapt (bulk/render/layouts.py adapt); text positions per format come from text.positions + title/captions position_by_format. The engine path renders 9:16 only (other values listed in spec_unhonoured there). width / height are informational (the format decides the size).",
+  "facecam_screen_by_format": {"9:16": "stack", "16:9": "full_source", "1:1": "stack", "4:5": "stack", "_doc": "facecam_screen layout per output format: stack = cam panel on top + screen window below (cam share capped by cam_max_share); full_source = the whole source frame fitted to the canvas (blurred fill where the aspect differs)"},
+  "cam_max_share": 0.42
  },
  "platform": {
   "targets": ["tiktok", "reels", "shorts"],
@@ -76,7 +79,15 @@
    "long_pause_s": 0.6,
    "topic_gap_s": 1.2,
    "trim_start": true,
-   "loop_min_sim": 0.9
+   "loop_min_sim": 0.9,
+   "snap": {
+    "enabled": false,
+    "_doc": "repo renderer (render.engine=repo) only, before render: an end (start) that sits inside a word, with < min_tail_s after the last word or < guard_s before the next one is moved to the nearest clean pause (word gap that holds tail + guard, quiet in the audio), sentence ends preferred; within max_move_s",
+    "start": true,
+    "end": true,
+    "max_move_s": 2.5,
+    "quiet_db": 14
+   }
   }
  },
  "captions": {
@@ -85,6 +96,16 @@
   "words_per_page": 3,
   "case": "style",
   "position": "auto",
+  "_position_doc": "auto (free-space placement, 9:16) | seam | top | upper_third | center | lower_third | bottom (presets in text.positions, % of the frame per format) | custom (x_pct / y_pct). position_by_format.<aspect> wins for that format when set (empty = position). docs/TEXT.md",
+  "x_pct": 50,
+  "y_pct": 70,
+  "position_by_format": {"9:16": "", "16:9": "bottom", "1:1": "bottom", "4:5": "lower_third"},
+  "auto_avoid": false,
+  "_auto_avoid_doc": "repo renderer: move the captions to the nearest clear zone when a face, the focus target, page text or a chart is under them (bulk/render/avoid.py)",
+  "mode": "style",
+  "_mode_doc": "style = the caption style as it is | word_highlight (spoken word highlighted, 3 words) | phrase (no highlight, up to 7 words, 2 lines) | plain (no highlight, no animation, 4 words)",
+  "max_lines": 1,
+  "max_words": 0,
   "emoji": {
    "enabled": true,
    "per_page_max": 1,
@@ -137,7 +158,41 @@
   "placement": "auto_free_space",
   "fixed_y": 0,
   "max_lines": 2,
-  "duration": "whole_clip"
+  "duration": "whole_clip",
+  "text": "",
+  "_text_doc": "the owner's own title text, used when text_source = fixed (any clip; per-clip text: text.clips / presets/<campaign>/texts.json). Not gated (the hook-title gate judges automatic titles only).",
+  "position": "auto",
+  "_position_doc": "auto = placement above (9:16 free-space rule, unchanged) | top | upper_third | center | lower_third | bottom | custom (x_pct / y_pct = centre, % of the frame). position_by_format.<aspect> wins for that format when set.",
+  "x_pct": 50,
+  "y_pct": 15,
+  "position_by_format": {"9:16": "", "16:9": "top", "1:1": "top", "4:5": "top"},
+  "auto_avoid": false,
+  "_auto_avoid_doc": "repo renderer: when a face, the focus target, page / tweet text or a chart is under the title, move it to the nearest clear zone (probe frames of the rendered layout + framing faces / targets; bulk/render/avoid.py); no clear zone -> least covered position, reported (QA text_placement)"
+ },
+ "text": {
+  "_doc": "text layer of the repo renderer (docs/TEXT.md): position presets per output format, auto-avoid tuning, extra owner text items, per-clip overrides. Generic default: no items, no per-clip text.",
+  "positions": {
+   "_doc": "named positions: y of the text centre in % of the frame height, per output format (x = 50 % unless the element sets x_pct with position custom)",
+   "9:16": {"top": 14, "upper_third": 30, "center": 50, "lower_third": 66, "bottom": 74},
+   "16:9": {"top": 11, "upper_third": 28, "center": 50, "lower_third": 72, "bottom": 88},
+   "1:1": {"top": 11, "upper_third": 28, "center": 50, "lower_third": 72, "bottom": 88},
+   "4:5": {"top": 11, "upper_third": 28, "center": 50, "lower_third": 70, "bottom": 86}
+  },
+  "margin_pct": 4,
+  "_margin_doc": "outside 9:16 (no platform safe zones): text keeps this % of the frame clear at every edge",
+  "avoid": {
+   "probe_frames": 8,
+   "busy_max": 0.02,
+   "step_px": 8,
+   "avoid_faces": true,
+   "avoid_focus": true,
+   "avoid_page_text": true
+  },
+  "items": [],
+  "_items_doc": "extra owner text on every clip of the campaign: [{\"text\", \"t0\", \"t1\" (s; omit both = whole clip), \"position\", \"x_pct\", \"y_pct\", \"style\" (a title style id), \"size\", \"colour\", \"auto_avoid\"}]",
+  "file": "texts.json",
+  "_file_doc": "per-clip text file presets/<campaign>/texts.json (docs/TEXT.md); clips keyed c<N> / <N> / * (all)",
+  "clips": {}
  },
  "overlays": {"enabled": true, "_doc": "master switch: false removes every on-screen element (captions, title, all graphics, emoji); each element also has its own enabled"},
  "name_tag": {"enabled": false},
@@ -200,7 +255,9 @@
    "mode": "none",
    "max": 2.0,
    "min": 1.0,
-   "margin_px": 16
+   "margin_px": 16,
+   "min_fit": 1.0,
+   "_min_fit_doc": "repo renderer (render.engine=repo) only: a target wider than the window at scale 1 (a chart or page column) is shown WHOLE, scaled down to >= min_fit, over a blurred fill, instead of being cut at the panel edge. 1.0 = off."
   },
   "content_priority": ["Video", "Image", "TextColumn", "Panel"],
   "focus": {
@@ -242,6 +299,14 @@
   "engine": "engine",
   "threads": 0,
   "two_pass_loudness": true,
+  "static_motion": {
+   "enabled": false,
+   "_doc": "repo renderer: where a panel's picture stands still (a still page while the creator talks: the freeze rule's metric, 135x240 grey mean abs diff < diff_max for >= min_static_s), a slow vertical drift inside a small zoom so the picture genuinely moves; declared in the EDL effects (static_motion). Independent of render.fx.enabled.",
+   "zoom": 1.03,
+   "speed_px_s": 16,
+   "min_static_s": 1.0,
+   "diff_max": 0.25
+  },
   "fx": {
    "enabled": false,
    "_doc": "edit effects drawn by bulk/render (master switch + one switch per op). Ops are built and tested; no trigger planner places them yet, so an op switched on is listed in spec_unhonoured (grade is whole-clip and applies).",
@@ -273,6 +338,7 @@
    "framing_handoff": "required",
    "framing_fallback": "required",
    "caption_ocr": "required",
+   "output_format": "required",
    "zoom": "required",
    "text_placement": "required",
    "title_text": "required"

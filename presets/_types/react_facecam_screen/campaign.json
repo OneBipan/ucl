@@ -5,9 +5,25 @@
  "captions": {
   "enabled": false
  },
+ "title": {
+  "auto_avoid": true,
+  "_auto_avoid_doc": "2026-12-25 owner: a title over the tweet / page text or the face cam is a defect: the repo renderer moves it to the nearest clear zone (position stays auto = the same default place as before when that place is clear)"
+ },
+ "render": {
+  "static_motion": {
+   "enabled": true,
+   "_doc": "2026-12-25 (run 51808525751 c2 / c3: still page while the creator talks = freeze FAIL): slow drift on the still spans, repo renderer only"
+  }
+ },
  "cuts": {
   "finish_thought": {
    "enabled": true
+  },
+  "ending": {
+   "snap": {
+    "enabled": true,
+    "_doc": "2026-12-25 (run 51808525751 c4: end 0.05 s after the last word, next word bleeding in): repo renderer snaps start / end to the nearest clean pause"
+   }
   }
  },
  "moments": {
@@ -30,7 +46,9 @@
     "method": "facecam_screen",
     "zoom": {
      "mode": "fit_content",
-     "max": 2.5
+     "max": 2.5,
+     "min_fit": 0.8,
+     "_min_fit_doc": "2026-12-25 (run 51808525751 c5: a 1126 px chart column cut by a 1080 px window): repo renderer shows a too-wide target whole down to x0.8 over a blurred fill"
     },
     "include_header": true
    }

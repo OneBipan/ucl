@@ -190,7 +190,8 @@ def _focus_frame(shot, cam, cam_full, cfg, ctx, why, conf, max_cam_frac, prio):
     cpct, cmin = float(cfg.get("margin_pct", FO.CENTER_DEFAULTS["margin_pct"])), float(cfg.get("min_margin_px", FO.CENTER_DEFAULTS["min_margin_px"]))
     for sg in segs:                                  # one centring basis per segment (constant side fill, no horizontal drift)
         sg["ext"] = FO.median_extent([it.get("ext") for it in sg["items"]]) if centre_on else None
-    CK = lambda sg: {"centre": sg.get("ext"), "margin_pct": cpct, "min_margin_px": cmin}
+    fitw = float(zoom.get("min_fit", 1.0))           # spec framing.zoom.min_fit (render_bridge passes 1.0 unless render.engine=repo)
+    CK = lambda sg: {"centre": sg.get("ext"), "margin_pct": cpct, "min_margin_px": cmin, **({"fit_wide": fitw} if fitw < 1.0 else {})}
     # cam panel height: the cam's own aspect, grown (up to cam_hmax) when a segment's crop needs fewer window rows to stay
     # as wide as it wants (wide panel / page at native scale); one value per clip (bridge passes force_cam_h)
     need = cam_h0

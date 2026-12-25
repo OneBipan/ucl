@@ -6,7 +6,8 @@ Plan graphics the engine draws today and the repo renderer draws the same way:
   layer's keyframed zoom about the picture centre, PlanComp shake), emoji / title-emoji PNG overlays.
 Edit effects (render.fx.*, default off; EDL `effects` ops; no trigger planner yet, so nothing places them unless an EDL
 carries them): punch_in (scale + crop, eval=frame, ease), shake (decaying sin/cos crop offset), flash_fx (white flash),
-grade (eq contrast / saturation / gamma over the whole clip).
+grade (eq contrast / saturation / gamma over the whole clip), static_motion (render.static_motion: slow drift where a panel
+stands still; spans found by bulk/render/avoid.static_spans on a probe of the layout, independent of render.fx.enabled).
 SFX: EDL `audio.sfx` cues {file, t, len, gain_db}: each trimmed, faded out, delayed to t and mixed; the speech is ducked to
 0.63 while a cue plays (engine rule). Library-picked SFX (render.sfx.*) are plumbing only: no assets in the repo yet."""
 
@@ -113,7 +114,27 @@ def flash_fx(last, op, W, H, fps, k):
     return flash(last, {"t0": op["t0"], "t1": op.get("t1", float(op["t0"]) + float(op.get("dur_s", 0.12))), "params": op}, W, H, fps, f"x{k}")
 
 
-EFFECT_OPS = ("punch_in", "shake", "flash_fx", "grade")
+def static_motion(last, op, W, H, fps, k):
+    """render.static_motion (EDL effect {op: static_motion, t0, t1, region [x, y, w, h], zoom, speed_px_s}): over a span
+    where the panel's picture stands still, that region is shown at a small constant zoom and drifts slowly up and down
+    (triangle wave of amplitude (zoom - 1) x h / 2 starting at the centre, speed_px_s output px/s), cross-faded in and out
+    over 0.25 s so neither edge of the span pops. Whole pixels per frame: at 16 px/s a 1 px step every ~4 frames at 60 fps,
+    enough for the freeze metric (a 1 px shift of a page moves the 135x240 grid mean by 0.6-1.6 grey levels, threshold
+    0.25), invisible as motion jitter."""
+    t0, t1 = float(op["t0"]), float(op["t1"]); n = max(0.1, t1 - t0)
+    x, y, w, h = [int(v) for v in op["region"]]; z = float(op.get("zoom", 1.03)); v = float(op.get("speed_px_s", 16))
+    zw = max(w + 2, int(-(-w * z // 2)) * 2); zh = max(h + 2, int(-(-h * z // 2)) * 2); amp = max(1.0, (zh - h) / 2.0)
+    fd = min(0.25, n / 4)
+    off = f"(if(lt(mod({v:.3f}*t+{amp:.3f},{4 * amp:.3f}),{2 * amp:.3f}),mod({v:.3f}*t+{amp:.3f},{4 * amp:.3f}),{4 * amp:.3f}-mod({v:.3f}*t+{amp:.3f},{4 * amp:.3f}))-{amp:.3f})"
+    lab = f"smo{k}"
+    return [f"[{last}]split[{lab}m][{lab}c]",
+            f"[{lab}c]trim=start={t0:.3f}:end={t1:.3f},setpts=PTS-STARTPTS,crop={w}:{h}:{x}:{y},scale={zw}:{zh}:flags=bicubic,"
+            f"crop={w}:{h}:x='(iw-ow)/2':y='(ih-oh)/2+{off}',format=yuva420p,fade=t=in:st=0:d={fd:.3f}:alpha=1,"
+            f"fade=t=out:st={max(0.0, n - fd):.3f}:d={fd:.3f}:alpha=1,setpts=PTS+{t0:.3f}/TB[{lab}f]",
+            f"[{lab}m][{lab}f]overlay=x={x}:y={y}:eof_action=pass:enable='between(t,{t0:.3f},{t1:.3f})'[{lab}o]"], f"{lab}o"
+
+
+EFFECT_OPS = ("punch_in", "shake", "flash_fx", "grade", "static_motion")
 
 
 def effect(last, op, W, H, fps, k):
@@ -122,6 +143,7 @@ def effect(last, op, W, H, fps, k):
     if o == "shake": return shake(last, op, W, H, k)
     if o == "grade": return grade(last, op, k)
     if o == "flash_fx": return flash_fx(last, op, W, H, fps, k)
+    if o == "static_motion": return static_motion(last, op, W, H, fps, k)
     raise ValueError(f"effect op {o!r} unknown")
 
 

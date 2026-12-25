@@ -58,8 +58,15 @@ class TestEdlBuild(unittest.TestCase):
     def test_engine_only_graphic_and_layout_are_unsupported(self):
         e = E.build(plan(graphics=[{"id": "meter", "t0": 0, "t1": 2, "params": {}}]), "x_c1.mp4", renderer="repo")
         self.assertIn("graphic meter: engine only", E.unsupported(e))
+        # 2026-12-25: the engine's face_crop is drawn by the repo renderer (bulk/render/layouts.face_crop) when the plan has
+        # the face x; without it the layout stays engine-only
         e = E.build(plan(layout="engine"), "x_c1.mp4", renderer="repo")
+        self.assertEqual(e["layout"]["id"], "face_crop"); self.assertFalse(any("face_crop" in u for u in E.unsupported(e)))
+        P = plan(layout="engine"); P["video"][0]["layout"]["faces_cx"] = None
+        e = E.build(P, "x_c1.mp4", renderer="repo")
         self.assertTrue(any("face_crop" in u for u in E.unsupported(e)))
+        e = E.build(plan(layout="engine"), "x_c1.mp4", renderer="engine")        # engine EDL: reference, unchanged
+        self.assertTrue(e["layout"]["id"].startswith("engine:"))
 
     def test_schema_rejects_bad_edl(self):
         e = E.build(plan(), "x_c1.mp4")

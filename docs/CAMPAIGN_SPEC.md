@@ -35,7 +35,9 @@ See "Fonts and text styles" below for every id.
 keys. Validation errors name the layer file, the key, the expected type / range / choices.
 
 Keys starting with `_` are comments. Open maps (any key allowed): `compliance`, `discovery.extra_cues`,
-`platform.safe_zones`, `platform.length_targets`, `qa.checks`, `framing.layout_for` (validated against bulk/layouts.py).
+`platform.safe_zones`, `platform.length_targets`, `qa.checks`, `framing.layout_for` (validated against bulk/layouts.py),
+`text.clips`, `text.positions` (validated by bulk/textspec.py). Text layer (title, captions, owner text, positions per
+format, auto-avoid): docs/TEXT.md.
 Every switch in one generated list: `docs/SWITCHES.md` (`python -m bulk.switches --write`). Architecture and stage
 contracts: `docs/ARCHITECTURE.md`. Health check of a campaign: `python -m bulk.doctor <campaign>`.
 
@@ -162,9 +164,14 @@ Reader = module that reads the key. RESERVED = documented, not built: when switc
 | `campaign` | string | `"_default"` | campaign folder name (set by resolve) | - |
 | `kind` | string | `"generic"` | free label of the campaign kind (e.g. facecam_screen_stream, podcast) | docs only |
 | `type` | string | `""` | campaign type preset `presets/_types/<type>/campaign.json` layered between _default and the campaign (react_facecam_screen, irl, podcast, gaming, talking_head, sports); run override `type=<t>` | spec.resolve |
-| `output.aspect` | string one of 9:16, 1:1, 16:9 | `"9:16"` | output aspect; only 9:16 is rendered (1:1, 16:9 reserved) | spec_apply -> spec_unhonoured |
+| `output.aspect` | string one of 9:16, 16:9, 1:1, 4:5 | `"9:16"` | output format; the repo renderer draws all four (layouts adapt, text positions per format, docs/TEXT.md); the engine path renders 9:16 only (other values listed in spec_unhonoured there). Non-9:16 clips are REVIEW (`output_format`: QA geometry is measured for 9:16) | bulk/edl.py, bulk/render; spec_unhonoured on the engine path |
 | `output.width` | number range 240..4096 | `1080` | output width px (engine renders 1080) | spec_unhonoured if != 1080 |
 | `output.height` | number range 240..4096 | `1920` | output height px (engine renders 1920) | spec_unhonoured if != 1920 |
+| `output.facecam_screen_by_format.9:16` | string one of stack, full_source | `"stack"` | facecam_screen layout at 9:16: cam panel on top + window below | bulk/render/layouts.adapt |
+| `output.facecam_screen_by_format.16:9` | string one of stack, full_source | `"full_source"` | at 16:9: the whole source frame (cam already in it) fitted to 1920x1080 | bulk/render/layouts.adapt |
+| `output.facecam_screen_by_format.1:1` | string one of stack, full_source | `"stack"` | at 1:1: cam panel (share capped by output.cam_max_share) + window | bulk/render/layouts.adapt |
+| `output.facecam_screen_by_format.4:5` | string one of stack, full_source | `"stack"` | at 4:5: cam panel + window | bulk/render/layouts.adapt |
+| `output.cam_max_share` | number range 0.15..0.7 | `0.42` | stack layouts outside 9:16: the cam panel takes at most this share of the frame height | bulk/render/layouts.adapt |
 | `platform.targets` | list | `["tiktok", "reels", "shorts"]` | platforms whose UI safe zones text must avoid (union of their zones) | placement.safe_margins |
 | `platform.safe_zones` | object | `{"tiktok": {"top": 130, "bottom": 420, "left": 40, "right...` | per platform {top,bottom,left,right} px covered by app UI on 1080x1920 (approximate) | placement.safe_margins |
 | `platform.length_targets` | object | `{"tiktok": [10, 70], "reels": [10, 90], "shorts": [10, 60]}` | RESERVED per-platform length windows [min,max] s | not read (cuts.min_len/max_len are used) |
@@ -232,11 +239,26 @@ Reader = module that reads the key. RESERVED = documented, not built: when switc
 | `cuts.ending.topic_gap_s` | number range 0.3..10 | `1.2` | extending past a pause this long = new topic (penalty) | endings.candidates |
 | `cuts.ending.trim_start` | bool | `true` | when the best ending exceeds cuts.max_len, trim the start to a later clean sentence start in the first beat (else keep and REVIEW) | endings.apply_to_clip |
 | `cuts.ending.loop_min_sim` | number range 0.5..1 | `0.9` | style loop: smallest end-frame / first-frame similarity (normalised correlation, 32x18 grey source frames) | endings.loop_pick |
+| `cuts.ending.snap.enabled` | bool | `false` | repo renderer only, before render: an end / start inside a word, with a tail < min_tail_s or < guard_s before the next word moves to the nearest clean pause (word gap holding tail + guard, quiet in the audio), sentence ends first (type react_facecam_screen: on) | render_bridge.ending_prepare -> endings.snap |
+| `cuts.ending.snap.start` | bool | `true` | also snap the clip start (first word whole, previous word not bleeding in) | endings.snap |
+| `cuts.ending.snap.end` | bool | `true` | snap the clip end | endings.snap |
+| `cuts.ending.snap.max_move_s` | number range 0.1..6 | `2.5` | furthest an edge may move | endings.snap |
+| `cuts.ending.snap.quiet_db` | number range 3..40 | `14` | a pause counts as clean when its audio is this many dB below the clip's speech level | endings.snap |
 | `captions.enabled` | bool | `true` | speech captions on/off (title independent) | spec_apply; qa caption_layer SKIPPED when off |
 | `captions.style` | string | `"seam_highlight"` | caption style name from the registry (caption_styles.json) | spec_apply -> caption_styles |
 | `captions.words_per_page` | number range 1..12 | `3` | words per page (registry styles; engine seam_highlight fixed at 3) | caption_styles._style |
 | `captions.case` | string one of style, upper, lower, sentence, asis | `"style"` | style / upper / lower / sentence / asis | caption_styles |
-| `captions.position` | string one of auto, seam, bottom, top | `"auto"` | auto (placement) / seam / top / bottom | spec_apply + placement |
+| `captions.position` | string one of auto, seam, top, upper_third, center, lower_third, bottom, custom | `"auto"` | auto (free-space placement) / seam / named position (text.positions, % of the frame per format) / custom (x_pct, y_pct) | spec_apply + textspec + placement; bulk/render (other formats, auto_avoid) |
+| `captions.x_pct` | number range 0..100 | `50` | position custom: centre x, % of the frame width | textspec.resolve_xy |
+| `captions.y_pct` | number range 0..100 | `70` | position custom: centre y, % of the frame height | textspec.resolve_xy |
+| `captions.position_by_format.9:16` | string | `""` | position at 9:16 ('' = captions.position) | textspec.position |
+| `captions.position_by_format.16:9` | string | `"bottom"` | position at 16:9 | textspec.position |
+| `captions.position_by_format.1:1` | string | `"bottom"` | position at 1:1 | textspec.position |
+| `captions.position_by_format.4:5` | string | `"lower_third"` | position at 4:5 | textspec.position |
+| `captions.auto_avoid` | bool | `false` | repo renderer: move the captions to the nearest clear zone when a face, the focus target or page text is under them | bulk/render/avoid.py |
+| `captions.mode` | string one of style, word_highlight, phrase, plain | `"style"` | style (as the caption style is) / word_highlight (spoken word highlighted, 3 words) / phrase (no highlight, 7 words on 2 lines) / plain (no highlight, no animation, 4 words); the engine look seam_highlight is drawn as its registry twin karaoke_pop when a mode is set | spec_apply -> caption_styles._style |
+| `captions.max_lines` | number range 1..3 | `1` | lines per caption page (registry styles; wordbox highlight keeps 1) | caption_styles.draw |
+| `captions.max_words` | number range 0..12 | `0` | words per page (0 = words_per_page / the mode's) | textspec.caption_mode |
 | `captions.emoji.enabled` | bool | `true` | emoji next to caption pages (PNG overlays) | spec_apply / caption_styles.draw |
 | `captions.emoji.per_page_max` | number range 0..3 | `1` | emoji per page (1 drawn; >1 listed unhonoured; 0 = off) | spec_apply |
 | `captions.emoji.source` | string one of keywords, llm_tag, none | `"keywords"` | keywords (emoji_map.json) / llm_tag (planner's tags only) / none | spec_apply |
@@ -252,7 +274,7 @@ Reader = module that reads the key. RESERVED = documented, not built: when switc
 | `captions.animation` | string one of style, none, pop, bounce, fade, karaoke | `"style"` | style / none / pop / bounce / fade / karaoke | caption_styles.draw |
 | `captions.red_cap` | number range 0..10 | `2` | max red key words per clip | spec_apply |
 | `title.enabled` | bool | `true` | hook title on/off | spec_apply |
-| `title.text_source` | string one of hook, none | `"hook"` | hook (planner headline text) / none | spec_apply |
+| `title.text_source` | string one of hook, auto, fixed, none | `"hook"` | hook = auto (planner headline through the title gate) / fixed (title.text, the owner's words, not gated) / none | spec_apply |
 | `title.style` | string | `"clean_card"` | title style id from text_styles.json (list: "Fonts and text styles") | spec validation; caption_styles.title_box |
 | `title.font` | string | `"style"` | style / font id from fonts.json (unknown id = validation error); missing on the runner -> DejaVu Sans bold (never the caption font) | caption_styles._title_font |
 | `title.weight` | string one of style, regular, medium, semibold, bold, extrabold, black | `"style"` | picks the sibling weight file of the same family when the library has it | caption_styles.font_info |
@@ -281,6 +303,29 @@ Reader = module that reads the key. RESERVED = documented, not built: when switc
 | `title.fixed_y` | number range 0..1920 | `0` | centre y for placement fixed | spec_apply |
 | `title.max_lines` | number range 1..4 | `2` | max title lines | caption_styles.title_box |
 | `title.duration` | string one of whole_clip, intro | `"whole_clip"` | whole_clip / intro (the engine headline span, ~3.8 s); both drawn as title_box in the title style | spec_apply |
+| `title.text` | string | `""` | the owner's title (text_source fixed; per clip: text.clips / texts.json, docs/TEXT.md) | spec_apply |
+| `title.position` | string one of auto, top, upper_third, center, lower_third, bottom, custom | `"auto"` | auto = the placement rule (title.placement, unchanged) / named position (text.positions) / custom (x_pct, y_pct) | spec_apply + textspec; bulk/render (other formats) |
+| `title.x_pct` | number range 0..100 | `50` | position custom: centre x, % of the width | textspec.resolve_xy |
+| `title.y_pct` | number range 0..100 | `15` | position custom: centre y, % of the height | textspec.resolve_xy |
+| `title.position_by_format.9:16` | string | `""` | position at 9:16 ('' = title.position) | textspec.position |
+| `title.position_by_format.16:9` | string | `"top"` | position at 16:9 | textspec.position |
+| `title.position_by_format.1:1` | string | `"top"` | position at 1:1 | textspec.position |
+| `title.position_by_format.4:5` | string | `"top"` | position at 4:5 | textspec.position |
+| `title.auto_avoid` | bool | `false` | repo renderer: when a face, the focus target, page / tweet text or a chart is under the title, move it to the nearest clear zone (no clear zone: least covered, reported); type react_facecam_screen: on | bulk/render/avoid.py |
+| `text.positions.9:16` | object | `{"top": 14, "upper_third": 30, "center": 50, "lower_third": 66, "bottom": 74}` | named positions at 9:16: text centre y, % of the height (inside the platform safe zones) | textspec.pct |
+| `text.positions.16:9` | object | `{"top": 11, ...}` | named positions at 16:9 | textspec.pct |
+| `text.positions.1:1` | object | `{"top": 11, ...}` | named positions at 1:1 | textspec.pct |
+| `text.positions.4:5` | object | `{"top": 11, ...}` | named positions at 4:5 | textspec.pct |
+| `text.margin_pct` | number range 0..20 | `4` | outside 9:16: text keeps this % of the frame clear at every edge | textspec.margins |
+| `text.avoid.probe_frames` | number range 2..24 | `8` | auto-avoid: frames of the rendered layout looked at (spread over the text's time) | bulk/render/avoid.py |
+| `text.avoid.busy_max` | number range 0..0.6 | `0.02` | auto-avoid: a zone is clear when at most this share of the text box's rows lies over text / chart rows of the screen (page panel; a camera picture does not count) | bulk/render/avoid.py |
+| `text.avoid.step_px` | number range 2..64 | `8` | auto-avoid: search step | bulk/render/avoid.py |
+| `text.avoid.avoid_faces` | bool | `true` | auto-avoid: faces (framing.json, cam and window) are never covered when a clear zone exists | bulk/render/avoid.py |
+| `text.avoid.avoid_focus` | bool | `true` | auto-avoid: the focus target (tweet media, chart, video) counts as covered | bulk/render/avoid.py |
+| `text.avoid.avoid_page_text` | bool | `true` | auto-avoid: busy pixels (text, chart lines) count as covered | bulk/render/avoid.py |
+| `text.items` | list | `[]` | owner text on every clip: [{text, t0, t1 (omit = whole clip), position, x_pct, y_pct, style (title style id), size, colour, auto_avoid}] | spec_apply -> caption_styles.text_item |
+| `text.file` | string | `"texts.json"` | per-clip text file in presets/<campaign>/ (docs/TEXT.md) | textspec.load_file |
+| `text.clips` | object | `{}` | open map clip key (c3, 3, *) -> {title, captions, items}; run override `text.clips.c3.title.text=...` | textspec.clip_block |
 | `overlays.enabled` | bool | `true` | master switch: false removes everything drawn on the picture (captions, title, all graphics, emoji) | spec_apply; QA caption/title checks SKIPPED |
 | `name_tag.enabled` | bool | `false` | engine name badge | spec_apply (removes when false) |
 | `meter.enabled` | bool | `true` | engine meter graphic (label + % bar), when the planner makes one | spec_apply |
@@ -331,6 +376,7 @@ Reader = module that reads the key. RESERVED = documented, not built: when switc
 | `framing.zoom.max` | number range 1.0..3.0 | `2.0` | largest scale (1.0-3.0) of every segment; verified per segment by qa_output zoom (tjr: 2.5) | focus.crop_for, qa_output.zoom_check, verdict |
 | `framing.zoom.min` | number range 1.0..3.0 | `1.0` | smallest scale | facecam_screen.py |
 | `framing.zoom.margin_px` | number range 0..200 | `16` | legacy (pre-focus fit_content); zoom-to-focus uses `framing.focus.margin_frac` | - |
+| `framing.zoom.min_fit` | number range 0.5..1.0 | `1.0` | repo renderer only: a target wider than the window at scale 1 (chart / page column) is shown whole down to this scale over a blurred fill instead of being cut (1.0 = off; type react_facecam_screen 0.8) | focus.crop_for (fit_wide), render_bridge |
 | `framing.focus.page_wide_frac` | number range 0.3..1.0 | `0.7` | a box wider than this share of the frame is a page, never a focus target | focus.page_like |
 | `framing.focus.image_max_frac` | number range 0.2..1.0 | `0.6` | Image boxes narrower than this share are pictures / post areas | focus.select |
 | `framing.focus.margin_frac` | number range 0..0.3 | `0.04` | margin around target + header, share of its width | focus.crop_for |
@@ -357,6 +403,11 @@ Reader = module that reads the key. RESERVED = documented, not built: when switc
 | `render.engine` | engine \| repo | `engine` | who makes the final video: the encrypted engine (default) or bulk/render executing the clip's EDL (docs/EDL.md); bulk.yml input `render_engine` overrides it for one run | bulk/render_bridge.py |
 | `render.threads` | int range 0..64 | `0` | ffmpeg threads of the repo renderer (0 = all cores) | bulk/render |
 | `render.two_pass_loudness` | bool | `true` | repo renderer: measure loudness first (audio only), then apply loudnorm with the measured values + limiter | bulk/render |
+| `render.static_motion.enabled` | bool | `false` | repo renderer: slow vertical drift inside a small zoom on spans where a panel's picture stands still (the freeze rule's metric); declared in the EDL effects; type react_facecam_screen: on | bulk/render/avoid.static_spans + fx.static_motion |
+| `render.static_motion.zoom` | number range 1.005..1.2 | `1.03` | zoom that gives the drift its room | bulk/render/fx.py |
+| `render.static_motion.speed_px_s` | number range 4..80 | `16` | drift speed (output px/s) | bulk/render/fx.py |
+| `render.static_motion.min_static_s` | number range 0.3..5 | `1.0` | still spans at least this long get the drift (the freeze rule REVIEWs from 1.0 s) | bulk/render/avoid.py |
+| `render.static_motion.diff_max` | number range 0.05..2 | `0.25` | still = mean abs grey diff per frame below this on the 135x240 grid (the freeze rule's threshold) | bulk/render/avoid.py |
 | `render.fx.enabled` | bool | `false` | master switch of the repo renderer's edit effects | bulk/edl.py |
 | `render.fx.punch_in.enabled` | bool | `false` | scale-in to `scale` over `ease_ms` (op built; no trigger planner yet -> spec_unhonoured) | bulk/edl.py |
 | `render.fx.punch_in.scale` | number range 1..1.6 | `1.12` | punch-in scale | bulk/render/fx.py |
@@ -376,6 +427,7 @@ Reader = module that reads the key. RESERVED = documented, not built: when switc
 | `render.sfx.library` | string | `""` | sound library manifest (none yet) | bulk/edl.py |
 | `render.sfx.gain_db` | number range -40..6 | `-14` | library sfx gain | bulk/edl.py |
 | `qa.checks.caption_ocr` | required \| advisory | `required` | EDL hook (repo renderer): caption band OCR vs EDL cue text | bulk/qa_output.py |
+| `qa.checks.output_format` | required \| advisory | `required` | repo renderer: a non-9:16 output is REVIEW (QA geometry is 9:16) | bulk/qa_output.py |
 | `qa.checks` | object | `{"face_in_cam": "required", "no_black_gap": "required", "...` | per output check: required / advisory (FAIL -> REVIEW, never PASS); face_in_cam, no_black_gap, caption_layer, screen_text locked required | qa_output.apply_policy |
 
 

@@ -21,7 +21,7 @@ import hashlib, json, os, sys
 VERSION = "ucl-edl-1"
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCHEMA_PATH = os.path.join(HERE, "edl_schema.json")
-REPO_GRAPHICS = ("progress_bar", "flash", "zoom_punch", "emoji_inline", "title_box", "quote_line", "number_pop", "headline")
+REPO_GRAPHICS = ("progress_bar", "flash", "zoom_punch", "emoji_inline", "title_box", "quote_line", "number_pop", "headline", "text_item")
 GEOMETRY_LAYOUTS = ("full_frame", "podcast_split", "gaming_facecam", "passthrough", "sports_follow")
 FX_OPS = ("punch_in", "shake", "flash_fx", "grade")
 
@@ -80,10 +80,13 @@ def validate(edl):
     return errs
 
 
+WHOLE_LAYOUTS = ("full_source", "face_crop", "blur_fit")     # drawn by bulk/render/layouts.py without router segments
+
+
 def unsupported(edl):
     out = list(edl.get("unsupported") or [])
     lid = (edl.get("layout") or {}).get("id")
-    if lid != "facecam_screen" and lid != "segments": out.append(f"layout {lid}: not drawn by the repo renderer")
+    if lid not in ("facecam_screen", "segments") + WHOLE_LAYOUTS: out.append(f"layout {lid}: not drawn by the repo renderer")
     if lid == "segments":
         out += [f"layout segment {s.get('layout')}: not drawn by the repo renderer" for s in edl["layout"].get("segments") or []
                 if s.get("layout") not in ("facecam_screen",) + GEOMETRY_LAYOUTS]
@@ -200,6 +203,134 @@ def _layout(plan, rec, renderer):
     return {"id": f"engine:{lay.get('id')}"}, [f"layout {lay.get('id')!r} (engine framing): no router geometry to draw"], "engine"
 
 
+def _src_dims(plan, rec, path=None):
+    """Source picture size the layout works on: prescale, else layout crop, else the framing record / panel src, else ffprobe."""
+    L0 = (plan.get("video") or [{}])[0]; ps = L0.get("prescale"); lc = (L0.get("layout") or {}).get("crop")
+    if ps: return int(ps[0]), int(ps[1])
+    if lc: return int(lc[2]), int(lc[3])
+    if rec and rec.get("src_w"): return int(rec["src_w"]), int(rec["src_h"])
+    src = ((L0.get("layout") or {}).get("panel") or {}).get("src")
+    if src and src[0]: return int(src[0]), int(src[1])
+    if path and os.path.exists(path):
+        import subprocess
+        r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0", path],
+                           capture_output=True, text=True)
+        try:
+            w, h = r.stdout.strip().split(",")[:2]; return int(w), int(h)
+        except ValueError: pass
+    return 1920, 1080
+
+
+def repo_layout(layout, plan, rec, S, fmt, W, H, path=None):
+    """Repo renderer geometry for its canvas: engine layouts it can draw itself (face_crop, blur_fit; the measured source
+    border cut off), the router's 9:16 geometry adapted to 16:9 / 1:1 / 4:5 (facecam_screen stack or full_source per
+    spec output.facecam_screen_by_format). -> (layout, notes)."""
+    from .render import layouts as LY
+    L0 = (plan.get("video") or [{}])[0]; lay = L0.get("layout") or {}; notes = []
+    border = (rec or {}).get("src_border") or None
+    lid = layout.get("id", "")
+    if lid.startswith("engine:") and lid[7:] in ("face_crop", "blur_fit") and not (lid == "engine:face_crop" and lay.get("faces_cx") is None):
+        sw, sh = _src_dims(plan, rec, path)
+        layout = {"id": lid[7:], "src_w": sw, "src_h": sh, "faces_cx": lay.get("faces_cx"), "border": border,
+                  "source": "plan (engine layout choice, drawn by bulk/render)"}
+        notes.append(f"engine layout {lid[7:]} drawn by the repo renderer" + (f" (source border cut: {border})" if border else ""))
+        return layout, notes
+    if lid == "facecam_screen" and fmt != "9:16":
+        sw, sh = _src_dims(plan, rec, path)
+        mode = (((S or {}).get("output") or {}).get("facecam_screen_by_format") or {}).get(fmt, "stack")
+        if mode == "full_source":
+            notes.append(f"facecam_screen at {fmt}: full_source (whole frame)"); return {"id": "full_source", "src_w": sw, "src_h": sh, "border": border}, notes
+        share = float((((S or {}).get("output") or {}).get("cam_max_share")) or 0.42)
+        layout = LY.adapt_facecam(layout, W, H, sw, sh, share); layout["adapted"]["from_seam"] = int(((lay.get("cam") or {}).get("seam")) or 0)
+        notes.append(f"facecam_screen stacked for {fmt} (cam panel {layout['seam']} px)"); return layout, notes
+    if lid == "segments" and (fmt != "9:16" or border):
+        segs = []
+        for sg in layout.get("segments") or []:
+            sw, sh = int(sg.get("src_w") or 1920), int(sg.get("src_h") or 1080)
+            b = border or {}
+            rect = (int(b.get("left", 0)) + 1) // 2 * 2, (int(b.get("top", 0)) + 1) // 2 * 2
+            rect = rect + (sw - rect[0] - (int(b.get("right", 0)) + 1) // 2 * 2, sh - rect[1] - (int(b.get("bottom", 0)) + 1) // 2 * 2)
+            segs.append(LY.adapt_segment(sg, W, H, rect) if sg.get("layout") != "passthrough" else sg)
+        layout = dict(layout, segments=segs); notes.append(f"router geometry adapted to {fmt}" + (f", source border cut {border}" if border else ""))
+    return layout, notes
+
+
+def _screens_faces(layout, rec, W, H):
+    """-> (screen rects where page text / charts live, face blockers in output px) for the layout as drawn."""
+    lid = layout.get("id"); faces = []
+    if lid == "facecam_screen": return [[0, int(layout["seam"]), W, H]], faces
+    if lid in ("full_source", "blur_fit"): scr = [[0, 0, W, H]]
+    elif lid == "segments":
+        kinds = {sg.get("layout") for sg in layout.get("segments") or []}
+        scr = [[0, 0, W, H]] if kinds & {"passthrough"} else ([[0, int(next(sg.get("cam_h") or 0 for sg in layout["segments"])), W, H]]
+                                                            if kinds == {"gaming_facecam"} else [])
+    else: scr = []
+    if lid == "face_crop" and rec and rec.get("faces"):        # the creator's face through the crop (title never on it)
+        bx, by, bw, bh = (0, 0, int(layout["src_w"]), int(layout["src_h"]))
+        b = layout.get("border") or {}
+        bx, by = int(b.get("left", 0)), int(b.get("top", 0)); bw -= bx + int(b.get("right", 0)); bh -= by + int(b.get("bottom", 0))
+        cw = int(round(bh * W / float(H))); fc = layout.get("faces_cx")
+        cxs = [float(c) for _, c in fc] if isinstance(fc, (list, tuple)) and fc and isinstance(fc[0], (list, tuple)) else [float(fc or bx + bw / 2)]
+        x = max(bx, min(bx + bw - cw, sorted(cxs)[len(cxs) // 2] - cw / 2)); sc = W / float(cw)
+        for f in rec["faces"]:
+            x1, y1, x2, y2 = f["box"]
+            faces.append({"box": [int((x1 - x) * sc) - 24, int((y1 - by) * sc) - 24, int((x2 - x) * sc) + 24, int((y2 - by) * sc) + 24], "kind": "face_window"})
+    return scr, faces
+
+
+def _text_layer(plan, graphics, captions, S, fmt, W, H, M, rec=None, renderer="engine", layout=None):
+    """EDL `text`: every text element with its requested box (output px) and whether it may move (auto_avoid), the
+    face / focus blockers (9:16 facecam geometry), the margins. Outside 9:16 the title / captions / items get their
+    positions for that format here (from the `place` record spec_apply wrote)."""
+    from . import textspec as TS, placement as PL
+    from . import caption_styles as CS
+    if renderer != "repo": return None
+    pm = PL.safe_margins((S or {}).get("platform"), 1080, 1920) if fmt == "9:16" else None
+    mg = TS.margins(S, fmt, W, H, pm)
+    els = []
+    def sec_of(place):
+        p = place or {}
+        return {"position": p.get("position", "auto"), "position_by_format": p.get("by_format") or {}, "x_pct": p.get("x_pct", 50), "y_pct": p.get("y_pct", 50)}
+    for g in graphics:
+        if g.get("id") not in ("title_box", "text_item"): continue
+        pl = g.get("place") or {}
+        if fmt != "9:16":
+            xy = TS.resolve_xy(S, fmt, sec_of(pl), W, H, default="top" if g["id"] == "title_box" else "bottom")
+            g["yc"] = xy["y"]; g.pop("y", None)
+            if xy["x"] != W // 2: g["xc"] = xy["x"]
+            else: g.pop("xc", None)
+        CS._G_OVERRIDE.append(M)
+        try: geo = CS.title_geometry(g, M, W)
+        finally: CS._G_OVERRIDE.pop()
+        x0, y0, bw, bh = geo["box"]
+        if fmt != "9:16": g["yc"] = TS.clamp_y(g["yc"], bh, H, mg)
+        els.append({"kind": "title" if g["id"] == "title_box" else "item", "ref": g.get("item") or g["id"], "cx": int(geo["cx"]), "cy": int(g.get("yc", geo["cy"])),
+                    "w": int(bw), "h": int(bh), "t0": float(g.get("t0", 0)), "t1": float(g.get("t1", plan.get("duration") or 0)),
+                    "auto_avoid": bool(pl.get("auto_avoid")), "position": pl.get("position", "auto")})
+    cap = (captions or {}).get("plan")
+    if captions.get("enabled") and cap:
+        pl = cap.get("place") or {}
+        st = (((S or {}).get("_registry") or {}).get("caption_styles") or {}).get(cap.get("ucl_style") or "seam_highlight") or {"size": 96}
+        ch = (int(min(130, st.get("size", 96)) * 1.35) + 24) * int(((cap.get("ucl") or {}).get("max_lines")) or 1)
+        if fmt != "9:16":
+            xy = TS.resolve_xy(S, fmt, sec_of(pl), W, H, default="bottom")
+            cap["y"] = TS.clamp_y(xy["y"], ch, H, mg); captions["y"] = cap["y"]
+            if xy["x"] != W // 2: cap["xc"] = xy["x"]
+        els.append({"kind": "captions", "ref": "captions", "cx": int(cap.get("xc") or W // 2), "cy": int(cap.get("y") or 760), "w": int(min(W - 80, 1000)),
+                    "h": int(ch), "t0": 0.0, "t1": float(plan.get("duration") or 0), "auto_avoid": bool(pl.get("auto_avoid")),
+                    "position": pl.get("position", "auto")})
+    order = {"title": 0, "captions": 1, "item": 2}; els.sort(key=lambda e: order[e["kind"]])
+    blockers = []
+    seam = int(((((plan.get("video") or [{}])[0].get("layout") or {}).get("cam") or {}).get("seam")) or 0)
+    if fmt == "9:16" and seam and rec:
+        try: blockers = [b for b in PL.geometry(rec, seam, W, H)["blockers"] if b["kind"] in ("face_cam", "face_cam_assumed", "face_window", "focus")]
+        except Exception: blockers = []
+    scr, fcs = _screens_faces(layout or {}, rec, W, H)
+    blockers += fcs
+    av = dict((((S or {}).get("text") or {}).get("avoid")) or {})
+    return {"format": fmt, "canvas": [W, H], "margins": mg, "avoid": av, "elements": els, "blockers": blockers, "screens": scr, "resolved": None}
+
+
 def build(plan, clip, rec=None, spec=None, ending=None, renderer="engine", fonts_dir=None, metrics=None):
     """Plan as rendered (+ framing record, spec, ending report) -> EDL dict (see the module doc)."""
     from .render import text as TX
@@ -211,8 +342,18 @@ def build(plan, clip, rec=None, spec=None, ending=None, renderer="engine", fonts
     if len(V) > 1: un.append(f"{len(V) - 1} extra video layer(s) (region overlays): engine only")
     for k in ("gradient", "eq", "css_filter"):
         if L0.get(k): un.append(f"layer {k}: engine only")
-    layout, lu, fnote = _layout(plan, rec, renderer); un += lu
+    layout, lu, fnote = _layout(plan, rec, renderer)
+    from . import textspec as TS
+    fmt = TS.aspect(S) if renderer == "repo" else "9:16"
+    W, H = TS.FORMATS[fmt] if renderer == "repo" else (int(o.get("w", 1080)), int(o.get("h", 1920)))
+    if renderer == "repo":
+        src0 = ((plan.get("sources") or {}).get("main") or {}).get("path", "")
+        layout, ln = repo_layout(layout, plan, rec, S, fmt, W, H, src0)
+        if ln: fnote += "; " + "; ".join(ln)
+        if layout.get("id") in WHOLE_LAYOUTS: lu = [u for u in lu if not u.startswith("layout ")]
+    un += lu
     intent.append({"op": "layout", "switch": "framing.layout_for", "on": True, "why": fnote})
+    if fmt != "9:16": intent.append({"op": "format", "switch": "output.aspect", "on": True, "why": f"canvas {W}x{H}"})
     spans = [{"in": round(float(c["in"]), 3), "out": round(float(c["out"]), 3), "at": round(float(c["at"]), 3),
               **({"freeze": True} if c.get("freeze") else {})} for c in L0.get("clips") or []]
     freezes = [{"t0": c["at"], "t1": round(c["at"] + c["out"] - c["in"], 3), "why": "plan freeze clip"} for c in spans if c.get("freeze")]
@@ -226,6 +367,9 @@ def build(plan, clip, rec=None, spec=None, ending=None, renderer="engine", fonts
         intent.append({"op": op, "switch": f"render.fx.{op}.enabled", "on": on, "why": "edit effect (repo renderer)"})
         if on and op == "grade": effects.append(dict(FXs.get(op) or {}, op="grade", t0=0.0, t1=D))
         elif on: unh.append(f"render.fx.{op}: renderer op built, no trigger planner yet (nothing placed)")
+    smo = R.get("static_motion") or {}
+    intent.append({"op": "static_motion", "switch": "render.static_motion.enabled", "on": bool(smo.get("enabled")) and renderer == "repo",
+                   "why": "slow drift where a panel stands still (spans measured on a probe of the layout by bulk/render)"})
     sx = R.get("sfx") or {}
     if sx.get("enabled"): unh.append("render.sfx: mixing built, no sound library in the repo yet (nothing placed)")
     graphics = []
@@ -234,19 +378,25 @@ def build(plan, clip, rec=None, spec=None, ending=None, renderer="engine", fonts
         if d["drawn_by"] == "engine_only": un.append(f"graphic {g.get('id')}: engine only")
         graphics.append(d); intent.append({"op": f"graphic:{g.get('id')}", "switch": f"{g.get('id')}.enabled", "on": True, "why": str(g.get("why") or "")[:120]})
     M = metrics or TX.TextMetrics(fonts_dir)
+    import copy
+    cap0 = copy.deepcopy(plan.get("captions")) or None      # the EDL's own copy: the text layer may move it (never the plan)
+    text = _text_layer(plan, graphics, {"enabled": bool(cap0 and cap0.get("words")), "plan": cap0}, S, fmt, W, H, M, rec, renderer, layout)
+    if text and any(e["auto_avoid"] for e in text["elements"]):
+        intent.append({"op": "text_auto_avoid", "switch": "title/captions.auto_avoid", "on": True,
+                       "why": ", ".join(e["kind"] for e in text["elements"] if e["auto_avoid"])})
     tb = next((g for g in graphics if g.get("id") == "title_box"), None); title = None
     if tb:
         box = None
         try:
             from . import caption_styles as CS
             CS._G_OVERRIDE.append(M)
-            try: box = CS.title_geometry(tb, M)["box"]
+            try: box = CS.title_geometry(tb, M, W)["box"]
             finally: CS._G_OVERRIDE.pop()
         except Exception: box = None
         title = {"text": tb.get("text", ""), "t0": float(tb.get("t0", 0)), "t1": float(tb.get("t1", D)), "box": box, "yc": tb.get("yc"),
                  "y": tb.get("y"), "style": tb.get("style")}
     intent.append({"op": "title", "switch": "title.enabled", "on": bool(tb), "why": "hook title" if tb else "no title graphic in the plan"})
-    cap = plan.get("captions") or None
+    cap = cap0
     if cap and cap.get("ass"): un.append("captions from a prebuilt ASS file: engine only")
     hide = [(g["t0"], g["t1"]) for g in graphics if g.get("id") == "end_card"]
     on = bool(cap and cap.get("words"))
@@ -270,11 +420,13 @@ def build(plan, clip, rec=None, spec=None, ending=None, renderer="engine", fonts
     src = ((plan.get("sources") or {}).get("main") or {}).get("path", "")
     psrc = ((L0.get("layout") or {}).get("panel") or {}).get("src") or [None, None]
     edl = {"version": VERSION, "clip": clip, "renderer": renderer,
-           "canvas": {"w": int(o.get("w", 1080)), "h": int(o.get("h", 1920)), "fps": o.get("fps", 60)}, "duration": round(D, 3),
+           "canvas": {"w": int(W), "h": int(H), "fps": o.get("fps", 60), **({"format": fmt} if renderer == "repo" else {})}, "duration": round(D, 3),
            "source": {"path": src, "w": psrc[0], "h": psrc[1]}, "fonts_dir": fonts_dir,
            "video": {"spans": spans, "crop": (L0.get("layout") or {}).get("crop"), "prescale": L0.get("prescale")},
-           "layout": layout, "title": title, "captions": captions, "graphics": graphics, "overlays": [], "effects": effects,
-           "audio": audio, "freezes": freezes, "render": {"threads": int(R.get("threads") or 0)}, "intent": intent,
+           "layout": layout, "title": title, "captions": captions, "graphics": graphics, "overlays": [], "effects": effects, "text": text,
+           "audio": audio, "freezes": freezes, "intent": intent,
+           "render": {"threads": int(R.get("threads") or 0),
+                      **({"static_motion": {k: v for k, v in smo.items() if not str(k).startswith("_")}} if smo.get("enabled") and renderer == "repo" else {})},
            "unsupported": sorted(set(un)), "unhonoured": unh,
            "provenance": {"plan_sha256": _sha({k: v for k, v in plan.items() if not str(k).startswith("_")}),
                           "spec_sha256": _get(S, "_meta", "sha256"), "framing": fnote, "font_engine": M.engine_font}}

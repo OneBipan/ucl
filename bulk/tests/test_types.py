@@ -8,7 +8,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 FIX = os.path.join(HERE, "fixtures", "spec_before_types_52a6f90.json")
 NEW_TOP = {"type", "moments", "render"}                         # new top-level sections
 NEW_FRAMING = {"layout_for", "layouts"}               # new framing keys
-NEW_KEYS = {"qa.checks.caption_ocr"}                  # 2026-12-24: EDL caption OCR check policy (repo renderer only)
+NEW_KEYS = {"qa.checks.caption_ocr", "qa.checks.output_format"}                  # 2026-12-24: EDL caption OCR check policy (repo renderer only)
+# 2026-12-25 text system + output formats + repo-renderer fixes: new keys only (no existing value changes)
+NEW_PREFIXES = ("text.", "output.facecam_screen_by_format.", "output.cam_max_share", "title.text", "title.position", "title.x_pct", "title.y_pct",
+                "title.auto_avoid", "captions.x_pct", "captions.y_pct", "captions.position_by_format.", "captions.auto_avoid", "captions.mode",
+                "captions.max_lines", "captions.max_words", "cuts.ending.snap.", "framing.zoom.min_fit")
 
 
 def flat(d, p=""):
@@ -34,7 +38,7 @@ class TestTjrIdentical(unittest.TestCase):
             for k in b:
                 if k in a: continue
                 top = k.split(".")[0]
-                self.assertTrue(top in NEW_TOP or (top == "framing" and k.split(".")[1] in NEW_FRAMING) or k in NEW_KEYS, f"{key}: unexpected new key {k}")
+                self.assertTrue(top in NEW_TOP or (top == "framing" and k.split(".")[1] in NEW_FRAMING) or k in NEW_KEYS or k.startswith(NEW_PREFIXES), f"{key}: unexpected new key {k}")
             self.assertEqual(hashlib.sha256(json.dumps(reg, sort_keys=True, ensure_ascii=False).encode()).hexdigest(), rec["registry_sha256"],
                              f"{key}: registry changed")
 
@@ -44,7 +48,8 @@ class TestTjrIdentical(unittest.TestCase):
         lay = [l["layer"] for l in S["_meta"]["layers"]]
         self.assertEqual(lay[:2], ["default", "type"])
         self.assertIn("campaign", lay)
-        self.assertEqual(S["framing"]["zoom"], {"mode": "fit_content", "max": 2.5, "min": 1.0, "margin_px": 16})
+        # 2026-12-25: + min_fit 0.8 (repo renderer only: a too-wide target shown whole; the engine path keeps zoom.min)
+        self.assertEqual(S["framing"]["zoom"], {"mode": "fit_content", "max": 2.5, "min": 1.0, "margin_px": 16, "min_fit": 0.8})
         self.assertEqual(SP.not_implemented_enabled(S), [])        # spec_unhonoured unchanged for TJR
         self.assertTrue(S["cuts"]["finish_thought"]["enabled"])
         self.assertFalse(S["captions"]["enabled"])

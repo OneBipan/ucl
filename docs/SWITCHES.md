@@ -17,13 +17,21 @@ RESERVED = not built: switching it on changes nothing on screen and is listed in
 | `cuts.finish_thought.enabled` | off | off | on | on | on | off | on | on | built | extend an unfinished ending by whole following sentences |
 | `cuts.ending.enabled` | on | on | on | on | on | on | on | on | built | payoff-aware ending: end search + tail + fade (section Endings); false = old cut, legacy QA ending check |
 | `cuts.ending.trim_start` | on | on | on | on | on | on | on | on | built | when the best ending exceeds cuts.max_len, trim the start to a later clean sentence start in the first beat (else keep and REVIEW) |
+| `cuts.ending.snap.enabled` | off | off | off | off | on | off | off | on | built (bulk/endings.snap_plan via render_bridge, render.engine=repo only) | repo renderer only, before render: an end / start inside a word, with a tail < min_tail_s or < guard_s before the next word moves to the nearest clean pause (word gap holding tail + guard, quiet in the audio), sentence ends first (type react_facecam_screen: on) |
+| `cuts.ending.snap.start` | on | on | on | on | on | on | on | on | built (bulk/endings.snap_plan via render_bridge, render.engine=repo only) | also snap the clip start (first word whole, previous word not bleeding in) |
+| `cuts.ending.snap.end` | on | on | on | on | on | on | on | on | built (bulk/endings.snap_plan via render_bridge, render.engine=repo only) | snap the clip end |
 | `captions.enabled` | on | on | on | on | off | off | on | off | built (bulk/caption_styles.py) | speech captions on/off (title independent) |
+| `captions.auto_avoid` | off | off | off | off | off | off | off | off | built (bulk/render/avoid.py, render.engine=repo; engine path: not applied) | repo renderer: move the captions to the nearest clear zone when a face, the focus target or page text is under them |
 | `captions.emoji.enabled` | on | on | on | on | on | on | on | on | built (bulk/caption_styles.py) | emoji next to caption pages (PNG overlays) |
 | `title.enabled` | on | on | on | on | on | on | on | on | built (bulk/caption_styles.py + bulk/titles.py) | hook title on/off |
 | `title.distinct_from_captions` | on | on | on | on | on | on | on | on | built | validation error when title and captions resolve to the same font (owner rule 2026-12-23) |
 | `title.rules.require_concrete` | on | on | on | on | on | on | on | on | built | reject a title with no number / name and < 3 specific words |
 | `title.rules.reject_generic` | on | on | on | on | on | on | on | on | built | reject hype words (crazy, insane, honestly ...) without 2 specific words |
 | `title.emoji.enabled` | off | off | off | off | off | off | off | off | built (bulk/caption_styles.py) | emoji in the title as PNG overlays (keyword map) |
+| `title.auto_avoid` | off | off | off | off | on | off | off | on | built (bulk/render/avoid.py, render.engine=repo; engine path: not applied) | repo renderer: when a face, the focus target, page / tweet text or a chart is under the title, move it to the nearest clear zone (no clear zone: least covered, reported); type react_facecam_screen: on |
+| `text.avoid.avoid_faces` | on | on | on | on | on | on | on | on | built (bulk/render/avoid.py, render.engine=repo; engine path: not applied) | auto-avoid: faces (framing.json, cam and window) are never covered when a clear zone exists |
+| `text.avoid.avoid_focus` | on | on | on | on | on | on | on | on | built (bulk/render/avoid.py, render.engine=repo; engine path: not applied) | auto-avoid: the focus target (tweet media, chart, video) counts as covered |
+| `text.avoid.avoid_page_text` | on | on | on | on | on | on | on | on | built (bulk/render/avoid.py, render.engine=repo; engine path: not applied) | auto-avoid: busy pixels (text, chart lines) count as covered |
 | `overlays.enabled` | on | on | on | on | on | on | on | on | built | master switch: false removes everything drawn on the picture (captions, title, all graphics, emoji) |
 | `name_tag.enabled` | off | off | off | off | off | off | off | off | built (engine) | engine name badge |
 | `meter.enabled` | on | on | on | on | on | on | on | on | built (engine) | engine meter graphic (label + % bar), when the planner makes one |
@@ -63,6 +71,7 @@ RESERVED = not built: switching it on changes nothing on screen and is listed in
 | `framing.no_gap` | on | on | on | on | on | on | on | on | built | always true (false -> unhonoured) |
 | `framing.hud_avoid.enabled` | off | off | off | off | off | off | off | off | RESERVED: HUD avoidance not built | RESERVED gameplay HUD avoidance |
 | `render.two_pass_loudness` | on | on | on | on | on | on | on | on | built (bulk/render, render.engine=repo) | repo renderer: measure loudness first (audio only), then apply loudnorm with the measured values + limiter |
+| `render.static_motion.enabled` | off | off | off | off | on | off | off | on | built (bulk/render, render.engine=repo; independent of render.fx.enabled) | repo renderer: slow vertical drift inside a small zoom on spans where a panel's picture stands still (the freeze rule's metric); declared in the EDL effects; type react_facecam_screen: on |
 | `render.fx.enabled` | off | off | off | off | off | off | off | off | built (bulk/render, render.engine=repo) | master switch of the repo renderer's edit effects |
 | `render.fx.punch_in.enabled` | off | off | off | off | off | off | off | off | op built (bulk/render); no trigger planner yet: listed in spec_unhonoured when on | scale-in to `scale` over `ease_ms` (op built; no trigger planner yet -> spec_unhonoured) |
 | `render.fx.shake.enabled` | off | off | off | off | off | off | off | off | op built (bulk/render); no trigger planner yet: listed in spec_unhonoured when on | decaying shake (op built; no trigger planner yet -> spec_unhonoured) |
@@ -78,6 +87,24 @@ RESERVED = not built: switching it on changes nothing on screen and is listed in
 | `render.threads` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | ffmpeg threads of the repo renderer (0 = all cores) |
 
 Run input: bulk.yml `render_engine` (empty = the spec value; `repo` / `engine` override it for the render jobs only).
+
+## Text layer and output format (docs/TEXT.md; positions = name per format, auto = the placement rule)
+
+| key | _default | type:gaming | type:irl | type:podcast | type:react_facecam_screen | type:sports | type:talking_head | tjr |
+|---|---|---|---|---|---|---|---|---|
+| `output.aspect` | 9:16 | 9:16 | 9:16 | 9:16 | 9:16 | 9:16 | 9:16 | 9:16 |
+| `framing.zoom.min_fit` | 1.0 | 1.0 | 1.0 | 1.0 | 1.0 | 1.0 | 1.0 | 1.0 |
+| `title.text_source` | hook | hook | hook | hook | hook | hook | hook | hook |
+| `captions.mode` | style | style | style | style | style | style | style | style |
+| title position 9:16 | auto | auto | auto | auto | auto | auto | auto | auto |
+| title position 16:9 | top | top | top | top | top | top | top | top |
+| title position 1:1 | top | top | top | top | top | top | top | top |
+| title position 4:5 | top | top | top | top | top | top | top | top |
+| captions position 9:16 | auto | auto | bottom | auto | auto | auto | auto | auto |
+| captions position 16:9 | bottom | bottom | bottom | bottom | bottom | bottom | bottom | bottom |
+| captions position 1:1 | bottom | bottom | bottom | bottom | bottom | bottom | bottom | bottom |
+| captions position 4:5 | lower_third | lower_third | lower_third | lower_third | lower_third | lower_third | lower_third | lower_third |
+| text items (every clip) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 
 ## Moment signals (bulk/moments): weight per column (0 or off = not used)
 
@@ -137,6 +164,7 @@ required = a failure decides the verdict; advisory = its FAIL becomes REVIEW (ne
 | `framing_handoff` | required | required | required | required | required | required | required | required |  | router confidence < 0.6: agent handoff |
 | `framing_fallback` | required | required | required | required | required | required | required | required |  | router found no bridge-rendered shot: engine framing used |
 | `caption_ocr` | required | required | required | required | required | required | required | required |  | repo renderer EDL: OCR of the caption band matches the EDL cue text |
+| `output_format` | required | required | required | required | required | required | required | required |  | repo renderer: output format other than 9:16 (QA geometry is 9:16): always REVIEW |
 
 ## On-screen elements (bulk/overlays.py)
 

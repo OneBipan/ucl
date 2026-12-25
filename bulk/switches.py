@@ -52,6 +52,10 @@ def status_of(key):
         st = {"bridge": "rendered", "geometry": "geometry only (engine framing + REVIEW framing_fallback)", "engine": "engine fallback"}[r]
         return st + ("; drawn by bulk/render when render.engine=repo" if r == "geometry" and LY.LAYOUTS[m.group(1)].get("repo") else "")
     if key == "moments.enabled": return "stage moments (bulk/moments; bulk.yml stage=moments)"
+    if key in ("title.auto_avoid", "captions.auto_avoid") or key.startswith("text.avoid."):
+        return "built (bulk/render/avoid.py, render.engine=repo; engine path: not applied)"
+    if key.startswith("render.static_motion."): return "built (bulk/render, render.engine=repo; independent of render.fx.enabled)"
+    if key.startswith("cuts.ending.snap."): return "built (bulk/endings.snap_plan via render_bridge, render.engine=repo only)"
     if key == "render.two_pass_loudness": return "built (bulk/render, render.engine=repo)"
     if key in ("render.fx.enabled", "render.fx.grade.enabled"): return "built (bulk/render, render.engine=repo)"
     if key.startswith("render.fx."): return "op built (bulk/render); no trigger planner yet: listed in spec_unhonoured when on"
@@ -90,6 +94,15 @@ def render(root=SP.ROOT):
     for k in ("render.engine", "render.threads"):
         L.append(f"| `{k}` | " + " | ".join(_v(SP.get(S, k)) for _, S in cols) + f" | {mean.get(k, '')} |")
     L += ["", "Run input: bulk.yml `render_engine` (empty = the spec value; `repo` / `engine` override it for the render jobs only)."]
+    from . import textspec as TS
+    L += ["", "## Text layer and output format (docs/TEXT.md; positions = name per format, auto = the placement rule)", "",
+          "| key | " + " | ".join(l for l, _ in cols) + " |", "|" + "---|" * (len(cols) + 1)]
+    for k in ("output.aspect", "framing.zoom.min_fit", "title.text_source", "captions.mode"):
+        L.append(f"| `{k}` | " + " | ".join(_v(SP.get(S, k)) for _, S in cols) + " |")
+    for what in ("title", "captions"):
+        for f in TS.FORMATS:
+            L.append(f"| {what} position {f} | " + " | ".join(TS.position(S.get(what) or {}, f) for _, S in cols) + " |")
+    L.append("| text items (every clip) | " + " | ".join(str(len(SP.get(S, "text.items") or [])) for _, S in cols) + " |")
     L += ["", "## Moment signals (bulk/moments): weight per column (0 or off = not used)", "",
           "| signal | " + " | ".join(l for l, _ in cols) + " | family | platforms | status |", "|" + "---|" * (len(cols) + 4)]
     for k, d in SIGNALS.items():
