@@ -14,7 +14,7 @@ rules = spec title.rules.* (lengths, thresholds; per-run overridable). Used by:
   the agent           `python -m bulk.titles prompt|check|suggest` (AGENT.md)
 
 evaluate(title, evidence, rules, lex) -> {"ok", "score", "reasons" (why rejected), "concrete", "generic", "support"}
-  rejects: too long / short, more emoji than allowed, an empty phrase without specifics, generic hype without >= 2
+  rejects: too long / short, more emoji than allowed, a swear word (SWEAR_RX, the engine's heading rule), an empty phrase without specifics, generic hype without >= 2
   specific words, no concrete who/what (require_concrete), a number not in the evidence, content-word support below
   support_min (only when evidence is given; support "unchecked" otherwise).
 
@@ -26,6 +26,10 @@ import json, os, re, sys
 
 ROOT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "presets")
 EMOJI_RX = re.compile(r"[\U0001F000-\U0001FAFF\u2600-\u27BF]\uFE0F?")
+# swear words the engine refuses in a heading (its director stops the whole clip: "swear word in heading" -> render FAIL).
+# Same reach as that rule: substrings for the strong words, whole words for ass / asshole / cock. A starred form (f***,
+# sh*t) is not matched, the same as the engine.
+SWEAR_RX = re.compile(r"f+u+c*k|shit|bitch|cunt|\bass(?:hole)?\b|dick|pussy|cock\b|coochie|nigg", re.I)
 DEFAULT_RULES = {"max_chars": 60, "min_words": 4, "max_words": 12, "min_score": 3.0, "require_concrete": True,
                  "support_min": 0.6, "reject_generic": True}
 
@@ -100,6 +104,7 @@ def evaluate(title, evidence=None, rules=None, lex=None):
     if len(ws) < R["min_words"]: reasons.append(f"too short: {len(ws)} words < {R['min_words']}")
     if len(ws) > R["max_words"]: reasons.append(f"too long: {len(ws)} words > {R['max_words']}")
     if len(emo) > R["emoji_max"]: reasons.append(f"{len(emo)} emoji > allowed {R['emoji_max']} (title.emoji)")
+    if SWEAR_RX.search(plain): reasons.append("swear word (the engine stops a clip whose heading swears)")
     empties = [p for p in L["empty_phrases"] if f" {_norm_phrase(p)} " in low]
     if empties and len(specific) - len(_phrase_words(empties)) < 2 and not nums:
         reasons.append(f"empty phrase: {empties[0]!r} with no specifics")

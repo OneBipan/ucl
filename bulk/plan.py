@@ -42,6 +42,22 @@ def _loud_runs(a, b, audio, quiet):
     return [(round(x, 2), round(y, 2)) for x, y in runs if y - x >= 0.8]
 
 
+FIELD_CUT = 160          # the engine planner cuts payoff / event / cause at 160 characters, often mid-word
+
+
+def spoken_evidence(clip):
+    """payoff / event / cause as title evidence: one field per line (a sentence never runs from one field into the
+    next), a field cut at FIELD_CUT without closing punctuation loses its unfinished last sentence (no 'righ' words),
+    repeated fields once."""
+    out = []
+    for k in ("payoff", "event", "cause"):
+        t = re.sub(r"\s+", " ", str(clip.get(k) or "")).strip()
+        if len(t) >= FIELD_CUT and not re.search(r"[.!?]$", t):
+            m = list(re.finditer(r"[.!?](?=\s)", t)); t = t[:m[-1].end()] if m else ""
+        if t and t not in out: out.append(t)
+    return "\n".join(out)
+
+
 def clean_heading(clip, comp, spec=None, campaign="_default"):
     """Hook title for the clip (bulk/titles.py; spec title.rules). The engine heading is the first words of the clip with a
     'Name:' prefix, cut mid-phrase; an agent title may be generic hype. Kept only when it passes the title gate (specific,
@@ -51,7 +67,7 @@ def clean_heading(clip, comp, spec=None, campaign="_default"):
     -> picked title ('' when none); clip['title_gate'] carries the verdict and candidates."""
     from . import titles as TT
     R = TT.rules_of(spec); lex = TT.lexicon(campaign)
-    spoken = " ".join(str(clip.get(k) or "") for k in ("payoff", "event", "cause"))
+    spoken = spoken_evidence(clip)
     ev = {"spoken": spoken, "screen": str(clip.get("title_evidence") or "")}
     given = str(clip.get("title") or clip.get("heading") or "").strip()
     pick, gate = "", {}
