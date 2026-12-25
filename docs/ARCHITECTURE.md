@@ -1,11 +1,13 @@
-# UCL architecture (2026-12-24)
+# UCL architecture (2026-12-24; text layer, output formats, repo-renderer fixes 2026-12-25)
 
-Long VOD (Kick / Twitch / YouTube) -> short vertical clips 1080x1920 with audio. GitHub Actions (`.github/workflows/bulk.yml`)
+Long VOD (Kick / Twitch / YouTube) -> short vertical clips 1080x1920 with audio (repo renderer: also 16:9 / 1:1 / 4:5,
+spec `output.aspect`). GitHub Actions (`.github/workflows/bulk.yml`)
 does the heavy work; an agent (any AI or a human, `AGENT.md`) only answers what the system asks (uncertain moments, hook
 titles, REVIEW stills). Everything a stage needs is a file; every stage can be re-run alone from its input files.
 Secrets: `UCL_KEY` lives only as a repo secret on the runner. `*.enc` = AES-256-CBC PBKDF2 200 000 (job specs, packs,
 plans, results, the engine). Public artifacts are verdict-style only (verdict.json, summary.json, PASS clips, one still
-per REVIEW clip); everything else is uploaded encrypted.
+per REVIEW clip, for a FAIL clip one still at its middle + one inside each failing freeze / black span (max 3), frames
+only); everything else is uploaded encrypted.
 
 Which switch is on where: `docs/SWITCHES.md` (generated). One campaign's health: `python -m bulk.doctor <campaign>`.
 Every spec key: `docs/CAMPAIGN_SPEC.md`.
@@ -24,8 +26,9 @@ Every spec key: `docs/CAMPAIGN_SPEC.md`.
 | 5 | fetch | engine `ucl/sections.py fetch` | job.json, answer.json (the clip) | `sections.json` {windows:[{a,b,path,bytes}], clips:[index]} | render job |
 | 6 | render | `bulk/render_bridge.py` (framing router + spec_apply + caption styles) -> engine produce + verify | spec.json, plan, sections, words | `clips/<fid>_c<n>.mp4`, `.plan.json`, `framing/framing.json`, engine `produce_<fid>.json` | render job |
 | 6b | EDL + repo render (`render.engine=repo`) | `bulk/edl.py` + `bulk/render` (ffmpeg) replacing the engine's `editplan.compile_plan` per clip | the plan as rendered, framing record, spec | `clips/<fid>_c<n>.edl.json` (`ucl-edl-1`, docs/EDL.md), the mp4; engine-only content -> engine compile for that clip, reason in framing.json `render_engine` | render job |
+| 6c | picture pass (repo only, 2026-12-25) | `bulk/render/avoid.py` via `bulk/render.picture_pass` | the EDL (canvas, layout, text elements, `render.static_motion`) | one probe of the drawn layout (no text) -> `text.resolved` (title / captions / items moved clear of faces, focus, page text, charts when `auto_avoid`), `effects` static_motion spans (still panels drift), after the encode `render.static_motion_after` (still left per span, one retry at double speed); EDL rewritten as drawn, positions copied to framing.json `spec_applied[].placement` | render job |
 | 7 | output QA | `bulk/qa_output.py` (checks in `bulk/qa_registry.py` order) | mp4, plan, framing.json, words, meta, spec | `<fid>_c<n>.qa_output.json` {overall, checks:[{id,status,evidence}], reasons, advisory} | render job |
-| 8 | verdict | bulk.yml inline (explicit settle rules only) | engine checks + output QA | `verdict.json` {final PASS/REVIEW/FAIL, reasons, spec_sha256, spec_unhonoured, output_checks, engine_checks}; public: verdict, PASS mp4, REVIEW still | render job |
+| 8 | verdict | bulk.yml inline (explicit settle rules only) | engine checks + output QA | `verdict.json` {final PASS/REVIEW/FAIL, reasons, spec_sha256, spec_unhonoured, output_checks, engine_checks}; public: verdict, PASS mp4, REVIEW still, FAIL stills (middle + failing spans) | render job |
 
 The spec (`bulk/spec.py resolve`) is resolved once per job, written to `spec.json`, its sha256 logged and stored in every
 verdict / moments.json. `spec_unhonoured` lists every key the run could not honour (nothing pretends to work).
@@ -94,7 +97,8 @@ path never run on GitHub; YouTube comments / captions, Twitch chat inside the mo
 not decrypted there -> recorded as failed) untested); layouts full_frame, podcast_split, gaming_facecam, passthrough,
 sports_follow compute geometry into framing.json but render_bridge does not draw them (engine framing + REVIEW
 framing_fallback).
-Wired 2026-12-24, offline-tested only (no runner run yet): moments -> render, behind the bulk.yml input `from_moments`
+Wired 2026-12-24; ran once on GitHub 2026-12-25 (run 51808525751, from_moments=true render_engine=repo: success, 5 clips,
+0 PASS; the defects it showed are the 2026-12-25 fixes below): moments -> render, behind the bulk.yml input `from_moments`
 (default `false` = the jobs/<job>_bulkplans.json.enc path, unchanged). `stage=render from_moments=true`: tests -> moments
 -> winpack (fetch ONLY the moment windows at the analysis format, coarse map + ASR on those windows only, pack in the
 analyze layout, candidates rebuilt on the window words, compliance-flagged candidates not planned, bulk/plan.py, clamp
@@ -104,15 +108,35 @@ the plans never need it. Faces / OCR are not measured in winpack (the render job
 Offline: `bulk/tests/test_winpack.py` (fake fetch / coarse / ASR; engine planner + sections subjob when importable) and a
 local CI simulation with the real engine fetch (file source), coarse map, Parakeet ASR, planner and sections fetch.
 Reserved (switch exists, listed in spec_unhonoured when on): watermark, CTA, intro hook, music, sfx control, punch-in,
-HUD avoidance, logo blur, translation, required text, spoken-word bleeping, non-9:16 output (docs/SWITCHES.md RESERVED).
+HUD avoidance, logo blur, translation, required text, spoken-word bleeping, non-9:16 output on the ENGINE path
+(docs/SWITCHES.md RESERVED).
+
+Built 2026-12-25, offline-tested only (unit tests + local render-job simulation; no runner run yet):
+- Text layer (docs/TEXT.md, `bulk/textspec.py`): title / captions / extra text items on-off, owner text (`title.text_source
+  fixed`, `title.text`), per-clip text (`text.clips`, `presets/<campaign>/texts.json`), named positions per output format
+  (`text.positions`, `*.position`, `*.position_by_format`, custom x / y %), caption modes (`captions.mode`, `max_lines`,
+  `max_words`). Both renderers draw positions / items / modes; auto-avoid (`title.auto_avoid`, `captions.auto_avoid`, item
+  `auto_avoid`) needs the repo renderer (bulk/render/avoid.py).
+- Output formats (repo renderer): `output.aspect` 9:16 / 16:9 / 1:1 / 4:5; facecam_screen stack or full_source per format
+  (`output.facecam_screen_by_format`, `output.cam_max_share`); other layouts re-cut. Non-9:16 clips are always REVIEW
+  (QA `output_format`).
+- Repo-renderer fixes from run 51808525751: chart / wide column shown whole down to `framing.zoom.min_fit` (TJR type 0.8;
+  page-colour or blurred fill; framing/focus.crop_for `fit_wide`); QA content_centered skips light price charts
+  (`qa_output.is_chart`, pages still measured); start / end snapped to a clean pause (`cuts.ending.snap`, TJR type on);
+  still panels drift (`render.static_motion`, TJR type on); the engine layouts face_crop / blur_fit drawn by bulk/render
+  with the measured source border cut (render_bridge.frame_border); FAIL clips get public stills. All of these are
+  repo-renderer only: `render.engine=engine` plans and EDL-free engine renders are unchanged (min_fit forced to 1.0,
+  snap / static_motion / auto-avoid / border not applied, engine EDL text = null).
 
 ### Renderer ownership (2026-12-24, owner option B)
 `render.engine=engine` (default): the encrypted engine compiles the plan; an EDL is still written (reference only, no QA
 effect). `render.engine=repo`: `bulk/render` executes the EDL: same facecam_screen filter text as render_bridge, the five
 geometry layouts drawn, title / captions / text graphics from bulk/caption_styles.py + bulk/render/text.py at the plan's
 positions, progress bar / flash / zoom punch / layer zoom as the engine draws them, planner sfx cues mixed, two-pass
-loudness to the plan target, ffmpeg threads = all cores. QA hooks read repo EDLs (docs/EDL.md). Local parity on decrypted
-older plans + a synthetic source: SSIM 1.000 vs the engine path (captions off / on / zoom segments). Not run on GitHub yet.
+loudness to the plan target, ffmpeg threads = all cores, the 2026-12-25 picture pass (text auto-avoid, static_motion),
+output formats, face_crop / blur_fit / full_source. QA hooks read repo EDLs (docs/EDL.md). Local parity on decrypted
+older plans + a synthetic source: SSIM 1.000 vs the engine path (captions off / on / zoom segments). First GitHub run:
+51808525751 (2026-12-25).
 
 ## 6. How to add ...
 
@@ -134,6 +158,9 @@ older plans + a synthetic source: SSIM 1.000 vs the engine path (captions off / 
   regenerate SWITCHES.md. Checks are never weakened to reach PASS; advisory only turns FAIL into REVIEW.
 - **an on-screen element**: entry in `bulk/overlays.py`, `<id>.enabled` section in `_default/campaign.json`, drawing code
   (caption_styles or engine), the QA check that measures it, a test.
+- **a text position / output format**: named positions in `text.positions.<format>` (`_default/campaign.json`), formats in
+  `bulk/textspec.FORMATS` + spec CHOICES `output.aspect` + `edl_schema.json` canvas enums + `bulk/render/layouts.adapt*`;
+  tests in `bulk/tests/test_text_system.py`; docs/TEXT.md.
 - **a spec key**: `_default/campaign.json` + CHOICES / RANGES in `bulk/spec.py` + a row in CAMPAIGN_SPEC.md + a reader (or
   NOT_IMPLEMENTED); `python -m bulk.switches --write` when it is a switch.
 

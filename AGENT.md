@@ -63,6 +63,24 @@ cores, two-pass loudness). It also draws the layouts full_frame, podcast_split, 
 A clip with engine-only content (meter, end card, name tag, splash, region layers) keeps the engine; framing.json
 `render_engine` and verdict `spec_unhonoured` say which and why. Effects (`render.fx.*`) and library SFX (`render.sfx.*`):
 switches + renderer ops only, off; no trigger planner / sound library yet (listed in spec_unhonoured when on).
+Repo renderer only (2026-12-25, offline-tested, not run on GitHub yet): output formats `output.aspect` = 9:16 / 16:9 / 1:1
+/ 4:5 (a non-9:16 clip is always REVIEW: QA `output_format`); text auto-avoid; `render.static_motion` (a still panel, e.g. a
+static page while the creator talks, drifts slowly inside a 1.03 zoom; TJR type on; it settles no QA check, the freeze
+rule measures the drawn clip); `cuts.ending.snap` (start / end moved to a clean pause, TJR type on); `framing.zoom.min_fit`
+(a too-wide chart / column shown whole down to x0.8, TJR type); engine layouts face_crop / blur_fit drawn with the source
+border cut. On the engine path none of these act.
+
+## 3c. Text on the clip (2026-12-25; full guide docs/TEXT.md)
+Title on/off (`title.enabled`), your own title (`title.text_source=fixed,title.text="..."`), text per clip
+(`presets/<campaign>/texts.json` or `text.clips.c3.title.text=...`), extra lines (`text.items`), positions
+(`title.position` / `captions.position` = auto / top / upper_third / center / lower_third / bottom / custom + `x_pct`,
+`y_pct`; per format `*.position_by_format.<aspect>`), caption modes (`captions.mode` = style / word_highlight / phrase /
+plain), keep text off faces / tweets / charts (`title.auto_avoid=true`, repo renderer). Captions are always the spoken
+words (QA `caption_layer`); your own words go in the title or a text item. TJR: captions off by default, title on at the
+automatic place, title auto-avoid on (repo renderer). Check a campaign after a text change: `python -m bulk.doctor <c>`.
+An owner-written title is not judged by the hook-title gate (QA `title_text` SKIPPED, says why).
+Public results: PASS clip, REVIEW still, and for FAIL one still at the middle + one inside each failing freeze / black
+span (at most 3); verdict.json for every clip.
 
 ## 4. Feedback -> style preset (reused automatically next time)
 Owner verdict as `{"verdict":"approve|reject|revise","reasons":["framing:pan_too_fast", ...],"preserve":["captions"],"clip":"c3","job_id":"..."}`.
@@ -115,8 +133,10 @@ captions.font (docs/CAMPAIGN_SPEC.md "Fonts and text styles", previews docs/styl
 NOT built yet (reserved keys, listed in spec_unhonoured when switched on): rendering of the layouts full_frame,
 podcast_split, gaming_facecam, passthrough, sports_follow on the ENGINE path (geometry in framing.json, engine framing +
 REVIEW framing_fallback; render.engine=repo draws them, not yet run on GitHub); slides and unmapped footage types use the marked engine fallback; HUD avoidance;
-moments -> render is wired (from_moments) but has not run on GitHub yet;
-per-shot spec by footage type inside one clip (render resolves facecam_screen); output aspects 1:1 / 16:9; watermark,
+moments -> render ran once on GitHub (run 51808525751, from_moments=true render_engine=repo: 5 clips, 0 PASS; fixes
+2026-12-25 not yet run);
+per-shot spec by footage type inside one clip (render resolves facecam_screen); output aspects 1:1 / 16:9 / 4:5 on the
+ENGINE path (repo renderer draws them); watermark,
 CTA, intro hook card, music bed, spec control of sfx, peak punch-in; caption translation / language choice; spoken
 banned-word bleeping from the spec, required on-screen text, logo blur; LLM emoji tags beyond what the planner already
 writes; number_pop / quote_line generation (drawn only when a plan carries them); per-platform length targets;
