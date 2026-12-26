@@ -273,6 +273,7 @@ def _screens_faces(layout, rec, W, H):
         cxs = [float(c) for _, c in fc] if isinstance(fc, (list, tuple)) and fc and isinstance(fc[0], (list, tuple)) else [float(fc or bx + bw / 2)]
         x = max(bx, min(bx + bw - cw, sorted(cxs)[len(cxs) // 2] - cw / 2)); sc = W / float(cw)
         for f in rec["faces"]:
+            if f.get("picture"): continue                     # a face in a still picture / page media (QA face_in_window rule)
             x1, y1, x2, y2 = f["box"]
             faces.append({"box": [int((x1 - x) * sc) - 24, int((y1 - by) * sc) - 24, int((x2 - x) * sc) + 24, int((y2 - by) * sc) + 24], "kind": "face_window"})
     return scr, faces
@@ -373,6 +374,12 @@ def build(plan, clip, rec=None, spec=None, ending=None, renderer="engine", fonts
     edt = R.get("edge_text") or {}
     intent.append({"op": "edge_text", "switch": "render.edge_text.enabled", "on": bool(edt.get("enabled")) and renderer == "repo",
                    "why": "a text line cut by a panel's crop edge: cam crop trimmed past it, window moved while it is there (bulk/edgetext.py)"})
+    wfr = R.get("window_frame") or {}
+    intent.append({"op": "window_frame", "switch": "render.window_frame.enabled", "on": bool(wfr.get("enabled")) and renderer == "repo",
+                   "why": "window re-framed on the source picture: content centred, neighbours out, side-cut text wholly in (bulk/winframe.py)"})
+    cbo = R.get("crop_border") or {}
+    intent.append({"op": "crop_border", "switch": "render.crop_border.enabled", "on": bool(cbo.get("enabled")) and renderer == "repo",
+                   "why": "flat source band inside the shown columns cut off (bulk/render/border.py)"})
     sx = R.get("sfx") or {}
     if sx.get("enabled"): unh.append("render.sfx: mixing built, no sound library in the repo yet (nothing placed)")
     graphics = []
@@ -430,7 +437,11 @@ def build(plan, clip, rec=None, spec=None, ending=None, renderer="engine", fonts
            "audio": audio, "freezes": freezes, "intent": intent,
            "render": {"threads": int(R.get("threads") or 0),
                       **({"static_motion": {k: v for k, v in smo.items() if not str(k).startswith("_")}} if smo.get("enabled") and renderer == "repo" else {}),
-                      **({"edge_text": {k: v for k, v in edt.items() if not str(k).startswith("_")}} if edt.get("enabled") and renderer == "repo" else {})},
+                      **({"edge_text": {k: v for k, v in edt.items() if not str(k).startswith("_")}} if edt.get("enabled") and renderer == "repo" else {}),
+                      **({"window_frame": dict({k: v for k, v in wfr.items() if not str(k).startswith("_")},
+                                               max_scale=min(float(wfr.get("max_scale", 2.5)), float(_get(S, "framing", "zoom", "max", default=2.5) or 2.5)))}
+                         if wfr.get("enabled") and renderer == "repo" else {}),
+                      **({"crop_border": {k: v for k, v in cbo.items() if not str(k).startswith("_")}} if cbo.get("enabled") and renderer == "repo" else {})},
            "unsupported": sorted(set(un)), "unhonoured": unh,
            "provenance": {"plan_sha256": _sha({k: v for k, v in plan.items() if not str(k).startswith("_")}),
                           "spec_sha256": _get(S, "_meta", "sha256"), "framing": fnote, "font_engine": M.engine_font}}

@@ -114,7 +114,7 @@ def geometry(rec, seam, W=1080, H=1920):
     path = [(k["t"], k["x"], k["y"]) for sh in rec.get("shots") or [] for k in (sh.get("path") or [])]
     cw, ch = (rec.get("cam_crop") or [0, 0])[:2]; cams = rec.get("cam_pos") or []
     add = lambda b, kind: out["blockers"].append({"box": [int(max(0, b[0])), int(max(0, b[1])), int(min(W, b[2])), int(min(H, b[3]))], "kind": kind})
-    cam_faces = 0
+    cam_faces = pic_faces = 0
     for f in rec.get("faces") or []:
         t = f["t"]; x1, y1, x2, y2 = f["box"]; cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
         cp = next(((x, y) for a, e, x, y in cams if a - 1 <= t <= e + 1 and x <= cx <= x + cw and y <= cy <= y + ch), None)
@@ -122,10 +122,13 @@ def geometry(rec, seam, W=1080, H=1920):
             sx, sy = W / cw, seam / ch
             add([(x1 - cp[0]) * sx - FACE_PAD, (y1 - cp[1]) * sy - FACE_PAD, (x2 - cp[0]) * sx + FACE_PAD, (y2 - cp[1]) * sy + FACE_PAD], "face_cam")
             cam_faces += 1; continue
+        if f.get("picture"):                            # a face in a still picture / page media (tweet avatar, photo): QA
+            pic_faces += 1; continue                      # face_in_window's own rule, so the title is not pushed off it
         cr = _crop_at(rec, t)
         if cr and cr[0] <= cx <= cr[0] + cr[2] and cr[1] <= cy <= cr[1] + cr[3]:
             sw, ox, oy = _map(rec, t, cr, W)
             add([ox + (x1 - cr[0]) * sw - FACE_PAD, seam + oy + (y1 - cr[1]) * sw - FACE_PAD, ox + (x2 - cr[0]) * sw + FACE_PAD, seam + oy + (y2 - cr[1]) * sw + FACE_PAD], "face_window")
+    if pic_faces: out["notes"].append(f"{pic_faces} face(s) in still pictures / page media ignored (QA face_in_window rule)")
     if not cam_faces:
         add([W * 0.2, seam * 0.12, W * 0.8, seam * 0.88], "face_cam_assumed"); out["notes"].append("no face boxes recorded: middle of the cam panel kept clear")
     for tg in rec.get("targets") or []:
@@ -143,6 +146,45 @@ def geometry(rec, seam, W=1080, H=1920):
 
 
 FACE = ("face_cam", "face_cam_assumed", "face_window")
+STATIC_CORR, STATIC_MAD = 0.97, 6.0          # bulk/qa_output._static_face: a face whose pixels re-appear unchanged = a picture
+
+
+def tag_picture_faces(faces, grays, media=None):
+    """Faces found on the sampled source stills -> each gets "picture": "still" | "media_image" | "media_video" when it is
+    a face in a picture, by the rule QA face_in_window uses on the output (2026-12-26, run 51925749778 c4: tweet avatars
+    pushed the title onto the tweet's reply row as 'face_window'):
+      media  the face lies inside a page Image / Video box (ScreenParser, rec['media'] at that still) >= 1.3 x its size
+      still  its crop (padded 25 %) re-appears near-identical (normalised correlation >= 0.97, mean abs diff <= 6) in
+             another sampled still: a live face changes between samples seconds apart. A flat crop proves nothing.
+    The creator's cam face is decided by placement.geometry first (inside the cam crop -> face_cam), whatever its tag.
+    grays {t: grey array}. Mutates faces; -> count tagged."""
+    import numpy as np
+    try:
+        import cv2
+    except Exception: return 0
+    n = 0
+    for f in faces or []:
+        x1, y1, x2, y2 = f["box"]; w, h = x2 - x1, y2 - y1; t = f["t"]
+        cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
+        for m in media or []:
+            if abs(m["t"] - t) > 1e-3 or m.get("label") not in ("Image", "Video"): continue
+            bx1, by1, bx2, by2 = m["box"]
+            if bx1 <= cx <= bx2 and by1 <= cy <= by2 and (bx2 - bx1) > 1.3 * w and (by2 - by1) > 1.3 * h:
+                f["picture"] = "media_" + m["label"].lower(); break
+        if f.get("picture"): n += 1; continue
+        g = grays.get(t)
+        if g is None: continue
+        px, py = w // 4, h // 4
+        X0, Y0, X1, Y1 = max(0, x1 - px), max(0, y1 - py), min(g.shape[1], x2 + px), min(g.shape[0], y2 + py)
+        crop = g[Y0:Y1, X0:X1]
+        if crop.size == 0 or crop.std() < 8: continue
+        for t2, q in grays.items():
+            if t2 == t or q.shape[0] < crop.shape[0] or q.shape[1] < crop.shape[1]: continue
+            _, best, _, (lx, ly) = cv2.minMaxLoc(cv2.matchTemplate(q, crop, cv2.TM_CCOEFF_NORMED))
+            if best < STATIC_CORR: continue
+            mad = float(np.abs(q[ly:ly + crop.shape[0], lx:lx + crop.shape[1]].astype(np.float32) - crop.astype(np.float32)).mean())
+            if mad <= STATIC_MAD: f["picture"] = "still"; n += 1; break
+    return n
 HARD = FACE + ("focus",)
 
 

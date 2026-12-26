@@ -25,7 +25,7 @@ record (`framing.json`) and the resolved spec. No new analysis.
 | `text` | repo EDLs only (else null): `{format, canvas, margins, avoid, elements [{kind title / captions / item, ref, cx, cy, w, h, t0, t1, auto_avoid, position}], blockers (faces / focus, output px), screens (rects where page text or charts can be), resolved}`. `resolved` is filled by bulk/render after its probe of the drawn layout: per element `{kind, ref, cy, band, mode fixed / moved / least_covered, over [face_*, focus, page_text, text], why, moved_px, requested, busy}`; render_bridge copies it into framing.json `spec_applied[].placement` (QA `text_placement` reads it). The EDL written next to the clip is the one as drawn. docs/TEXT.md |
 | `captions` | `enabled`, `style`, `y`, `cues [{s, e, text}]` = the pages exactly as the caption layer shows them, `plan` = the plan's caption block (words, style settings) |
 | `graphics` | plan graphics, each with `drawn_by` = `repo` or `engine_only`; `text_item` = an owner text item (spec `text.items`, texts.json) |
-| `effects` | `layer_zoom` (planner zoom / shake), `punch_in`, `shake`, `flash_fx`, `grade` (render.fx.*, off by default), `static_motion` `{t0, t1, region [x, y, w, h], zoom, speed_px_s}` (spec `render.static_motion`, repo renderer only, independent of render.fx.enabled): spans where a panel's picture stands still (freeze metric on a probe of the layout), drawn as a slow drift inside a small zoom, added by bulk/render and written back to the EDL |
+| `effects` | `layer_zoom` (planner zoom / shake), `punch_in`, `shake`, `flash_fx`, `grade` (render.fx.*, off by default), `static_motion` `{t0, t1, region [x, y, w, h], zoom, speed_px_s}` (spec `render.static_motion`, repo renderer only, independent of render.fx.enabled): spans where a panel's picture stands still (freeze metric on a probe of the layout), drawn as a slow drift inside a small zoom, added by bulk/render and written back to the EDL. 2026-12-26b: spans also from the whole frame (`why` says "whole frame still": every panel drifts), `step_px` (whole-pixel step sized on the probe so one step moves the whole frame's 135x240 grid mean past `diff_max`; 1 = the old drift), `bumped` (times a render round doubled it). The render report and `render.static_motion_whole` / `render.motion_rounds` / `render.static_uncleared` / `render.still_trim` hold the after-measure (numbers only; copied to verdict `edl.static_motion`) |
 | `audio` | `spans`, `gain_db`, `mutes`, `bleeps`, `sfx [{file, t, len, gain_db}]`, `music`, `target {lufs, tp, limit, two_pass}`, `fade {audio_s, video_s}` (ending) |
 | `freezes` | intentional freezes `[{t0, t1, why}]` on the output clock |
 | `intent` | every op with the switch that caused it and whether it is on |
@@ -47,6 +47,14 @@ record (`framing.json`) and the resolved spec. No new analysis.
   renderer's own 4 fps samples) measured at the crop rects the EDL draws (cam, window): a text line running across a crop's
   top / bottom edge (continues outside, its part inside ends in quiet rows; not while that crop is moving) -> REVIEW with
   time, panel, edge and rows in view. The renderer's report is not read.
+  2026-12-26b: also a big text line (>= 24 output px tall) running across the WINDOW's left / right crop edge
+  (edgetext.side_cuts, fit-inside windows included: their crop edges cut the page too).
+- `content_centered`: the page measure lives in bulk/pagecols.py (the renderer's window_frame uses the same code); a thin
+  vertical line that >= 2 horizontal chart lines run through, with ink on both sides, is a chart crosshair (content), not a
+  divider (run 51925749778 c2 / c5). A real divider (nothing crosses it) is reported as before.
+- Layout additions written by bulk/render (2026-12-26b, repo only): `layout.window_frame {segments: [{seg, t0, t1, applied,
+  issues_before, issues_after, how, w [old, new], scale [old, new], dx, why}]}` (a single window becomes one `segments`
+  entry when changed: `window_frame_from_window`), `layout.border` grown by `render.crop_border` (report `render.border_report`).
 - `output_format` (conditional, new 2026-12-25): a repo clip whose canvas is not 1080x1920 is always REVIEW (the QA panel /
   seam geometry is the 9:16 one; a person looks).
 - `title_text`: an owner-written title (`title.text_source=fixed` / per-clip text) is SKIPPED with why (the hook gate

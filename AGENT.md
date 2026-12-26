@@ -69,7 +69,16 @@ static page while the creator talks, drifts slowly inside a 1.03 zoom; TJR type 
 rule measures the drawn clip); `cuts.ending.snap` (start / end moved to a clean pause, TJR type on); `framing.zoom.min_fit`
 (a too-wide chart / column shown whole down to x0.8, TJR type); engine layouts face_crop / blur_fit drawn with the source
 border cut; `render.edge_text` (2026-12-26, default on: a text line cut by the cam / window crop edge is trimmed / moved
-out of the cut; QA `edge_text` REVIEWs any left). On the engine path none of these act.
+out of the cut; QA `edge_text` REVIEWs any left). 2026-12-26b (after run 51925749778, offline-tested only):
+`render.window_frame` (window segments re-framed on the real source picture with QA content_centered's own measurement:
+content centred, sidebar / watchlist / divider out or page-coloured, a big text line cut at the window's left / right edge
+taken wholly in by a shift or a wider crop, never below x0.8; kept only when the QA view improves); `render.crop_border`
+(flat source band in the columns a face_crop / blur_fit shows is cut); `render.static_motion` v2 (still spans also on the
+whole frame = the engine freeze rule's own panel, every panel drifts, the step sized so one step clears the threshold,
+the drawn clip re-measured as the freeze rule does, up to 3 renders, then a cut at word gaps when nothing else clears it;
+the numbers in verdict `edl.static_motion`); title placement ignores faces in still pictures / page media (tweet avatars)
+by QA face_in_window's rule; QA `edge_text` also reads the window's left / right edges (text >= 24 px on screen) and
+content_centered no longer reads a chart crosshair as a divider. On the engine path none of these act.
 
 ## 3c. Text on the clip (2026-12-25; full guide docs/TEXT.md)
 Title on/off (`title.enabled`), your own title (`title.text_source=fixed,title.text="..."`), text per clip

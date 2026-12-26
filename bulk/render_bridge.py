@@ -337,7 +337,12 @@ def install(eng, preset, spec=None):
         rec["media"] = [{"t": t, "label": b.label, "box": [round(b.x1), round(b.y1), round(b.x2), round(b.y2)]}
                         for t, p, _ in stills for b in regs.get(p, [])
                         if (b.label in ("Image", "Video") and b.w < 0.6 * sw) or b.label == "Window"]
-        rec["faces"] = face_rec[:200]                   # live faces per still (source px): text placement keeps clear of them
+        if STATE.get("render_engine") == "repo":        # faces in pictures (avatars, photos) tagged with QA face_in_window's rule
+            try:                                        # (repo renderer only: the engine path's placement stays as it was)
+                from bulk import placement as PL_
+                PL_.tag_picture_faces(face_rec[:200], {t: cv2.cvtColor(im, cv2.COLOR_BGR2GRAY) for t, _, im in stills}, rec["media"])
+            except Exception as ex: STATE.setdefault("errors", []).append(f"tag_picture_faces: {type(ex).__name__}: {ex}"[:200])
+        rec["faces"] = face_rec[:200]                   # faces per still (source px): text placement keeps clear of the live ones
         if STATE.get("render_engine") == "repo":        # uniform rows / columns at the frame edge (a source border): the repo
             try:                                        # renderer's whole-frame layouts cut them off (run 51808525751 c1 top band)
                 b_ = frame_border([cv2.cvtColor(im, cv2.COLOR_BGR2GRAY) for _, _, im in stills])
@@ -589,10 +594,18 @@ def install_repo_renderer(eng, S, CS):
                 errs = E.validate(e); un = E.unsupported(e); row["unhonoured"] = e.get("unhonoured") or []
                 if errs or un: raise Unsupported("; ".join((errs + un)[:6]))
                 rep = RR(e, out, emoji_png=CS._engine_emoji_png())
+                tr = still_trim(plan, out, e, S)
+                if tr and tr.get("applied"):                 # a still run drift could not clear: cut at word gaps, EDL rebuilt, one more render
+                    e = write_edl(plan, out, S, eng, "repo"); e.setdefault("render", {})["still_trim"] = tr
+                    errs = E.validate(e); un = E.unsupported(e)
+                    if errs or un: raise Unsupported("after still trim: " + "; ".join((errs + un)[:6]))
+                    rep = RR(e, out, emoji_png=CS._engine_emoji_png()); rep["still_trim"] = tr
+                elif tr: e.setdefault("render", {})["still_trim"] = tr; rep["still_trim"] = tr
                 E.write(e, out[:-4] + ".edl.json")          # the EDL as drawn (text positions, static_motion spans the renderer added)
                 row.update(renderer="repo", secs=rep["secs"], threads=rep["threads"], loudness=rep.get("loudness"), layout=e["layout"]["id"],
                            canvas=[e["canvas"]["w"], e["canvas"]["h"]], picture=rep.get("picture"), static_motion_after=rep.get("static_motion_after"),
-                           edge_text=rep.get("edge_text"))
+                           edge_text=rep.get("edge_text"), window_frame=rep.get("window_frame"), crop_border=rep.get("crop_border"),
+                           static_motion_whole=rep.get("static_motion_whole"), static_uncleared=rep.get("static_uncleared"), still_trim=rep.get("still_trim"))
                 placement_from_render(clip, e)
                 er = STATE.get("ending_cur")
                 if er is not None and er.get("enabled"):
@@ -614,6 +627,28 @@ def install_repo_renderer(eng, S, CS):
                 return _c0(plan, out, *k, **kw)
         compile_plan._ucl_repo = True
         EPm.compile_plan = compile_plan
+
+
+def still_trim(plan, out, edl, S):
+    """spec render.static_motion.trim_uncleared (repo renderer): whole-frame still runs the drawn clip still holds after
+    every drift round -> cut from the PLAN at word gaps (bulk/stilltrim.py; the engine's verify manifest is built from the
+    plan after compile, so it measures the cut clip). Latest run first so earlier times stay valid. Numbers only.
+    -> {applied, cuts [{a, b, removed_s, ...}], not_cut [{t0, t1, s, why}]} or None (nothing left / switched off)."""
+    from bulk import stilltrim as ST
+    R = edl.get("render") or {}; smo = R.get("static_motion") or {}
+    left = [r for r in R.get("static_uncleared") or [] if r.get("s", 0) >= float(smo.get("min_static_s", 1.0))]
+    if not left: return None
+    if not smo.get("trim_uncleared", True): return {"applied": False, "not_cut": left, "why": "render.static_motion.trim_uncleared off"}
+    words = _local_words(out, plan); wo = ST.words_out(plan, words)
+    if not wo: return {"applied": False, "not_cut": left, "why": "no word timings: no clean pause can be proven"}
+    D = float(plan.get("duration") or 0); cuts, nc = [], []
+    for r in sorted(left, key=lambda x: -x["t0"]):
+        c = ST.pick_cut(wo, r, D, float(smo.get("max_trim_s", 4.0)))
+        if c is None: nc.append(dict(r, why="no pause pair around it within max_trim_s")); continue
+        if any(not (c["b"] <= k["a"] or c["a"] >= k["b"]) for k in cuts): nc.append(dict(r, why="overlaps another cut")); continue
+        cuts.append(dict(c, run=[r["t0"], r["t1"]]))
+    for c in sorted(cuts, key=lambda x: -x["a"]): c["removed"] = ST.cut_plan(plan, c["a"], c["b"])
+    return {"applied": bool(cuts), "cuts": cuts, "not_cut": nc, "duration_after": plan.get("duration")}
 
 
 def placement_from_render(clip, edl):

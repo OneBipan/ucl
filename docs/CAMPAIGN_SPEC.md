@@ -413,6 +413,19 @@ Reader = module that reads the key. RESERVED = documented, not built: when switc
 | `render.edge_text.max_trim_frac` | number range 0..0.4 | `0.2` | largest share of the cam crop height the trim may take (more: left as is, QA edge_text REVIEW) | bulk/edgetext.py |
 | `render.edge_text.window_move` | bool | `true` | move the window past a line cut at its top / bottom edge (off: only the cam is trimmed) | bulk/edgetext.py |
 | `render.edge_text.max_move_frac` | number range 0..0.3 | `0.08` | largest window move as a share of its height (more: left as is, QA edge_text REVIEW) | bulk/edgetext.py |
+| `render.static_motion.whole_frame` | bool | `true` | still spans also measured on the whole frame (the engine freeze rule's own panel: no manifest panels); such a span drifts every panel (run 51925749778 c2) | bulk/render/avoid.py |
+| `render.static_motion.calibrate` | bool | `true` | the drift moves in whole steps sized on the probe so one step moves the whole frame's 135x240 grid mean past `diff_max` (a sparse page needs more than 1 px) | bulk/render/avoid.calibrate_step + fx.static_motion |
+| `render.static_motion.max_step_px` | number range 1..24 | `8` | largest drift step (output px) | bulk/render |
+| `render.static_motion.max_rounds` | number range 1..5 | `3` | renders at most: after each, the drawn clip is measured as the freeze rule does (whole frame, every frame); still runs left -> steps x2 or new spans, render again | bulk/render |
+| `render.static_motion.trim_uncleared` | bool | `true` | a whole-frame still run >= the freeze FAIL length that drift cannot clear is cut from the plan at word gaps (plan + EDL rebuilt, one more render; never mid-word) | bulk/stilltrim.py via render_bridge |
+| `render.static_motion.max_trim_s` | number range 0..10 | `4.0` | most seconds such a cut may remove | bulk/stilltrim.py |
+| `render.window_frame.enabled` | bool | `true` | repo renderer, facecam_screen: window segments re-framed on the source picture with QA content_centered's own measurement: content centred, neighbours (sidebar / watchlist / divider / cam) out or page-coloured, a big text line cut at the window's left / right edge taken wholly in (shift or widen; shown whole over the page colour when needed); kept only when the QA view improves | bulk/winframe.py via bulk/render |
+| `render.window_frame.min_scale` | number range 0.5..1.0 | `0.8` | smallest window scale a widening may reach (more content than that: left as is, QA reports it) | bulk/winframe.py |
+| `render.window_frame.max_scale` | number range 1.0..3.0 | `2.5` | largest scale a narrower fit crop may reach (capped by `framing.zoom.max`) | bulk/winframe.py |
+| `render.window_frame.margin_pct` | number range 0..0.2 | `0.03` | side margin as a share of the crop width | bulk/winframe.py |
+| `render.window_frame.min_margin_out_px` | number range 0..100 | `12` | side margin at least this many output px | bulk/winframe.py |
+| `render.window_frame.max_spread_px` | number range 0..200 | `24` | content edges spread over a segment's samples up to this (output px) are joined (widest); more: the median | bulk/winframe.py |
+| `render.crop_border.enabled` | bool | `true` | repo renderer, face_crop / blur_fit / full_source: flat source rows at the frame edge measured inside the columns the crop shows (QA edge_band's flatness rule) and cut off (run 51925749778 c1: 5-px near-white top band) | bulk/render/border.py |
 | `render.fx.enabled` | bool | `false` | master switch of the repo renderer's edit effects | bulk/edl.py |
 | `render.fx.punch_in.enabled` | bool | `false` | scale-in to `scale` over `ease_ms` (op built; no trigger planner yet -> spec_unhonoured) | bulk/edl.py |
 | `render.fx.punch_in.scale` | number range 1..1.6 | `1.12` | punch-in scale | bulk/render/fx.py |

@@ -115,17 +115,24 @@ def flash_fx(last, op, W, H, fps, k):
 
 
 def static_motion(last, op, W, H, fps, k):
-    """render.static_motion (EDL effect {op: static_motion, t0, t1, region [x, y, w, h], zoom, speed_px_s}): over a span
-    where the panel's picture stands still, that region is shown at a small constant zoom and drifts slowly up and down
+    """render.static_motion (EDL effect {op: static_motion, t0, t1, region [x, y, w, h], zoom, speed_px_s, step_px}): over a
+    span where the picture stands still, that region is shown at a small constant zoom and drifts slowly up and down
     (triangle wave of amplitude (zoom - 1) x h / 2 starting at the centre, speed_px_s output px/s), cross-faded in and out
-    over 0.25 s so neither edge of the span pops. Whole pixels per frame: at 16 px/s a 1 px step every ~4 frames at 60 fps,
-    enough for the freeze metric (a 1 px shift of a page moves the 135x240 grid mean by 0.6-1.6 grey levels, threshold
-    0.25), invisible as motion jitter."""
+    over 0.25 s so neither edge of the span pops. step_px (default 1): the drift moves in whole steps of that many px, so
+    each step is a frame pair the freeze rule sees as motion (2026-12-26, run 51925749778 c2: 1-px steps of a sparse white
+    chart page moved the whole-frame grid mean far less than 0.25, so the span stayed a freeze); the zoom is raised so the
+    amplitude holds >= 2 steps and the speed so a step comes at least every 0.4 s. With step_px 1 the filter text is the
+    same as before (whole pixels per frame)."""
     t0, t1 = float(op["t0"]), float(op["t1"]); n = max(0.1, t1 - t0)
     x, y, w, h = [int(v) for v in op["region"]]; z = float(op.get("zoom", 1.03)); v = float(op.get("speed_px_s", 16))
+    st = max(1, int(op.get("step_px", 1) or 1))
+    if st > 1:
+        z = max(z, 1.0 + 4.0 * st / float(h)); v = max(v, st / 0.4)
     zw = max(w + 2, int(-(-w * z // 2)) * 2); zh = max(h + 2, int(-(-h * z // 2)) * 2); amp = max(1.0, (zh - h) / 2.0)
+    if st > 1: amp = float(st * max(2, int(amp // st)))      # a whole number of steps: every region of a span steps together
     fd = min(0.25, n / 4)
     off = f"(if(lt(mod({v:.3f}*t+{amp:.3f},{4 * amp:.3f}),{2 * amp:.3f}),mod({v:.3f}*t+{amp:.3f},{4 * amp:.3f}),{4 * amp:.3f}-mod({v:.3f}*t+{amp:.3f},{4 * amp:.3f}))-{amp:.3f})"
+    if st > 1: off = f"({st}*floor({off}/{st}))"
     lab = f"smo{k}"
     return [f"[{last}]split[{lab}m][{lab}c]",
             f"[{lab}c]trim=start={t0:.3f}:end={t1:.3f},setpts=PTS-STARTPTS,crop={w}:{h}:{x}:{y},scale={zw}:{zh}:flags=bicubic,"

@@ -32,7 +32,8 @@ Checks (each PASS / REVIEW / FAIL with evidence):
                   screen OCR (title band masked) + meta title_evidence -> REVIEW. No title drawn -> SKIPPED (with why)
   caption_ocr     (conditional: EDL renderer=repo with captions) caption band OCR at cue midpoints vs the EDL cue text  REVIEW
   edge_text       (conditional: EDL renderer=repo, facecam_screen) no text line cut by the cam / window crop edge left in
-                  view (source picture measured at the crop rects the EDL draws, 12 frames)                           REVIEW
+                  view (source picture measured at the crop rects the EDL draws, 12 frames): top / bottom of both
+                  panels; left / right of the window for text >= 24 output px tall (2026-12-26 banner cut at the sides) REVIEW
 EDL hooks (docs/EDL.md, only for clips the repo renderer made): caption_layer also FAILs when the EDL cue words differ from
 the planned caption words; the verdict step settles an engine freeze REVIEW only inside freezes the EDL declares.
 Switched-off elements (spec captions.enabled / title.enabled / overlays.enabled false) make their checks SKIPPED with
@@ -335,92 +336,16 @@ CENTER_TOUCH_PX = 3                            # content within this of a side e
 CENTER_EDGE_ZONE = 0.12                        # a page line / foreign content this close to a side (share of width) is reported
 
 
-def _runs(mask):
-    out, i, n = [], 0, len(mask)
-    while i < n:
-        if mask[i]:
-            j = i
-            while j < n and mask[j]: j += 1
-            out.append((i, j)); i = j
-        else: i += 1
-    return out
+def _pagecols():
+    try:
+        from . import pagecols as PC
+    except ImportError:                  # loaded as a plain file: bulk/pagecols.py sits next to it
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import pagecols as PC
+    return PC
 
 
-def centre_frame(p, thr=22, line_thr=4, bridge_px=24, min_share=0.01, flat_min=0.35):
-    """One lower panel (grey float array, rows x cols, title / caption rows already removed) -> measurement dict or None
-    when the panel is no page (page background < flat_min of the pixels: a full-screen video, a chart, a fit-inside
-    blurred fill: nothing to centre). Content = the main run of columns whose share of rows differing from the page
-    background by > thr is >= min_share (empty gaps < bridge_px bridged; the run with the most content wins);
-    page lines = runs <= 6 px wide where >= 50 % of the rows differ by > line_thr with page background on both sides
-    (a column divider, a sidebar card border); other content runs outside the main run = foreign (a sidebar sliver, a
-    neighbour column)."""
-    import numpy as np
-    Hh, Ww = p.shape
-    hist = np.bincount((p[::2, ::2].astype(np.int32) // 4).ravel(), minlength=64); bg = float(hist.argmax() * 4 + 2)
-    d = np.abs(p - bg)
-    flat = float((d <= 6).mean())
-    if flat < flat_min: return None
-    dense = (d > thr).mean(axis=0); light = (d > line_thr).mean(axis=0)
-    lines = []
-    for a, b in _runs(list(light >= 0.5)):
-        if b - a > 6: continue
-        L = dense[max(0, a - 12):max(0, a - 3)]; R = dense[min(Ww, b + 3):min(Ww, b + 12)]
-        if (L.mean() if L.size else 0) <= 0.12 and (R.mean() if R.size else 0) <= 0.12: lines.append((a, b))
-    isl = np.zeros(Ww, bool)
-    for a, b in lines: isl[a:b] = True
-    has = (dense >= min_share) & ~isl
-    runs = []
-    for a, b in _runs(list(has)):
-        if runs and a - runs[-1][1] < bridge_px and not isl[runs[-1][1]:a].any(): runs[-1] = (runs[-1][0], b)
-        else: runs.append((a, b))
-    if not runs: return None
-    mass = [float(dense[a:b].sum()) for a, b in runs]
-    k = int(np.argmax(mass)); a, b = runs[k]
-    left, right = int(a), int(Ww - b)
-    outside_lines = [[int(x), int(y)] for x, y in lines if y <= a or x >= b]
-    foreign = [[int(x), int(y)] for i, (x, y) in enumerate(runs) if i != k]
-    return {"bg": round(bg, 1), "flat": round(flat, 3), "content": [int(a), int(b)], "left": left, "right": right,
-            "lines": outside_lines, "foreign": foreign}
-
-
-def is_chart(p, min_lines=4, min_labels=8):
-    """A price chart, not a page (run 51808525751 c5: a TradingView chart on a white background read as a page; its cursor
-    / crosshair lines were taken for dividers and the chart's own left part for a 'sidebar sliver'). True only when BOTH:
-      - >= min_lines thin (<= 5 px) horizontal lines run across >= 60 % of the panel and end at the same x (+-12 px):
-        price levels / grid lines stopping at the price axis; and
-      - right of that x (the next 36 px) a strip of >= min_labels short label rows at a regular pitch (70 % of the gaps within
-        +-25 % of the median, median 14..70 px): the axis labels.
-    A page's separators end at the column edge with no labelled axis behind them, so pages keep being measured."""
-    import numpy as np
-    Hh, Ww = p.shape
-    hist = np.bincount((p[::2, ::2].astype(np.int32) // 4).ravel(), minlength=64); bg = float(hist.argmax() * 4 + 2)
-    d = np.abs(p - bg); ink = d > 4
-    full = ink.mean(axis=1) > 0.6; ends = []
-    i = 0
-    while i < Hh:
-        if not full[i]: i += 1; continue
-        j = i
-        while j < Hh and full[j]: j += 1
-        if j - i <= 5:
-            r = ink[i:j].any(axis=0)
-            gaps = np.where(~r[int(0.3 * Ww):])[0]          # the line's right end: its first break after 30 % of the width
-            ends.append(int(0.3 * Ww) + int(gaps[0]) if gaps.size else Ww)
-        i = j
-    if len(ends) < min_lines: return False
-    xe = int(np.median(ends))
-    if sum(1 for e in ends if abs(e - xe) <= 12) < 0.6 * len(ends) or xe > Ww - 20: return False
-    strip = d[:, xe + 2:min(Ww, xe + 38)] > 40               # the labels start at the axis line (a sidebar may follow)
-    if strip.shape[1] < 16: return False
-    rows = strip.mean(axis=1) > 0.05; cen = []; i = 0
-    while i < Hh:
-        if not rows[i]: i += 1; continue
-        j = i
-        while j < Hh and rows[j]: j += 1
-        if 3 <= j - i <= 24: cen.append((i + j) / 2.0)
-        i = j
-    if len(cen) < min_labels: return False
-    gp = np.diff(cen); med = float(np.median(gp))
-    return 14 <= med <= 70 and float((np.abs(gp - med) <= 0.25 * med).mean()) >= 0.7
+_PC = _pagecols()
+_runs, centre_frame, is_chart, crosshair_lines = _PC.runs, _PC.centre_frame, _PC.is_chart, _PC.crosshair_lines   # one rule, bulk/pagecols.py
 
 
 def content_centered(F, seam, P=None, rec=None, mask_rows=()):
@@ -743,7 +668,9 @@ def edge_text(mp4, edl, n=12, src_frames=None):
     """EDL hook (repo renderer, facecam_screen; 2026-12-26 sim: a yellow caption word sliced at the bottom of the cam panel,
     not flagged by any check). On n source frames (phase 0.37, between the renderer's own 4 fps samples) the crop rects the
     EDL draws (cam, window, as moved / trimmed by render.edge_text) are measured for a text line running across their top /
-    bottom edge (bulk/edgetext.py: the line continues outside the crop and its part inside ends in quiet rows). Any -> REVIEW
+    bottom edge (bulk/edgetext.py: the line continues outside the crop and its part inside ends in quiet rows) and, for the
+    window, a big text line (>= 24 output px tall) running across its left / right edge (edgetext.side_cuts; run
+    51925749778 c2 / c3: the red banner cut at both window sides). Any -> REVIEW
     with frame time, panel, edge and rows in view. The renderer's own report is not read."""
     L = (edl or {}).get("layout") or {}
     if L.get("id") != "facecam_screen": return c("edge_text", "SKIPPED", why=f"layout {L.get('id')}: only facecam_screen panels are measured")
@@ -752,8 +679,8 @@ def edge_text(mp4, edl, n=12, src_frames=None):
     F = src_frames if src_frames is not None else ET.source_frames(edl, times)
     if not F: return c("edge_text", "REVIEW", why="source frames unreadable (source missing?): cut text at panel edges not measured")
     found = ET.scan(edl, frames=F)
-    cut = [{"t": f["t"], "panel": f["panel"], "edge": f["edge"], "inside_src_px": f["inside_px"], "outside_src_px": f["outside_px"],
-            "rect": f["rect"]} for f in found]
+    cut = [dict({"t": f["t"], "panel": f["panel"], "edge": f["edge"], "inside_src_px": f["inside_px"], "outside_src_px": f["outside_px"],
+                 "rect": f["rect"]}, **({"extent": f["extent"]} if "extent" in f else {})) for f in found]
     return c("edge_text", "REVIEW" if cut else "PASS", cut=cut[:16], n_cut=len(cut), frames=len(F),
              cam_trim=(L.get("cam") or {}).get("edge_trim"), window_moves=[m for m in L.get("edge_moves") or [] if m.get("applied")])
 
@@ -834,7 +761,7 @@ def _module():
     return {"file": f, "sha256_12": hashlib.sha256(open(f, "rb").read()).hexdigest()[:12], "version": QA_VERSION}
 
 
-QA_VERSION = "qa_output 2026-12-26 edge_text (cut text at panel crop edges, repo EDL); 2026-12-25 text_placement page_text + output_format + light-chart skip in content_centered + owner title SKIPPED; 2026-12-24 EDL hooks (caption_layer edl cues, caption_ocr, intentional freezes) + 2026-12-23d ending (cuts.ending: sentence, tail, bleed, fade) + edge_band + window_edges output clock + content_centered"
+QA_VERSION = "qa_output 2026-12-26b edge_text left / right + content_centered crosshair (bulk/pagecols.py) + renderer numbers; 2026-12-26 edge_text (cut text at panel crop edges, repo EDL); 2026-12-25 text_placement page_text + output_format + light-chart skip in content_centered + owner title SKIPPED; 2026-12-24 EDL hooks (caption_layer edl cues, caption_ocr, intentional freezes) + 2026-12-23d ending (cuts.ending: sentence, tail, bleed, fade) + edge_band + window_edges output clock + content_centered"
 MODULE = _module()
 
 
@@ -911,6 +838,34 @@ def engine_context(mp4, P, words, seam):
     return out
 
 
+def renderer_numbers(edl):
+    """Numbers (no picture content) the repo renderer wrote into the EDL, for the public verdict: static_motion spans
+    (time, panel, step px, speed, zoom, why-kind), drift rounds, the drawn clip's whole-frame still runs after the last
+    round (the freeze rule's metric), runs left / cut (render_bridge still_trim), window_frame per segment, crop_border."""
+    if not edl or edl.get("renderer") != "repo": return {}
+    R = edl.get("render") or {}; out = {}
+    sm = [o for o in edl.get("effects") or [] if o.get("op") == "static_motion"]
+    if sm or R.get("static_motion"):
+        r6 = lambda v: round(float(v), 3) if isinstance(v, (int, float)) else v
+        wh = R.get("static_motion_whole") or {}
+        out["static_motion"] = {
+            "spans": [{"t0": r6(o["t0"]), "t1": r6(o["t1"]), "panel": o.get("panel"), "step_px": int(o.get("step_px", 1)),
+                       "speed_px_s": r6(o.get("speed_px_s")), "zoom": r6(o.get("zoom")), "bumped": int(o.get("bumped", 0)),
+                       "whole_frame": "whole frame" in str(o.get("why") or "")} for o in sm][:24],
+            "rounds": R.get("motion_round"),
+            "after_whole": {"runs": (wh.get("runs") or [])[:12], "longest_s": wh.get("longest_s"), "per_span": (wh.get("per_span") or [])[:12]},
+            "after_panel": (R.get("static_motion_after") or [])[:12],
+            "uncleared": (R.get("static_uncleared") or [])[:12],
+            "still_trim": R.get("still_trim")}
+    wf = (edl.get("layout") or {}).get("window_frame")
+    if wf: out["window_frame"] = [{k: x.get(k) for k in ("seg", "t0", "t1", "applied", "issues_before", "issues_after", "w", "scale", "dx", "how", "why") if k in x}
+                                  for x in wf.get("segments") or []][:12]
+    b = edl.get("layout") or {}
+    if (R.get("border_report") or {}).get("applied"): out["crop_border"] = {k: R["border_report"].get(k) for k in ("added", "border", "left")}
+    elif b.get("id") in ("face_crop", "blur_fit", "full_source"): out["crop_border"] = {"border": b.get("border"), "report": R.get("border_report")}
+    return out
+
+
 def main(a):
     spec = None
     if "--spec" in a:
@@ -968,7 +923,8 @@ def main(a):
     try: diag = engine_context(mp4, P, W, seam)
     except Exception as ex: diag = {"error": f"{type(ex).__name__}: {ex}"}
     res = {"clip": os.path.basename(mp4), "dur": round(dur, 2), "overall": overall, "checks": checks, "diag": diag, "module": MODULE,
-           "edl": {"renderer": edl.get("renderer"), "version": edl.get("version"), "layout": (edl.get("layout") or {}).get("id")} if edl else None,
+           "edl": dict({"renderer": edl.get("renderer"), "version": edl.get("version"), "layout": (edl.get("layout") or {}).get("id")},
+                       **renderer_numbers(edl)) if edl else None,
            "reasons": [f"{x['id']}: {x['status']}" for x in checks if x["status"] not in ("PASS", "SKIPPED") and x["id"] not in advisory],
            "advisory": [f"{x['id']}: {x['status']}" for x in checks if x["id"] in advisory],
            "spec_sha256": ((spec or {}).get("_meta") or {}).get("sha256")}

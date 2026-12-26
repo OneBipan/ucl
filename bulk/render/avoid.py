@@ -188,35 +188,110 @@ def panels(edl):
     return [("cam", 0, seam), ("window", seam, H)] if seam else [("frame", 0, H)]
 
 
+def still_runs(d, thr, mn, fps):
+    """Per-pair diffs d (len n-1) -> [(i, j)] runs of pairs < thr lasting >= mn s (the freeze rule: run of j - i pairs
+    = frames i..j, (j - i + 1) / fps s)."""
+    out, i = [], 0; st = d < thr
+    while i < len(st):
+        if not st[i]: i += 1; continue
+        j = i
+        while j < len(st) and st[j]: j += 1
+        if (j + 1 - i) / fps >= mn: out.append((i, j))
+        i = j
+    return out
+
+
+def frame_diffs(G, a=None, b=None):
+    """Grid frames (n, gh, gw) -> per-pair mean abs diff over rows a..b (default the whole frame, the engine freeze rule's
+    'frame' panel: its manifest has no panels, so the whole 135 x 240 grid)."""
+    import numpy as np
+    R = G if a is None else G[:, a:b]
+    return np.abs(np.diff(R, axis=0)).mean((1, 2))
+
+
 def static_spans(edl, pr, cfg):
-    """Probe grid -> [{panel, t0, t1, region [x, y, w, h], mean_diff}] runs of still frames >= min_static_s (output clock),
-    outside the freezes the EDL declares."""
+    """Probe grid -> [{panel, t0, t1, region [x, y, w, h], mean_diff, why}] runs of still frames >= min_static_s (output
+    clock), outside the freezes the EDL declares. Measured per panel AND on the whole frame (cfg whole_frame, default on;
+    run 51925749778 c2: the engine freeze rule measures the whole frame, where a still page + an almost still creator stay
+    under the threshold while the cam panel alone moved enough to break its own runs; such a span drifts every panel)."""
     import numpy as np
     G = (pr or {}).get("grid")
     if G is None or len(G) < 3: return []
     fps = float(pr["fps"]); W, H = edl["canvas"]["w"], edl["canvas"]["h"]; gh = G.shape[1]
-    thr = float(cfg.get("diff_max", 0.25)); mn = float(cfg.get("min_static_s", 1.0))
+    thr = float(cfg.get("diff_max", 0.25)); mn = float(cfg.get("min_static_s", 1.0)); D = float(edl["duration"])
     fz = [(float(f["t0"]) - 0.1, float(f["t1"]) + 0.1) for f in edl.get("freezes") or []]
-    out = []
-    for name, y0, y1 in panels(edl):
+    pans = panels(edl); out = []
+    def add(name, y0, y1, t0, t1, md, why):
+        if t1 - t0 < mn or any(p <= t0 and t1 <= q for p, q in fz): return
+        out.append({"panel": name, "t0": round(max(0.0, t0 - 0.05), 3), "t1": round(min(D, t1 + 0.05), 3),
+                    "region": [0, int(y0), int(W), int(y1 - y0)], "mean_diff": round(float(md), 3), "why": why})
+    for name, y0, y1 in pans:
         a, b = int(round(y0 * gh / H)), int(round(y1 * gh / H))
         if b - a < 2: continue
-        d = np.abs(np.diff(G[:, a:b], axis=0)).mean((1, 2)); st = d < thr; i = 0
-        while i < len(st):
-            if not st[i]: i += 1; continue
-            j = i
-            while j < len(st) and st[j]: j += 1
-            t0, t1 = i / fps, (j + 1) / fps
-            if t1 - t0 >= mn and not any(p <= t0 and t1 <= q for p, q in fz):
-                out.append({"panel": name, "t0": round(max(0.0, t0 - 0.05), 3), "t1": round(min(float(edl["duration"]), t1 + 0.05), 3),
-                            "region": [0, int(y0), int(W), int(y1 - y0)], "mean_diff": round(float(d[i:j].mean()), 3)})
-            i = j
-    merged = []                                       # same panel, runs closer than 0.3 s: one span (one drift, no restart)
+        d = frame_diffs(G, a, b)
+        for i, j in still_runs(d, thr, mn, fps): add(name, y0, y1, i / fps, (j + 1) / fps, d[i:j].mean(), f"{name} panel still")
+    if cfg.get("whole_frame", True) and len(pans) > 1:
+        d = frame_diffs(G)
+        for i, j in still_runs(d, thr, mn, fps):
+            for name, y0, y1 in pans: add(name, y0, y1, i / fps, (j + 1) / fps, d[i:j].mean(), "whole frame still (engine freeze rule)")
+    merged = []                                       # same panel, overlapping or closer than 0.3 s: one span (one drift, no restart)
     for sp in sorted(out, key=lambda x: (x["panel"], x["t0"])):
         if merged and merged[-1]["panel"] == sp["panel"] and sp["t0"] - merged[-1]["t1"] < 0.3:
-            merged[-1]["t1"] = max(merged[-1]["t1"], sp["t1"]); merged[-1]["mean_diff"] = max(merged[-1]["mean_diff"], sp["mean_diff"])
+            m = merged[-1]; m["t1"] = max(m["t1"], sp["t1"]); m["mean_diff"] = max(m["mean_diff"], sp["mean_diff"])
+            if sp["why"] not in m["why"]: m["why"] += "; " + sp["why"]
         else: merged.append(dict(sp))
-    return sorted(merged, key=lambda x: x["t0"])
+    return sorted(merged, key=lambda x: (x["t0"], x["region"][1]))
+
+
+def shift_diff(G, i0, i1, y0, y1, k_out, H):
+    """Expected whole-frame grid diff when the output rows y0..y1 move by k_out px (grid = 1/8 size; linear
+    interpolation of a fractional row shift), median over the frames i0..i1 of the probe. Only the region's own cells
+    change; the mean is over the WHOLE grid (the freeze rule's frame panel)."""
+    import numpy as np
+    gh = G.shape[1]; a, b = int(round(y0 * gh / H)), int(round(y1 * gh / H))
+    if b - a < 3 or i1 <= i0: return 0.0
+    f = k_out * gh / float(H)                          # grid rows
+    n = int(np.floor(f)); fr = f - n
+    vals = []
+    for i in range(i0, i1 + 1, max(1, (i1 - i0) // 6 or 1)):
+        R = G[i, a:b]; m = R.shape[0]; v = m - n - 1
+        if v < 2: continue
+        sh = (1 - fr) * R[n:n + v] + fr * R[n + 1:n + 1 + v]
+        vals.append(float(np.abs(sh - R[:v]).sum()) / float(G.shape[1] * G.shape[2]))
+    return float(np.median(vals)) if vals else 0.0
+
+
+def calibrate_step(G, fps, span_t0, span_t1, regions, H, thr, max_step=8, margin=1.6):
+    """Smallest whole-pixel drift step (output px) whose single step moves the whole frame's grid mean by >= margin x thr
+    in this span (all regions step together). -> (step, expected diff) or (None, best diff) when max_step is not enough."""
+    i0, i1 = int(span_t0 * fps), min(len(G) - 1, int(span_t1 * fps))
+    best = 0.0
+    for k in range(1, int(max_step) + 1):
+        dsum = sum(shift_diff(G, i0, i1, y, y + h, k, H) for _, y, _, h in regions)
+        best = dsum
+        if dsum >= margin * thr: return k, round(dsum, 3)
+    return None, round(best, 3)
+
+
+def whole_after(edl, grid, spans, cfg):
+    """The drawn clip's whole-frame still runs (the engine freeze rule: 135 x 240 grey, every frame, mean abs diff <
+    diff_max, REVIEW >= 1.0 s, FAIL >= 2.5 s) -> {"runs": [{t0, t1, s, in_span}], "longest_s", "per_span": [...]}."""
+    G = (grid or {}).get("grid")
+    if G is None: return None
+    fps = float(grid["fps"]); thr = float(cfg.get("diff_max", 0.25)); d = frame_diffs(G)
+    runs = [{"t0": round(i / fps, 3), "t1": round((j + 1) / fps, 3), "s": round((j + 1 - i) / fps, 3)} for i, j in still_runs(d, thr, 1.0, fps)]
+    for r in runs: r["in_span"] = any(sp["t0"] - 0.1 <= r["t0"] and r["t1"] <= sp["t1"] + 0.1 for sp in spans)
+    per = []
+    import numpy as np
+    for sp in {(o["t0"], o["t1"]) for o in spans}:
+        i0, i1 = int(sp[0] * fps), min(len(d), int(sp[1] * fps))
+        if i1 - i0 < 2: continue
+        dd = d[i0:i1]; best = run = 0
+        for x in dd < thr:
+            run = run + 1 if x else 0; best = max(best, run)
+        per.append({"t0": sp[0], "t1": sp[1], "longest_still_s": round(best / fps, 3), "median_diff": round(float(np.median(dd)), 3),
+                    "step_pairs_over": int((dd >= thr).sum())})
+    return {"runs": runs, "longest_s": max([r["s"] for r in runs] or [0.0]), "per_span": sorted(per, key=lambda x: x["t0"])}
 
 
 def static_after(edl, pr_after, spans, cfg):

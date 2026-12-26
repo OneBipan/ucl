@@ -76,11 +76,12 @@ class TestFixes(unittest.TestCase):
         lines = [(k * 40, k * 40 + 13) for k in range(27)]
         F = [(round((k + 0.5) / 4, 3), page(1080, 900, lines)) for k in range(8)]
         L = {"id": "facecam_screen", "seam": 806, "window": {"x": 100, "y": 105, "w": 600, "h": 500}, "keys": None}
-        found = ET.scan({"layout": L}, frames=F)
+        found = ET.scan({"layout": L}, frames=F, sides=False)      # top / bottom only (the fixture's lines also run past both sides)
         self.assertTrue(found and all(f["panel"] == "window" for f in found))
         reps = ET.window_shift(L, found, F, 4.0, 2.0, 1080)
         self.assertTrue(any(r["applied"] for r in reps), reps)
-        self.assertEqual(ET.scan({"layout": L}, frames=F), [])
+        self.assertEqual(ET.scan({"layout": L}, frames=F, sides=False), [])
+        self.assertTrue(all(f["edge"] in ("left", "right") for f in ET.scan({"layout": L}, frames=F)))   # side cuts: bulk/winframe.py
         moved = next(r for r in reps if r["applied"]); self.assertLessEqual(abs(moved["dy"]), 0.08 * 500)
 
     def test_one_sample_cut_is_not_moved(self):

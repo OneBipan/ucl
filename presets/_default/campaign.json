@@ -305,7 +305,30 @@
    "zoom": 1.03,
    "speed_px_s": 16,
    "min_static_s": 1.0,
-   "diff_max": 0.25
+   "diff_max": 0.25,
+   "whole_frame": true,
+   "_whole_frame_doc": "still spans are also measured on the whole frame (the engine freeze rule's own panel); such a span drifts every panel (2026-12-26, run 51925749778 c2)",
+   "calibrate": true,
+   "_calibrate_doc": "the drift moves in whole steps sized on the probe so ONE step moves the whole frame's 135x240 grid mean past diff_max (a sparse page needs more than 1 px)",
+   "max_step_px": 8,
+   "max_rounds": 3,
+   "_max_rounds_doc": "renders at most: after each, the drawn clip is measured as the freeze rule does (whole frame, every frame); still runs left -> steps x2 (or new spans) and render again",
+   "trim_uncleared": true,
+   "_trim_uncleared_doc": "a whole-frame still run >= the freeze FAIL length that drift cannot clear is cut out of the plan at word gaps (render_bridge, plan and EDL rebuilt, one more render); never mid-word",
+   "max_trim_s": 4.0
+  },
+  "window_frame": {
+   "enabled": true,
+   "_doc": "repo renderer (render.engine=repo), facecam_screen: window segments re-framed on the real source picture (bulk/winframe.py) with QA content_centered's own page measurement: content centred with equal margins, neighbours (sidebar, watchlist, divider, cam) excluded or page-coloured, a big text line cut at the window's left / right edge taken wholly in (crop shifted or widened; shown whole over the page colour when needed), never below min_scale; kept only when the QA view improves.",
+   "min_scale": 0.8,
+   "max_scale": 2.5,
+   "margin_pct": 0.03,
+   "min_margin_out_px": 12,
+   "max_spread_px": 24
+  },
+  "crop_border": {
+   "enabled": true,
+   "_doc": "repo renderer, whole-frame layouts (face_crop, blur_fit, full_source): uniform source rows at the frame edge measured inside the columns the crop shows (QA edge_band's flatness rule) and cut off (bulk/render/border.py; 2026-12-26 run 51925749778 c1: 5-px near-white top band)."
   },
   "edge_text": {
    "enabled": true,
