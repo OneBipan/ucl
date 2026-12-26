@@ -72,6 +72,20 @@ class TestSideCuts(unittest.TestCase):
         r = ET.side_cuts(banner_frame(x0=0), (500, 40, 600, 600), 1.8)
         self.assertIsNone(next(c for c in r if c["edge"] == "left")["extent"][0])                           # runs off the frame
 
+    def test_top_move_never_brings_in_a_line_the_sides_cut(self):
+        """Sim 2026-12-26 (repo path, after window_frame): a wide overlay line cut by the window TOP was moved wholly into
+        view ('include') and then sat cut at the window's right side (QA edge_text REVIEW). The move must take it out."""
+        from bulk import edgetext as ET
+        L = {"id": "facecam_screen", "seam": 806, "window": {"x": 500, "y": 120, "w": 600, "h": 600, "dw": 1080}, "keys": None}
+        F = [(round((k + 0.5) / 4, 3), banner_frame()) for k in range(8)]
+        found = ET.scan({"layout": L}, frames=F, sides=False)
+        self.assertTrue(found and all(f["edge"] == "top" for f in found))
+        reps = ET.window_shift(L, found, F, 4.0, 2.0, 900)
+        mv = next(r for r in reps if r["applied"])
+        self.assertEqual(mv["how"], "exclude"); self.assertGreater(mv["dy"], 0)
+        self.assertTrue(any("include" in x for x in mv.get("rejected") or []), mv)
+        self.assertEqual(ET.scan({"layout": L}, frames=F), [])                       # neither top nor sides cut now
+
     def test_qa_scan_reports_side_cuts_on_fit_windows_too(self):
         from bulk import edgetext as ET
         L = {"id": "facecam_screen", "seam": 840, "cam": {}, "segments": [{"t0": 0.0, "t1": 2.0, "w": 600, "h": 600, "keys": [[0.0, 500, 40]],

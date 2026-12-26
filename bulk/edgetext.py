@@ -354,10 +354,11 @@ def _window_keys(L):
 def window_shift(L, found, frames, fps, D, src_h, max_frac=0.08):
     """Window cuts -> the window moved (y only) so each cut line is wholly in view (include) or wholly out (exclude), the
     smaller move first, while the line is there (consecutive samples joined, eased in / out over RAMP_S outside that
-    time). A move is kept only when, re-measured on every sample of its time, no line is cut at either window edge.
+    time). A move is kept only when, re-measured on every sample of its time, no line is cut at either window edge and no line
+    is newly cut at its left / right edge (side_cuts that were there before the move are window_frame's / QA's business).
     Mutates the window keys; -> [report per group]."""
     import copy
-    dt = 1.0 / float(fps); reps = []
+    dt = 1.0 / float(fps); reps = []; side0 = None
     for edge in ("top", "bottom"):
         cs = sorted((f for f in found if f["panel"] == "window" and f["edge"] == edge), key=lambda f: f["t"])
         groups, grp = [], []
@@ -385,6 +386,8 @@ def window_shift(L, found, frames, fps, D, src_h, max_frac=0.08):
                 if v > lim: row.setdefault("rejected", []).append(f"{how} {dy:+d} px > {max_frac:.0%} of the window height"); continue
                 dy = int(-(-dy // 2) * 2) if dy > 0 else -int(-(-(-dy) // 2) * 2)
                 saved = [(hd, kn, copy.deepcopy(hd.get(kn))) for hd, kn, _, _ in _window_keys(L)]
+                if side0 is None:                        # side cuts before any move (window_frame's business, not this pass's)
+                    side0 = {(f["t"], f["edge"]) for f in scan({"layout": L}, frames=frames, panels=("window",)) if f["edge"] in ("left", "right")}
                 a1, b1 = a, b
                 for _ in range(6):                       # a line still cut while easing in / out: hold the move longer
                     for (hd, kn, _o), (_h, _k, lo, hi) in zip(saved, _window_keys(L)):
@@ -392,7 +395,10 @@ def window_shift(L, found, frames, fps, D, src_h, max_frac=0.08):
                         hh = int(hd.get("h") or (L.get("window") or {}).get("h") or h)
                         hd[kn] = _shift_keys(_o, lo, min(hi, D), a1, b1, dy, D, max(0, src_h - hh))
                     win_fr = [(t, gr) for t, gr in frames if a1 - RAMP_S - dt <= t <= b1 + RAMP_S + dt]
-                    left = [f for f in scan({"layout": L}, frames=win_fr, panels=("window",), sides=False)]
+                    # a move must not bring a line into view that the window's left / right edge cuts (sim 2026-12-26: an
+                    # 'include' move took a wide overlay line wholly in at the top and left it cut at the right side)
+                    left = [f for f in scan({"layout": L}, frames=win_fr, panels=("window",))
+                            if f["edge"] in ("top", "bottom") or (f["t"], f["edge"]) not in side0]
                     late = [f["t"] for f in left if f["t"] > b1]; early = [f["t"] for f in left if f["t"] < a1]
                     if not left or len(late) + len(early) < len(left): break
                     if late: b1 = min(D, max(late) + dt / 2)
