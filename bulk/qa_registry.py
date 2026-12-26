@@ -29,7 +29,8 @@ ORDER = tuple(i for i, _ in CHECKS)
 CONDITIONAL = (("framing_handoff", "router confidence < 0.6: agent handoff"),
                ("framing_fallback", "router found no bridge-rendered shot: engine framing used"),
                ("caption_ocr", "repo renderer EDL: OCR of the caption band matches the EDL cue text"),
-               ("output_format", "repo renderer: output format other than 9:16 (QA geometry is 9:16): always REVIEW"))
+               ("output_format", "repo renderer: output format other than 9:16 (QA geometry is 9:16): always REVIEW"),
+               ("edge_text", "repo renderer EDL, facecam_screen: no text line cut by a cam / window crop edge left in view"))
 
 
 def ids():

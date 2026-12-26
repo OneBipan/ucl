@@ -26,7 +26,7 @@ Every spec key: `docs/CAMPAIGN_SPEC.md`.
 | 5 | fetch | engine `ucl/sections.py fetch` | job.json, answer.json (the clip) | `sections.json` {windows:[{a,b,path,bytes}], clips:[index]} | render job |
 | 6 | render | `bulk/render_bridge.py` (framing router + spec_apply + caption styles) -> engine produce + verify | spec.json, plan, sections, words | `clips/<fid>_c<n>.mp4`, `.plan.json`, `framing/framing.json`, engine `produce_<fid>.json` | render job |
 | 6b | EDL + repo render (`render.engine=repo`) | `bulk/edl.py` + `bulk/render` (ffmpeg) replacing the engine's `editplan.compile_plan` per clip | the plan as rendered, framing record, spec | `clips/<fid>_c<n>.edl.json` (`ucl-edl-1`, docs/EDL.md), the mp4; engine-only content -> engine compile for that clip, reason in framing.json `render_engine` | render job |
-| 6c | picture pass (repo only, 2026-12-25) | `bulk/render/avoid.py` via `bulk/render.picture_pass` | the EDL (canvas, layout, text elements, `render.static_motion`) | one probe of the drawn layout (no text) -> `text.resolved` (title / captions / items moved clear of faces, focus, page text, charts when `auto_avoid`), `effects` static_motion spans (still panels drift), after the encode `render.static_motion_after` (still left per span, one retry at double speed); EDL rewritten as drawn, positions copied to framing.json `spec_applied[].placement` | render job |
+| 6c | picture pass (repo only, 2026-12-25; edge pass 2026-12-26) | `bulk/edgetext.py` via `bulk/render.edge_pass`, then `bulk/render/avoid.py` via `bulk/render.picture_pass` | the EDL (canvas, layout, text elements, `render.static_motion`, `render.edge_text`) | edge pass first: source at 4 fps measured at the cam / window crop rects; a text line cut by a crop edge -> cam crop trimmed past it (`layout.cam.edge_trim`), window moved while the line is there (`layout.edge_moves`); then one probe of the drawn layout (no text) -> `text.resolved` (title / captions / items moved clear of faces, focus, page text, charts when `auto_avoid`), `effects` static_motion spans (still panels drift), after the encode `render.static_motion_after` (still left per span, one retry at double speed); EDL rewritten as drawn, positions copied to framing.json `spec_applied[].placement` | render job |
 | 7 | output QA | `bulk/qa_output.py` (checks in `bulk/qa_registry.py` order) | mp4, plan, framing.json, words, meta, spec | `<fid>_c<n>.qa_output.json` {overall, checks:[{id,status,evidence}], reasons, advisory} | render job |
 | 8 | verdict | bulk.yml inline (explicit settle rules only) | engine checks + output QA | `verdict.json` {final PASS/REVIEW/FAIL, reasons, spec_sha256, spec_unhonoured, output_checks, engine_checks}; public: verdict, PASS mp4, REVIEW still, FAIL stills (middle + failing spans) | render job |
 
@@ -124,7 +124,9 @@ Built 2026-12-25, offline-tested only (unit tests + local render-job simulation;
   page-colour or blurred fill; framing/focus.crop_for `fit_wide`); QA content_centered skips light price charts
   (`qa_output.is_chart`, pages still measured); start / end snapped to a clean pause (`cuts.ending.snap`, TJR type on);
   still panels drift (`render.static_motion`, TJR type on); the engine layouts face_crop / blur_fit drawn by bulk/render
-  with the measured source border cut (render_bridge.frame_border); FAIL clips get public stills. All of these are
+  with the measured source border cut (render_bridge.frame_border); FAIL clips get public stills. 2026-12-26: text lines
+  cut by a panel crop edge (`render.edge_text`, bulk/edgetext.py: cam crop trimmed, window moved while the line is there;
+  QA `edge_text` REVIEW for any left). All of these are
   repo-renderer only: `render.engine=engine` plans and EDL-free engine renders are unchanged (min_fit forced to 1.0,
   snap / static_motion / auto-avoid / border not applied, engine EDL text = null).
 
@@ -133,7 +135,7 @@ Built 2026-12-25, offline-tested only (unit tests + local render-job simulation;
 effect). `render.engine=repo`: `bulk/render` executes the EDL: same facecam_screen filter text as render_bridge, the five
 geometry layouts drawn, title / captions / text graphics from bulk/caption_styles.py + bulk/render/text.py at the plan's
 positions, progress bar / flash / zoom punch / layer zoom as the engine draws them, planner sfx cues mixed, two-pass
-loudness to the plan target, ffmpeg threads = all cores, the 2026-12-25 picture pass (text auto-avoid, static_motion),
+loudness to the plan target, ffmpeg threads = all cores, the 2026-12-26 edge pass (cut text lines at panel crop edges), the 2026-12-25 picture pass (text auto-avoid, static_motion),
 output formats, face_crop / blur_fit / full_source. QA hooks read repo EDLs (docs/EDL.md). Local parity on decrypted
 older plans + a synthetic source: SSIM 1.000 vs the engine path (captions off / on / zoom segments). First GitHub run:
 51808525751 (2026-12-25).

@@ -307,6 +307,14 @@
    "min_static_s": 1.0,
    "diff_max": 0.25
   },
+  "edge_text": {
+   "enabled": true,
+   "_doc": "repo renderer (render.engine=repo), facecam_screen: a text line cut by a panel's crop edge (2026-12-26 sim: the creator's burned-in caption sliced at the bottom of the cam panel) is taken out of the picture: the cam crop is trimmed past it (same aspect, at most max_trim_frac of its height); a line cut at the window's top / bottom edge moves the window (y only, eased, only while the line is there, at most max_move_frac of its height) so the line is wholly in view or wholly out, whichever is smaller and leaves no other line cut. Measured on the source picture at the EDL crop rects (bulk/edgetext.py), fps samples per second. QA edge_text checks the result.",
+   "fps": 4,
+   "max_trim_frac": 0.2,
+   "window_move": true,
+   "max_move_frac": 0.08
+  },
   "fx": {
    "enabled": false,
    "_doc": "edit effects drawn by bulk/render (master switch + one switch per op). Ops are built and tested; no trigger planner places them yet, so an op switched on is listed in spec_unhonoured (grade is whole-clip and applies).",
@@ -339,6 +347,7 @@
    "framing_fallback": "required",
    "caption_ocr": "required",
    "output_format": "required",
+   "edge_text": "required",
    "zoom": "required",
    "text_placement": "required",
    "title_text": "required"

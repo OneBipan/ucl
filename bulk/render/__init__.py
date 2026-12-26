@@ -8,7 +8,8 @@ is made here, in visible repo code.
 1080 x 1920, audio kept (a clip without audio spans is refused), loudness to the EDL target (two-pass loudnorm + limiter),
 ffmpeg threads = all cores unless the EDL / caller says otherwise. Anything the EDL asks for that this renderer cannot
 draw raises Unsupported (the caller falls back to the engine and says so; nothing is silently dropped).
-Before the encode, picture_pass() probes the layout once when the EDL asks for text auto-avoid or render.static_motion
+Before the encode, edge_pass() trims / pads text lines a panel's crop edge cuts (spec render.edge_text, bulk/edgetext.py),
+then picture_pass() probes the layout once when the EDL asks for text auto-avoid or render.static_motion
 (bulk/render/avoid.py) and writes the decisions into the EDL (text.resolved, effects static_motion); after it, the
 drawn clip is re-measured on the freeze rule's grid inside every static_motion span (render.static_motion_after)."""
 import json, os, subprocess, time
@@ -103,6 +104,15 @@ def picture_pass(edl, th, timeout):
     return rep
 
 
+def edge_pass(edl, timeout):
+    """spec render.edge_text (bulk/edgetext.py): a text line cut by a panel's crop edge leaves the picture before anything
+    else is decided (the cam crop trimmed past it, a window line padded with its background). -> report (reason when skipped)."""
+    if not AV.have_numpy(): return {"skipped": "numpy missing: cut text lines at panel edges not checked"}
+    from .. import edgetext as ET
+    try: return ET.apply(edl, (edl.get("render") or {}).get("edge_text") or {}, timeout)
+    except Exception as ex: return {"skipped": f"edge_text failed: {type(ex).__name__}: {str(ex)[:300]}"}
+
+
 def render(edl, out, threads=None, timeout=None, emoji_png=None):
     errs = E.validate(edl)
     if errs: raise ValueError("EDL invalid: " + "; ".join(errs[:6]))
@@ -113,6 +123,9 @@ def render(edl, out, threads=None, timeout=None, emoji_png=None):
     os.makedirs(os.path.dirname(os.path.abspath(out)) or ".", exist_ok=True)
     rep = {"renderer": "repo (bulk/render)", "edl_version": edl["version"], "threads": th}
     RD = edl.setdefault("render", {})
+    if (RD.get("edge_text") or {}).get("enabled") and not RD.get("edge_done"):
+        rep["edge_text"] = edge_pass(edl, timeout); RD["edge_done"] = True; RD["edge_report"] = rep["edge_text"]
+    elif RD.get("edge_done"): rep["edge_text"] = RD.get("edge_report")
     if not RD.get("picture_done"): rep["picture"] = picture_pass(edl, th, timeout); RD["picture_done"] = True; RD["picture"] = rep["picture"]
     else: rep["picture"] = RD.get("picture")
     ass, ems, trep = TX.build_ass(edl, out + ".text.ass", emoji_png=emoji_png); rep["text"] = trep

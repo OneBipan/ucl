@@ -408,6 +408,11 @@ Reader = module that reads the key. RESERVED = documented, not built: when switc
 | `render.static_motion.speed_px_s` | number range 4..80 | `16` | drift speed (output px/s) | bulk/render/fx.py |
 | `render.static_motion.min_static_s` | number range 0.3..5 | `1.0` | still spans at least this long get the drift (the freeze rule REVIEWs from 1.0 s) | bulk/render/avoid.py |
 | `render.static_motion.diff_max` | number range 0.05..2 | `0.25` | still = mean abs grey diff per frame below this on the 135x240 grid (the freeze rule's threshold) | bulk/render/avoid.py |
+| `render.edge_text.enabled` | bool | `true` | repo renderer, facecam_screen: a text line cut by a panel's crop edge leaves the picture (cam crop trimmed past it, same aspect; the window moved, y only and eased, while a line is cut at its top / bottom edge so the line is wholly in or out of view); measured on the source at the EDL crop rects; QA edge_text checks it | bulk/edgetext.py via bulk/render |
+| `render.edge_text.fps` | number range 1..10 | `4` | source samples per second the cut lines are measured on | bulk/edgetext.py |
+| `render.edge_text.max_trim_frac` | number range 0..0.4 | `0.2` | largest share of the cam crop height the trim may take (more: left as is, QA edge_text REVIEW) | bulk/edgetext.py |
+| `render.edge_text.window_move` | bool | `true` | move the window past a line cut at its top / bottom edge (off: only the cam is trimmed) | bulk/edgetext.py |
+| `render.edge_text.max_move_frac` | number range 0..0.3 | `0.08` | largest window move as a share of its height (more: left as is, QA edge_text REVIEW) | bulk/edgetext.py |
 | `render.fx.enabled` | bool | `false` | master switch of the repo renderer's edit effects | bulk/edl.py |
 | `render.fx.punch_in.enabled` | bool | `false` | scale-in to `scale` over `ease_ms` (op built; no trigger planner yet -> spec_unhonoured) | bulk/edl.py |
 | `render.fx.punch_in.scale` | number range 1..1.6 | `1.12` | punch-in scale | bulk/render/fx.py |
@@ -427,6 +432,7 @@ Reader = module that reads the key. RESERVED = documented, not built: when switc
 | `render.sfx.library` | string | `""` | sound library manifest (none yet) | bulk/edl.py |
 | `render.sfx.gain_db` | number range -40..6 | `-14` | library sfx gain | bulk/edl.py |
 | `qa.checks.caption_ocr` | required \| advisory | `required` | EDL hook (repo renderer): caption band OCR vs EDL cue text | bulk/qa_output.py |
+| `qa.checks.edge_text` | required \| advisory | `required` | EDL hook (repo renderer, facecam_screen): no text line cut by a cam / window crop edge left in view (REVIEW) | bulk/qa_output.py |
 | `qa.checks.output_format` | required \| advisory | `required` | repo renderer: a non-9:16 output is REVIEW (QA geometry is 9:16) | bulk/qa_output.py |
 | `qa.checks` | object | `{"face_in_cam": "required", "no_black_gap": "required", "...` | per output check: required / advisory (FAIL -> REVIEW, never PASS); face_in_cam, no_black_gap, caption_layer, screen_text locked required | qa_output.apply_policy |
 

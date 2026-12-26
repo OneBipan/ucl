@@ -8,7 +8,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 FIX = os.path.join(HERE, "fixtures", "spec_before_types_52a6f90.json")
 NEW_TOP = {"type", "moments", "render"}                         # new top-level sections
 NEW_FRAMING = {"layout_for", "layouts"}               # new framing keys
-NEW_KEYS = {"qa.checks.caption_ocr", "qa.checks.output_format"}                  # 2026-12-24: EDL caption OCR check policy (repo renderer only)
+NEW_KEYS = {"qa.checks.caption_ocr", "qa.checks.output_format", "qa.checks.edge_text"}                 # 2026-12-24: EDL caption OCR check policy (repo renderer only)
 # 2026-12-25 text system + output formats + repo-renderer fixes: new keys only (no existing value changes)
 NEW_PREFIXES = ("text.", "output.facecam_screen_by_format.", "output.cam_max_share", "title.text", "title.position", "title.x_pct", "title.y_pct",
                 "title.auto_avoid", "captions.x_pct", "captions.y_pct", "captions.position_by_format.", "captions.auto_avoid", "captions.mode",

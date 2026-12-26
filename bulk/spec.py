@@ -87,7 +87,7 @@ RANGES = {
     "title.x_pct": (0, 100), "title.y_pct": (0, 100), "output.cam_max_share": (0.15, 0.7),
     "text.margin_pct": (0, 20), "text.avoid.probe_frames": (2, 24), "text.avoid.busy_max": (0.0, 0.6), "text.avoid.step_px": (2, 64),
     "render.static_motion.zoom": (1.005, 1.2), "render.static_motion.speed_px_s": (4, 80), "render.static_motion.min_static_s": (0.3, 5),
-    "render.static_motion.diff_max": (0.05, 2),
+    "render.static_motion.diff_max": (0.05, 2), "render.edge_text.fps": (1, 10), "render.edge_text.max_trim_frac": (0.0, 0.4), "render.edge_text.max_move_frac": (0.0, 0.3),
     "cuts.ending.snap.max_move_s": (0.1, 6), "cuts.ending.snap.quiet_db": (3, 40),
     "framing.header_max_px": (0, 600), "framing.header_pad_px": (0, 400),
     "framing.focus.page_wide_frac": (0.3, 1.0), "framing.focus.image_max_frac": (0.2, 1.0), "framing.focus.margin_frac": (0, 0.3),

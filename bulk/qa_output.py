@@ -31,6 +31,8 @@ Checks (each PASS / REVIEW / FAIL with evidence):
                   emoji / a name or number not said or shown / content words not supported by the spoken words + the
                   screen OCR (title band masked) + meta title_evidence -> REVIEW. No title drawn -> SKIPPED (with why)
   caption_ocr     (conditional: EDL renderer=repo with captions) caption band OCR at cue midpoints vs the EDL cue text  REVIEW
+  edge_text       (conditional: EDL renderer=repo, facecam_screen) no text line cut by the cam / window crop edge left in
+                  view (source picture measured at the crop rects the EDL draws, 12 frames)                           REVIEW
 EDL hooks (docs/EDL.md, only for clips the repo renderer made): caption_layer also FAILs when the EDL cue words differ from
 the planned caption words; the verdict step settles an engine freeze REVIEW only inside freezes the EDL declares.
 Switched-off elements (spec captions.enabled / title.enabled / overlays.enabled false) make their checks SKIPPED with
@@ -729,6 +731,33 @@ def caption_ocr(mp4, edl, ocr=None, n=8):
     return c("caption_ocr", "PASS" if med >= 0.6 and not empty else "REVIEW", median_sim=med, cues_checked=len(rows), empty_at=empty, rows=rows)
 
 
+def _edgetext():
+    try:
+        from . import edgetext as ET
+    except ImportError:                  # loaded as a plain file: bulk/edgetext.py sits next to it
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import edgetext as ET
+    return ET
+
+
+def edge_text(mp4, edl, n=12, src_frames=None):
+    """EDL hook (repo renderer, facecam_screen; 2026-12-26 sim: a yellow caption word sliced at the bottom of the cam panel,
+    not flagged by any check). On n source frames (phase 0.37, between the renderer's own 4 fps samples) the crop rects the
+    EDL draws (cam, window, as moved / trimmed by render.edge_text) are measured for a text line running across their top /
+    bottom edge (bulk/edgetext.py: the line continues outside the crop and its part inside ends in quiet rows). Any -> REVIEW
+    with frame time, panel, edge and rows in view. The renderer's own report is not read."""
+    L = (edl or {}).get("layout") or {}
+    if L.get("id") != "facecam_screen": return c("edge_text", "SKIPPED", why=f"layout {L.get('id')}: only facecam_screen panels are measured")
+    ET = _edgetext()
+    D = float(edl["duration"]); times = ET.sample_times(D, n, phase=0.37)
+    F = src_frames if src_frames is not None else ET.source_frames(edl, times)
+    if not F: return c("edge_text", "REVIEW", why="source frames unreadable (source missing?): cut text at panel edges not measured")
+    found = ET.scan(edl, frames=F)
+    cut = [{"t": f["t"], "panel": f["panel"], "edge": f["edge"], "inside_src_px": f["inside_px"], "outside_src_px": f["outside_px"],
+            "rect": f["rect"]} for f in found]
+    return c("edge_text", "REVIEW" if cut else "PASS", cut=cut[:16], n_cut=len(cut), frames=len(F),
+             cam_trim=(L.get("cam") or {}).get("edge_trim"), window_moves=[m for m in L.get("edge_moves") or [] if m.get("applied")])
+
+
 def intentional_freezes(checks, edl):
     """Verdict step EDL hook (repo renderer): an engine 'freeze' REVIEW whose frozen spans ALL lie inside freezes the EDL
     declares (plan freeze clips, +-0.15 s) is settled as intended. Any span outside them, or a FAIL, stays as it is."""
@@ -805,7 +834,7 @@ def _module():
     return {"file": f, "sha256_12": hashlib.sha256(open(f, "rb").read()).hexdigest()[:12], "version": QA_VERSION}
 
 
-QA_VERSION = "qa_output 2026-12-25 text_placement page_text + output_format + light-chart skip in content_centered + owner title SKIPPED; 2026-12-24 EDL hooks (caption_layer edl cues, caption_ocr, intentional freezes) + 2026-12-23d ending (cuts.ending: sentence, tail, bleed, fade) + edge_band + window_edges output clock + content_centered"
+QA_VERSION = "qa_output 2026-12-26 edge_text (cut text at panel crop edges, repo EDL); 2026-12-25 text_placement page_text + output_format + light-chart skip in content_centered + owner title SKIPPED; 2026-12-24 EDL hooks (caption_layer edl cues, caption_ocr, intentional freezes) + 2026-12-23d ending (cuts.ending: sentence, tail, bleed, fade) + edge_band + window_edges output clock + content_centered"
 MODULE = _module()
 
 
@@ -928,6 +957,9 @@ def main(a):
         cv = edl["canvas"]
         checks.append(c("output_format", "REVIEW", format=cv.get("format"), canvas=[cv.get("w"), cv.get("h")],
                         why="output format other than 9:16: the panel / seam geometry these checks measure is the 9:16 one; a look is needed"))
+    if edl and edl.get("renderer") == "repo" and (edl.get("layout") or {}).get("id") == "facecam_screen":
+        try: checks.append(edge_text(mp4, edl))
+        except Exception as ex: checks.append(c("edge_text", "REVIEW", error=f"{type(ex).__name__}: {ex}"))
     advisory = apply_policy(checks, spec)
     overall = max((x["status"] for x in checks), key=lambda s: RANK.get(s, 1)) if checks else "REVIEW"
     if F:

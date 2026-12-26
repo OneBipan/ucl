@@ -370,6 +370,9 @@ def build(plan, clip, rec=None, spec=None, ending=None, renderer="engine", fonts
     smo = R.get("static_motion") or {}
     intent.append({"op": "static_motion", "switch": "render.static_motion.enabled", "on": bool(smo.get("enabled")) and renderer == "repo",
                    "why": "slow drift where a panel stands still (spans measured on a probe of the layout by bulk/render)"})
+    edt = R.get("edge_text") or {}
+    intent.append({"op": "edge_text", "switch": "render.edge_text.enabled", "on": bool(edt.get("enabled")) and renderer == "repo",
+                   "why": "a text line cut by a panel's crop edge: cam crop trimmed past it, window moved while it is there (bulk/edgetext.py)"})
     sx = R.get("sfx") or {}
     if sx.get("enabled"): unh.append("render.sfx: mixing built, no sound library in the repo yet (nothing placed)")
     graphics = []
@@ -426,7 +429,8 @@ def build(plan, clip, rec=None, spec=None, ending=None, renderer="engine", fonts
            "layout": layout, "title": title, "captions": captions, "graphics": graphics, "overlays": [], "effects": effects, "text": text,
            "audio": audio, "freezes": freezes, "intent": intent,
            "render": {"threads": int(R.get("threads") or 0),
-                      **({"static_motion": {k: v for k, v in smo.items() if not str(k).startswith("_")}} if smo.get("enabled") and renderer == "repo" else {})},
+                      **({"static_motion": {k: v for k, v in smo.items() if not str(k).startswith("_")}} if smo.get("enabled") and renderer == "repo" else {}),
+                      **({"edge_text": {k: v for k, v in edt.items() if not str(k).startswith("_")}} if edt.get("enabled") and renderer == "repo" else {})},
            "unsupported": sorted(set(un)), "unhonoured": unh,
            "provenance": {"plan_sha256": _sha({k: v for k, v in plan.items() if not str(k).startswith("_")}),
                           "spec_sha256": _get(S, "_meta", "sha256"), "framing": fnote, "font_engine": M.engine_font}}

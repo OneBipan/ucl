@@ -68,7 +68,8 @@ Repo renderer only (2026-12-25, offline-tested, not run on GitHub yet): output f
 static page while the creator talks, drifts slowly inside a 1.03 zoom; TJR type on; it settles no QA check, the freeze
 rule measures the drawn clip); `cuts.ending.snap` (start / end moved to a clean pause, TJR type on); `framing.zoom.min_fit`
 (a too-wide chart / column shown whole down to x0.8, TJR type); engine layouts face_crop / blur_fit drawn with the source
-border cut. On the engine path none of these act.
+border cut; `render.edge_text` (2026-12-26, default on: a text line cut by the cam / window crop edge is trimmed / moved
+out of the cut; QA `edge_text` REVIEWs any left). On the engine path none of these act.
 
 ## 3c. Text on the clip (2026-12-25; full guide docs/TEXT.md)
 Title on/off (`title.enabled`), your own title (`title.text_source=fixed,title.text="..."`), text per clip

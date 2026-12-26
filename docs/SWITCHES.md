@@ -72,6 +72,8 @@ RESERVED = not built: switching it on changes nothing on screen and is listed in
 | `framing.hud_avoid.enabled` | off | off | off | off | off | off | off | off | RESERVED: HUD avoidance not built | RESERVED gameplay HUD avoidance |
 | `render.two_pass_loudness` | on | on | on | on | on | on | on | on | built (bulk/render, render.engine=repo) | repo renderer: measure loudness first (audio only), then apply loudnorm with the measured values + limiter |
 | `render.static_motion.enabled` | off | off | off | off | on | off | off | on | built (bulk/render, render.engine=repo; independent of render.fx.enabled) | repo renderer: slow vertical drift inside a small zoom on spans where a panel's picture stands still (the freeze rule's metric); declared in the EDL effects; type react_facecam_screen: on |
+| `render.edge_text.enabled` | on | on | on | on | on | on | on | on | built (bulk/edgetext.py via bulk/render, render.engine=repo; facecam_screen panels) | repo renderer, facecam_screen: a text line cut by a panel's crop edge leaves the picture (cam crop trimmed past it, same aspect; the window moved, y only and eased, while a line is cut at its top / bottom edge so the line is wholly in or out of view); measured on the source at the EDL crop rects; QA edge_text checks it |
+| `render.edge_text.window_move` | on | on | on | on | on | on | on | on | built (bulk/edgetext.py via bulk/render, render.engine=repo; facecam_screen panels) | move the window past a line cut at its top / bottom edge (off: only the cam is trimmed) |
 | `render.fx.enabled` | off | off | off | off | off | off | off | off | built (bulk/render, render.engine=repo) | master switch of the repo renderer's edit effects |
 | `render.fx.punch_in.enabled` | off | off | off | off | off | off | off | off | op built (bulk/render); no trigger planner yet: listed in spec_unhonoured when on | scale-in to `scale` over `ease_ms` (op built; no trigger planner yet -> spec_unhonoured) |
 | `render.fx.shake.enabled` | off | off | off | off | off | off | off | off | op built (bulk/render); no trigger planner yet: listed in spec_unhonoured when on | decaying shake (op built; no trigger planner yet -> spec_unhonoured) |
@@ -165,6 +167,7 @@ required = a failure decides the verdict; advisory = its FAIL becomes REVIEW (ne
 | `framing_fallback` | required | required | required | required | required | required | required | required |  | router found no bridge-rendered shot: engine framing used |
 | `caption_ocr` | required | required | required | required | required | required | required | required |  | repo renderer EDL: OCR of the caption band matches the EDL cue text |
 | `output_format` | required | required | required | required | required | required | required | required |  | repo renderer: output format other than 9:16 (QA geometry is 9:16): always REVIEW |
+| `edge_text` | required | required | required | required | required | required | required | required |  | repo renderer EDL, facecam_screen: no text line cut by a cam / window crop edge left in view |
 
 ## On-screen elements (bulk/overlays.py)
 

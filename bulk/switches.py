@@ -54,6 +54,7 @@ def status_of(key):
     if key == "moments.enabled": return "stage moments (bulk/moments; bulk.yml stage=moments)"
     if key in ("title.auto_avoid", "captions.auto_avoid") or key.startswith("text.avoid."):
         return "built (bulk/render/avoid.py, render.engine=repo; engine path: not applied)"
+    if key.startswith("render.edge_text."): return "built (bulk/edgetext.py via bulk/render, render.engine=repo; facecam_screen panels)"
     if key.startswith("render.static_motion."): return "built (bulk/render, render.engine=repo; independent of render.fx.enabled)"
     if key.startswith("cuts.ending.snap."): return "built (bulk/endings.snap_plan via render_bridge, render.engine=repo only)"
     if key == "render.two_pass_loudness": return "built (bulk/render, render.engine=repo)"

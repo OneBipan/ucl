@@ -591,7 +591,8 @@ def install_repo_renderer(eng, S, CS):
                 rep = RR(e, out, emoji_png=CS._engine_emoji_png())
                 E.write(e, out[:-4] + ".edl.json")          # the EDL as drawn (text positions, static_motion spans the renderer added)
                 row.update(renderer="repo", secs=rep["secs"], threads=rep["threads"], loudness=rep.get("loudness"), layout=e["layout"]["id"],
-                           canvas=[e["canvas"]["w"], e["canvas"]["h"]], picture=rep.get("picture"), static_motion_after=rep.get("static_motion_after"))
+                           canvas=[e["canvas"]["w"], e["canvas"]["h"]], picture=rep.get("picture"), static_motion_after=rep.get("static_motion_after"),
+                           edge_text=rep.get("edge_text"))
                 placement_from_render(clip, e)
                 er = STATE.get("ending_cur")
                 if er is not None and er.get("enabled"):
