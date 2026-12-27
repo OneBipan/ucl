@@ -12,9 +12,9 @@ from ..sources import open_source, capabilities
 from . import Context, run_all
 
 
-def contact_sheet(src, moments, out_dir, n=5, height=360, local_video=None):
+def contact_sheet(src, moments, out_dir, n=5, height=360, local_video=None, span_dir=None):
     from PIL import Image, ImageDraw
-    rows, os_ = [], os.path.join(out_dir, "spans"); os.makedirs(os_, exist_ok=True)
+    rows, os_ = [], span_dir or os.path.join(out_dir, "spans"); os.makedirs(os_, exist_ok=True)
     for m in moments[:n]:
         a, b, p = m["start_s"], m["end_s"], m["peak_s"]
         span = os.path.join(os_, f"r{m['rank']:02d}_{int(a)}_{int(b)}.mp4")
@@ -46,6 +46,7 @@ def main(argv=None):
     r.add_argument("--finders"); r.add_argument("--range", nargs=2, type=float); r.add_argument("--audio"); r.add_argument("--proxy"); r.add_argument("--chat")
     r.add_argument("--heatmap"); r.add_argument("--song"); r.add_argument("--sheet", type=int, default=0); r.add_argument("--sheet-video")
     r.add_argument("--cfg", help="json: {finder: cfg, '_combine': cfg}")
+    r.add_argument("--cache", help="where fetched audio / proxy / spans go (default OUT/cache)")
     l = sub.add_parser("list"); l.add_argument("--url", required=True); l.add_argument("--must", action="append"); l.add_argument("--not", dest="not_", action="append")
     l.add_argument("--newer"); l.add_argument("--limit", type=int, default=20)
     sub.add_parser("caps")
@@ -59,17 +60,19 @@ def main(argv=None):
     finders = a.finders.split(",") if a.finders else (card.get("finder") or ["chat_heat", "laughs", "screams", "speech", "replay_heat"])
     cfg = json.loads(a.cfg) if a.cfg else {}
     os.makedirs(a.out, exist_ok=True)
-    src = open_source(a.url, os.path.join(a.out, "cache")) if a.url else None
+    cache = a.cache or os.path.join(a.out, "cache")
+    src = open_source(a.url, cache) if a.url else None
     files = {k: v for k, v in (("audio", a.audio), ("proxy", a.proxy), ("chat", a.chat), ("heatmap", a.heatmap)) if v}
     t = time.time()
-    ctx = Context(src, os.path.join(a.out, "cache"), *(a.range or (0, None)), card=card, files=files)
+    ctx = Context(src, cache, *(a.range or (0, None)), card=card, files=files)
     moments, dropped, cands, series, rep = run_all(ctx, finders, {k: v for k, v in cfg.items() if not k.startswith("_")}, cfg.get("_combine"), a.song)
     rep["wall_s"] = round(time.time() - t, 1)
     dump = lambda o, f: json.dump(o, open(os.path.join(a.out, f), "w"), indent=1)
     dump(moments, "moments.json"); dump(dropped, "moments_dropped.json"); dump(cands, "candidates.json")
     json.dump(series, open(os.path.join(a.out, "series.json"), "w"))
     if a.sheet and moments:
-        t2 = time.time(); rep["contact_sheet"] = contact_sheet(src, moments, a.out, a.sheet, local_video=a.sheet_video); rep["sheet_wall_s"] = round(time.time() - t2, 1)
+        t2 = time.time(); rep["contact_sheet"] = contact_sheet(src, moments, a.out, a.sheet, local_video=a.sheet_video, span_dir=os.path.join(cache, "spans"))
+        rep["sheet_wall_s"] = round(time.time() - t2, 1)
     dump(rep, "report.json")
     print(json.dumps({"moments": len(moments), "candidates": len(cands), "finders": {k: {x: v[x] for x in ("candidates", "cpu_s", "wall_s") if x in v} | ({"skipped": v["skipped"]} if "skipped" in v else {}) | ({"error": v["error"]} if "error" in v else {})
                                                                                for k, v in rep["finders"].items()}}, indent=1))

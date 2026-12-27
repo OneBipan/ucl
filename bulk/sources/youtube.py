@@ -97,7 +97,17 @@ class YouTube(Source):
             if not cid: raise Unsupported(f"channel id not found ({why})")
             items = parse_rss(get(f"https://www.youtube.com/feeds/videos.xml?channel_id={cid}"))
             self.list_via = "rss"
-        else: self.list_via = "yt-dlp"
+        else:
+            self.list_via = "yt-dlp"
+            if (filt or {}).get("newer_than") and not any(i.published for i in items):   # flat listing has no dates: RSS has the 15 newest
+                try:
+                    cid = inf.get("channel_id") or ""
+                    dates = {r.id: r.published for r in parse_rss(get(f"https://www.youtube.com/feeds/videos.xml?channel_id={cid}"))} if cid else {}
+                    oldest = min(dates.values()) if dates else ""
+                    for it in items:                  # not in the 15 newest -> older than the oldest of them
+                        it.published = dates.get(it.id) or ("0000-00-00" if oldest and not newer_ok(oldest, filt) else "")
+                    self.list_via = "yt-dlp + rss dates (older than the 15 newest: date unknown)"
+                except Exception: pass
         return [it for it in items if title_ok(it.title, filt) and newer_ok(it.published, filt)][:limit]
 
     def meta(self):

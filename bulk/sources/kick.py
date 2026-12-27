@@ -5,7 +5,7 @@ import re, time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
-from .base import Source, Item, Unsupported, title_ok, newer_ok, ffmpeg_span, ffmpeg_audio, ffmpeg_proxy
+from .base import Source, Item, Unsupported, title_ok, newer_ok, ffmpeg_span, ffmpeg_audio, ffmpeg_proxy, hls_or_direct
 from . import ytdl
 
 VOD = re.compile(r"kick\.com/([^/?#]+)/videos/([0-9a-f-]{36})")
@@ -68,13 +68,13 @@ class KickVOD(Source):
         return f
 
     def fetch_span(self, a, b, out, height=720):
-        f = self._fmt("span", height); return ffmpeg_span(f["url"], a, b, out, ytdl.headers(f))
+        f = self._fmt("span", height); return self._via_hls(f, a, b, lambda s_, a_, b_, h_: ffmpeg_span(s_, a_, b_, out, h_))
 
     def fetch_audio(self, out, a=None, b=None, sr=16000):
-        f = self._fmt("proxy", 160); return ffmpeg_audio(f["url"], out, a, b, sr, ytdl.headers(f))
+        f = self._fmt("proxy", 160); return self._via_hls(f, a, b, lambda s_, a_, b_, h_: ffmpeg_audio(s_, out, a_, b_, sr, h_))
 
     def fetch_proxy(self, out, height=144, fps=2, a=None, b=None):
-        f = self._fmt("proxy", 160); return ffmpeg_proxy(f["url"], out, height, fps, ytdl.headers(f), a, b)
+        f = self._fmt("proxy", 160); return self._via_hls(f, a, b, lambda s_, a_, b_, h_: ffmpeg_proxy(s_, out, height, fps, h_, a_, b_))
 
     def fetch_chat(self, budget_s=900, workers=8, a=None, b=None):
         m = self.meta(); s, cid = self._channel(m["channel"])

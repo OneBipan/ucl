@@ -9,8 +9,15 @@ import os, shutil
 from .base import Unsupported, run
 
 
+class _Quiet:
+    def debug(self, m): pass
+    def info(self, m): pass
+    def warning(self, m): pass
+    def error(self, m): pass
+
+
 def opts(extra=None):
-    o = {"quiet": True, "no_warnings": True, "skip_download": True, "noprogress": True}
+    o = {"quiet": True, "no_warnings": True, "skip_download": True, "noprogress": True, "logger": _Quiet()}
     if shutil.which("deno") is None and shutil.which("node"):
         o["js_runtimes"] = {"node": {}}
     pot = os.environ.get("UCL_POT_URL")              # bgutil http server, e.g. http://127.0.0.1:4416

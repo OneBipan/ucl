@@ -56,6 +56,37 @@ class Context:
             self._audio = p
         return self._audio
 
+    def audio_segments(self, scope="all", around_s=30, merge_gap=5):
+        """[(abs_offset_s, wav)] to analyse. scope 'all' = the whole range (one fetch); 'around' = only +-around_s windows
+        around earlier finders' candidates, each fetched on its own (moment-first: a 3 h stream costs minutes of audio).
+        Falls back to 'all' when there is nothing earlier to look around."""
+        if scope != "around" or not self.prior or self.files.get("audio"):
+            if scope == "around" and self.files.get("audio") and self.prior:          # local file: cut windows from it, no fetch
+                return [(a, w) for a, w in self._windows_from_file(around_s, merge_gap)]
+            return [(self.t0, self.audio())]
+        out = []
+        for a, b in self._windows(around_s, merge_gap):
+            p = os.path.join(self.workdir, f"audio_w_{int(a)}_{int(b)}.wav")
+            if not os.path.exists(p): self._timed(f"audio_w_{int(a)}", lambda: self.src.fetch_audio(p, a, b))
+            out.append((a, p))
+        self.fetch["audio_windows_s"] = round(sum(b - a for a, b in self._windows(around_s, merge_gap)), 1)
+        return out
+
+    def _windows(self, around_s, merge_gap):
+        w = sorted((max(self.t0, c["peak_s"] - around_s), min(self.t1, c["peak_s"] + around_s)) for c in self.prior)
+        m = []
+        for a, b in w:
+            if m and a <= m[-1][1] + merge_gap: m[-1][1] = max(m[-1][1], b)
+            else: m.append([a, b])
+        return [tuple(x) for x in m]
+
+    def _windows_from_file(self, around_s, merge_gap):
+        from ..sources.base import ffmpeg_audio
+        for a, b in self._windows(around_s, merge_gap):
+            p = os.path.join(self.workdir, f"audio_fw_{int(a)}_{int(b)}.wav")
+            if not os.path.exists(p): ffmpeg_audio(self.files["audio"], p, a - self.t0, b - self.t0)
+            yield a, p
+
     def proxy(self, fps=4):
         if self._proxy is None:
             p = self.files.get("proxy")
@@ -85,6 +116,15 @@ class Context:
         return self._heat
 
 
+def _wav(path, workdir):
+    """Any audio file -> 22.05 kHz mono WAV (beats reads WAV)."""
+    if path.lower().endswith(".wav"): return path
+    from ..sources.base import ffmpeg_audio
+    out = os.path.join(workdir, os.path.basename(path) + ".22k.wav")
+    if not os.path.exists(out): ffmpeg_audio(path, out, sr=22050)
+    return out
+
+
 def plan(card_finders):
     """Card finder list -> [(module name, cfg)] (laughs/cheers/screams fold into one audio_tags run)."""
     out, kinds = {}, []
@@ -110,11 +150,15 @@ def run_all(ctx, card_finders, cfgs=None, combine_cfg=None, song=None):
                                        cpu_s_per_source_hour=round(cs / hours, 1))
         cands += out["candidates"]; series.update(out.get("series") or {})
     bar_s = None
+    if not song and "beats" in (card_finders or []):
+        sf = ((ctx.card.get("audio") or {}).get("song_files") or [(ctx.card.get("audio") or {}).get("song_file")])
+        song = next((f for f in sf if f and os.path.exists(f)), None)
+        if not song: report["beats"] = {"skipped": "no song file on disk (card audio.song_files / --song)"}
     if song and "beats" in (card_finders or []):
-        t, c0 = time.time(), cpu(); bt = beats.analyse(song); bar_s = bt["bar_s"]
+        t, c0 = time.time(), cpu(); bt = beats.analyse(_wav(song, ctx.workdir)); bar_s = bt["bar_s"]
         report["beats"] = dict({k: v for k, v in bt.items() if k not in ("beats", "downbeats")}, n_beats=len(bt["beats"]), cpu_s=round(cpu() - c0, 1))
     report["fetch"] = ctx.fetch
     sid = f"{ctx.meta.get('platform', 'file')}:{ctx.meta.get('id')}"
-    moments, dropped = combine(cands, sid, ctx.total, ctx.card, ctx.words, ctx.cuts, combine_cfg, bar_s)
+    moments, dropped = combine(cands, sid, ctx.total, ctx.card, ctx.words, ctx.cuts, combine_cfg, bar_s, url=ctx.meta.get("url"))
     report["candidates"] = len(cands); report["moments"] = len(moments); report["dropped"] = len(dropped)
     return moments, dropped, cands, series, report

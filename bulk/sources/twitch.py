@@ -4,7 +4,7 @@ rechat). Channel listing: Twitch public GQL (web client id), newest archives fir
 TwitchDownloaderCLI path: $UCL_TWITCHDL or `TwitchDownloaderCLI` on PATH."""
 import json, os, re, shutil, subprocess, time, urllib.request
 
-from .base import Source, Item, Unsupported, title_ok, newer_ok, ffmpeg_span, ffmpeg_audio, ffmpeg_proxy, run
+from .base import Source, Item, Unsupported, title_ok, newer_ok, ffmpeg_span, ffmpeg_audio, ffmpeg_proxy, hls_or_direct, run
 from . import ytdl
 
 VOD = re.compile(r"twitch\.tv/videos/(\d+)")
@@ -63,13 +63,13 @@ class TwitchVOD(Source):
         return ytdl.pick(self._fmts, kind, height=height)
 
     def fetch_span(self, a, b, out, height=720):
-        f = self._f("span", height); return ffmpeg_span(f["url"], a, b, out, ytdl.headers(f))
+        f = self._f("span", height); return self._via_hls(f, a, b, lambda s_, a_, b_, h_: ffmpeg_span(s_, a_, b_, out, h_))
 
     def fetch_audio(self, out, a=None, b=None, sr=16000):
-        f = self._f("audio"); return ffmpeg_audio(f["url"], out, a, b, sr, ytdl.headers(f))
+        f = self._f("audio"); return self._via_hls(f, a, b, lambda s_, a_, b_, h_: ffmpeg_audio(s_, out, a_, b_, sr, h_))
 
     def fetch_proxy(self, out, height=144, fps=2, a=None, b=None):
-        f = self._f("proxy", 160); return ffmpeg_proxy(f["url"], out, height, fps, ytdl.headers(f), a, b)
+        f = self._f("proxy", 160); return self._via_hls(f, a, b, lambda s_, a_, b_, h_: ffmpeg_proxy(s_, out, height, fps, h_, a_, b_))
 
     def fetch_chat(self, a=None, b=None):
         exe = os.environ.get("UCL_TWITCHDL") or shutil.which("TwitchDownloaderCLI")

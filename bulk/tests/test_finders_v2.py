@@ -63,6 +63,14 @@ class TestSourcesOffline(unittest.TestCase):
         tw = TW.chat_json(json.loads(B_read(os.path.join(FX, "twitch_chat.json"))))
         self.assertEqual(tw, [[10.5, "dave", "KEKW lol"], [12.0, "carol", "no way"]])
 
+    def test_m3u8_parse_and_section_pick(self):
+        txt = "#EXTM3U\n#EXT-X-MAP:URI=\"init-0.mp4\"\n" + "".join(f"#EXTINF:10.000,\n{i}.mp4\n" for i in range(10))
+        init, segs = B.parse_m3u8(txt)
+        self.assertEqual(init, "init-0.mp4"); self.assertEqual(len(segs), 10); self.assertEqual(segs[3], (30.0, 10.0, "3.mp4"))
+        pick = [x for x in segs if x[0] + x[1] > 35 and x[0] < 52]
+        self.assertEqual([u for _t, _d, u in pick], ["3.mp4", "4.mp4", "5.mp4"])
+        self.assertEqual(B.hls_or_direct("/tmp/x.mp4", 1, 2, "/tmp"), ("/tmp/x.mp4", 1, 2))
+
     def test_ytdl_pick(self):
         from bulk.sources import ytdl
         fs = [{"format_id": "a1", "url": "u", "vcodec": "none", "acodec": "opus", "abr": 160}, {"format_id": "a2", "url": "u", "vcodec": "none", "acodec": "mp4a", "abr": 48},
@@ -215,6 +223,13 @@ class TestFinders(unittest.TestCase):
         self.assertEqual(len(keep), 1); self.assertLessEqual(keep[0]["end_s"] - keep[0]["start_s"], 20)
         self.assertAlmostEqual((keep[0]["end_s"] - keep[0]["start_s"]) % 2.0, 0.0, 6)
         self.assertEqual(drop[0]["dropped"], "shorter than the card's min length")
+
+    def test_audio_windows_around(self):
+        from bulk.finders import Context
+        from bulk.finders.common import cand
+        ctx = Context(None, tempfile.mkdtemp(), 0, 3600, files={"duration": 3600})
+        ctx.prior = [cand("chat_heat", "x", 100, .5), cand("chat_heat", "x", 140, .5), cand("chat_heat", "x", 3590, .5)]
+        self.assertEqual(ctx._windows(30, 5), [(70, 170), (3560, 3600)])
 
     def test_run_all_offline_with_files(self):
         from bulk.finders import Context, run_all, plan

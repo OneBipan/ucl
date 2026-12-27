@@ -62,23 +62,19 @@ def cue_hits(text):
 
 def run(ctx, cfg=None):
     c = dict(DEFAULT, **(cfg or {}))
-    try: wav = ctx.audio()
+    try: segs = ctx.audio_segments(c["scope"], c["around_s"])
     except Exception as ex: return {"candidates": [], "series": {}, "info": {"skipped": f"no audio: {str(ex)[:200]}"}}
-    x, sr = read_wav(wav)
-    if c["scope"] == "around" and ctx.prior:
-        wins = sorted((max(0, p["peak_s"] - ctx.t0 - c["around_s"]), min(len(x) / sr, p["peak_s"] - ctx.t0 + c["around_s"])) for p in ctx.prior)
-        merged = []
-        for a, b in wins:
-            if merged and a <= merged[-1][1]: merged[-1][1] = max(merged[-1][1], b)
-            else: merged.append([a, b])
-        words = []
-        for a, b in merged: words += transcribe(x[int(a * sr):int(b * sr)], sr, c, offset=a)
-        covered = sum(b - a for a, b in merged)
-    else:
-        words = transcribe(x, sr, c); covered = len(x) / sr
+    words, covered, chunks = [], 0.0, []
+    for off, wav in segs:                         # words in seconds from ctx.t0
+        x, sr = read_wav(wav); covered += len(x) / sr; rel = off - ctx.t0
+        words += transcribe(x, sr, c, offset=rel); chunks.append((rel, x, sr))
     ctx.words = [dict(w, s=round(w["s"] + ctx.t0, 3), e=round(w["e"] + ctx.t0, 3)) for w in words]      # absolute times for the combiner
-    db = loudness_db(x, sr, 0.25); med = float(np.median(db)) if len(db) else -40.0
-    n = int(np.ceil(len(x) / sr)) + 1; S = np.zeros(n); notes = {}
+    n = int(np.ceil(ctx.dur)) + 1; S = np.zeros(n); notes = {}
+    db = np.full(int(n / 0.25) + 4, np.nan)
+    for rel, x, sr in chunks:
+        d = loudness_db(x, sr, 0.25); i0 = int(max(0, rel) / 0.25); L = max(0, min(len(d), len(db) - i0)); db[i0:i0 + L] = d[:L]
+    med = float(np.nanmedian(db)) if np.isfinite(db).any() else -40.0
+    db = np.nan_to_num(db, nan=med)
     for snt in sentences(words):
         hits = cue_hits(snt["text"])
         if not hits: continue

@@ -63,6 +63,56 @@ def run(cmd, timeout=600, check=True):
     return r
 
 
+def parse_m3u8(text):
+    """Media playlist -> (init_uri | None, [(t_start, dur, uri)]). A master playlist returns ([], variants) via `variants`."""
+    init, segs, t, dur = None, [], 0.0, None
+    for ln in text.splitlines():
+        ln = ln.strip()
+        if ln.startswith("#EXT-X-MAP:"):
+            m = re.search(r'URI="([^"]+)"', ln); init = m.group(1) if m else None
+        elif ln.startswith("#EXTINF:"): dur = float(ln[8:].split(",")[0])
+        elif ln and not ln.startswith("#") and dur is not None:
+            segs.append((t, dur, ln)); t += dur; dur = None
+    return init, segs
+
+
+def hls_section(m3u8_url, a, b, workdir, headers=None, threads=6):
+    """Download ONLY the HLS segments that cover [a, b] (+ the fMP4 init segment) and join them into one local file.
+    -> (path, t_of_file_start). Works for TS and fMP4 (EXT-X-MAP) playlists; ffmpeg's own HLS seek fails on some Twitch
+    fMP4 VODs ("Invalid NAL unit size"), this does not."""
+    import urllib.request, urllib.parse
+    from concurrent.futures import ThreadPoolExecutor
+    H = dict(headers or {}); H.setdefault("User-Agent", "Mozilla/5.0")
+    get = lambda u: urllib.request.urlopen(urllib.request.Request(u, headers=H), timeout=60).read()
+    init, segs = parse_m3u8(get(m3u8_url).decode("utf-8", "replace"))
+    if not segs: raise RuntimeError("empty or master playlist")
+    pick = [x for x in segs if x[0] + x[1] > a and x[0] < b] or segs[-1:]
+    urls = [urllib.parse.urljoin(m3u8_url, u) for _t, _d, u in pick]
+    os.makedirs(workdir, exist_ok=True)
+    ext = ".mp4" if init or urls[0].split("?")[0].endswith((".mp4", ".m4s")) else ".ts"
+    out = os.path.join(workdir, f"hls_{int(a)}_{int(b)}_{abs(hash(m3u8_url)) % 10**8}{ext}")
+    def fetch(u):
+        for k in range(4):
+            try: return get(u)
+            except Exception:
+                if k == 3: raise
+                time.sleep(1 + k)
+    with open(out, "wb") as f, ThreadPoolExecutor(threads) as ex:
+        if init: f.write(get(urllib.parse.urljoin(m3u8_url, init)))
+        for part in ex.map(fetch, urls): f.write(part)          # in order, streamed to disk
+    return out, pick[0][0]
+
+
+def hls_or_direct(url, a, b, workdir, headers=None):
+    """For an .m3u8 url: fetch the covering segments, return (local_path, a_local, b_local); else the url itself."""
+    if ".m3u8" in url.split("?")[0] or "/manifest/" in url:
+        a0 = a if a is not None else 0.0
+        b0 = b if b is not None else 1e12
+        path, t0 = hls_section(url, a0, b0, workdir, headers)
+        return path, (a0 - t0 if a is not None else None), (b0 - t0 if b is not None else None)
+    return url, a, b
+
+
 def ffmpeg_span(src, a, b, out, headers=None, copy=True, extra_in=None):
     """Cut [a, b] from a seekable input (local file, http mp4 with range support, or HLS playlist): ffmpeg seeks with -ss
     before -i, so only the needed bytes / segments are read."""
@@ -132,6 +182,13 @@ class Source:
     def fetch_chat(self): raise Unsupported(f"no chat replay on {self.platform}")
     def fetch_heatmap(self): raise Unsupported(f"no replay heatmap on {self.platform}")
     def fetch_captions(self, lang="en"): raise Unsupported(f"no platform captions on {self.platform}")
+
+    def _via_hls(self, fmt, a, b, fn):
+        """Run fn(local_src, a_local, b_local, headers) on only the HLS segments covering [a, b]; temp file removed."""
+        src, la, lb = hls_or_direct(fmt["url"], a, b, self.workdir, fmt.get("http_headers"))
+        try: return fn(src, la, lb, None if src != fmt["url"] else fmt.get("http_headers"))
+        finally:
+            if src != fmt["url"] and os.path.exists(src): os.remove(src)
 
     def cache(self, name): return os.path.join(self.workdir, re.sub(r"[^A-Za-z0-9_.-]", "_", name))
 

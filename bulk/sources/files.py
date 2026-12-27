@@ -57,6 +57,17 @@ class SocialPost(_LocalMedia):
     @classmethod
     def match(cls, url): return any(h in url for h in cls.HOSTS)
 
+    def list_items(self, filt=None, limit=20):
+        """A profile url lists its newest posts (yt-dlp flat); a post url lists itself."""
+        inf = ytdl.flat(self.url, limit)
+        if not inf.get("entries"): return super().list_items(filt, limit)
+        out = []
+        for e in inf["entries"]:
+            it = Item(id=str(e.get("id")), url=e.get("url") or e.get("webpage_url") or "", title=e.get("title") or e.get("description") or "",
+                      duration=float(e.get("duration") or 0), published=str(e.get("upload_date") or e.get("timestamp") or ""), platform=(inf.get("extractor_key") or "social").lower())
+            if title_ok(it.title, filt) and newer_ok(it.published, filt): out.append(it)
+        return out[:limit]
+
     def meta(self):
         if self._meta: return self._meta
         inf = ytdl.info(self.url); self._inf = inf
