@@ -1,0 +1,786 @@
+{
+ "_source": "work/ca/live_campaigns_2026-12-27.csv (ClippingAlpha board scrape 2026-12-27 16:18 UTC)",
+ "briefs": {
+  "ai-language-learn_clipping": {
+   "url": "https://clippingalpha.com/campaigns/ai-language-learn/clipping",
+   "platform": "Content Rewards",
+   "ca_type": "CLIPPING",
+   "heuristic_type": "slideshow",
+   "cpm_usd": 1.5,
+   "post_on": [
+    "tiktok",
+    "instagram",
+    "youtube"
+   ]
+  },
+  "alex-tripod_clipping": {
+   "url": "https://clippingalpha.com/campaigns/alex-tripod/clipping",
+   "platform": "Content Rewards",
+   "ca_type": "CLIPPING",
+   "heuristic_type": "creator_personal_brand_other",
+   "cpm_usd": 1.5,
+   "post_on": [
+    "tiktok",
+    "instagram",
+    "youtube"
+   ]
+  },
+  "amino-club_ugc": {
+   "url": "https://clippingalpha.com/campaigns/amino-club/ugc",
+   "platform": "Content Rewards",
+   "ca_type": "CLIPPING",
+   "heuristic_type": "brand_product",
+   "cpm_usd": 2.0,
+   "post_on": [
+    "tiktok"
+   ]
+  },
+  "avengers_doomsday": {
+   "url": "https://clippingalpha.com/campaigns/avengers/doomsday",
+   "platform": "Content Rewards",
+   "ca_type": "MUSIC",
+   "heuristic_type": "creator_personal_brand_other",
+   "cpm_usd": 0.5,
+   "post_on": [
+    "tiktok",
+    "instagram"
+   ]
+  },
+  "bc-game_big-win": {
+   "url": "https://clippingalpha.com/campaigns/bc-game/big-win",
+   "platform": "Content Rewards",
+   "ca_type": "CLIPPING",
+   "heuristic_type": "gambling_casino",
+   "cpm_usd": 2.0,
+   "post_on": [
+    "tiktok",
+    "instagram",
+    "x"
+   ]
+  },
+  "before-you-say-it_ugc": {
+   "url": "https://clippingalpha.com/campaigns/before-you-say-it/ugc",
+   "platform": "Content Rewards",
+   "ca_type": "UGC",
+   "heuristic_type": "slideshow",
+   "cpm_usd": 1.0,
+   "post_on": [
+    "tiktok"
+   ]
+  },
+  "bloxclips_makeup-store-simulator-by-e-l-f": {
+   "url": "https://clippingalpha.com/campaigns/bloxclips/makeup-store-simulator-by-e-l-f",
+   "platform": "Content Rewards",
+   "ca_type": "UGC",
+   "heuristic_type": "gaming",
+   "cpm_usd": 1.0,
+   "post_on": [
+    "tiktok",
+    "instagram",
+    "youtube"
+   ]
+  },
+  "bloxg_roblox": {
+   "url": "https://clippingalpha.com/campaigns/bloxg/roblox",
+   "platform": "Content Rewards",
+   "ca_type": "CLIPPING",
+   "heuristic_type": "gaming",
+   "cpm_usd": 2.0,
+   "post_on": [
+    "tiktok",
+    "youtube",
+    "x"
+   ]
+  },
+  "boom-i-got-your-boyfriend_music": {
+   "url": "https://clippingalpha.com/campaigns/boom-i-got-your-boyfriend/music",
+   "platform": "Clipster",
+   "ca_type": "MUSIC",
+   "heuristic_type": "music_promo",
+   "cpm_usd": 2.0,
+   "post_on": [
+    "tiktok"
+   ]
+  },
+  "boxabl_deranged-ai": {
+   "url": "https://clippingalpha.com/campaigns/boxabl/deranged-ai",
+   "platform": "Content Rewards",
+   "ca_type": "CLIPPING",
+   "heuristic_type": "brand_product",
+   "cpm_usd": 2.0,
+   "post_on": [
+    "tiktok",
+    "instagram",
+    "youtube",
+    "x",
+    "facebook"
+   ]
+  },
+  "bucket-golf_clipping": {
+   "url": "https://clippingalpha.com/campaigns/bucket-golf/clipping",
+   "platform": "Content Rewards",
+   "ca_type": "CLIPPING",
+   "heuristic_type": "sports",
+   "cpm_usd": 1.65,
+   "post_on": [
+    "tiktok",
+    "instagram",
+    "youtube"
+   ]
+  },
+  "cal-com_bailey-pumfleet-founder": {
+   "url": "https://clippingalpha.com/campaigns/cal-com/bailey-pumfleet-founder",
+   "platform": "Content Rewards",
+   "ca_type": "CLIPPING",
+   "heuristic_type": "podcast_interview",
+   "cpm_usd": 2.0,
+   "post_on": [
+    "tiktok",
+    "instagram",
+    "youtube"
+   ]
+  },
+  "cantina_clipping": {
+   "url": "https://clippingalpha.com/campaigns/cantina/clipping",
+   "platform": "Content Rewards",
+   "ca_type": "CLIPPING",
+   "heuristic_type": "repost_ready",
+   "cpm_usd": 0.4,
+   "post_on": [
+    "tiktok",
+    "instagram",
+    "youtube"
+   ]
+  },
+  "cfroi-studio_clipping": {
+   "url": "https://clippingalpha.com/campaigns/cfroi-studio/clipping",
+   "platform": "Content Rewards",
+   "ca_type": "CLIPPING",
+   "heuristic_type": "podcast_interview",
+   "cpm_usd": 2.0,
+   "post_on": [
+    "tiktok",
+    "instagram",
+    "youtube"
+   ]
+  },
+  "chicken-wrap-ent-christmas-movie_clipping": {
+   "url": "https://clippingalpha.com/campaigns/chicken-wrap-ent-christmas-movie/clipping",
+   "platform": "Content Rewards",
+   "ca_type": "CLIPPING",
+   "heuristic_type": "movie_tv_anime",
+   "cpm_usd": 1.5,
+   "post_on": [
+    "tiktok",
+    "instagram",
+    "youtube"
+   ]
+  },
+  "cloud-girl-movie_clipping": {
+   "url": "https://clippingalpha.com/campaigns/cloud-girl-movie/clipping",
+   "platform": "Content Rewards",
+   "ca_type": "CLIPPING",
+   "heuristic_type": "movie_tv_anime",
+   "cpm_usd": 5.0,
+   "post_on": [
+    "tiktok",
+    "instagram"
+   ]
+  },
+  "coingroup_coinpoker-clipping": {
+   "url": "https://clippingalpha.com/campaigns/coingroup/coinpoker-clipping",
+   "platform": "Clipstake",
+   "ca_type": "CLIPPING",
+   "heuristic_type": "logo_overlay",
+   "cpm_usd": 0.8,
+   "post_on": [
+    "instagram"
+   ]
+  },
+  "countdown-nye_repository-edits-reposts": {
+   "url": "https://clippingalpha.com/campaigns/countdown-nye/repository-edits-reposts",
+   "platform": "Content Rewards",
+   "ca_type": "CLIPPING",
+   "heuristic_type": "repost_ready",
+   "cpm_usd": 1.0,
+   "post_on": [
+    "tiktok",
+    "instagram"
+   ]
+  },
+  "csgowin_mid-roll": {
+   "url": "https://clippingalpha.com/campaigns/csgowin/mid-roll",
+   "platform": "Clipster",
+   "ca_type": "LOGO",
+   "heuristic_type": "logo_overlay",
+   "cpm_usd": 0.4,
+   "post_on": [
+    "tiktok",
+    "instagram",
+    "youtube"
+   ]
+  },
+  "daboii_bestfriends": {
+   "url": "https://clippingalpha.com/campaigns/daboii/bestfriends",
+   "platform": "Clipster",
+   "ca_type": "UGC",
+   "heuristic_type": "ugc_app_brand",
+   "cpm_usd": 2.75,
+   "post_on": [
+    "tiktok"
+   ]
+  },
+  "dayone-performance-gmbh_alvaro-gellings-founder-journey": {
+   "url": "https://clippingalpha.com/campaigns/dayone-performance-gmbh/alvaro-gellings-founder-journey",
+   "platform": "Content Rewards",
+   "ca_type": "CLIPPING",
+   "heuristic_type": "podcast_interview",
+   "cpm_usd": 1.5,
+   "post_on": [
+    "tiktok",
+    "instagram",
+    "youtube"
+   ]
+  },
+  "distributed_listable": {
+   "url": "https://clippingalpha.com/campaigns/distributed/listable",
+   "platform": "Content Rewards",
+   "ca_type": "UGC",
+   "heuristic_type": "ugc_app_brand",
+   "cpm_usd": 1.0,
+   "post_on": [
+    "tiktok"
+   ]
+  },
+  "drew-deals_live-blackjack": {
+   "url": "https://clippingalpha.com/campaigns/drew-deals/live-blackjack",
+   "platform": "Content Rewards",
+   "ca_type": "CLIPPING",
+   "heuristic_type": "gambling_casino",
+   "cpm_usd": 1.0,
+   "post_on": [
+    "tiktok",
+    "instagram",
+    "youtube",
+    "facebook"
+   ]
+  },
+  "duetti_kevin-gates-tiktok-trend": {
+   "url": "https://clippingalpha.com/campaigns/duetti/kevin-gates-tiktok-trend",
+   "platform": "Content Rewards",
+   "ca_type": "MUSIC",
+   "heuristic_type": "music_promo",
+   "cpm_usd": 1.25,
+   "post_on": [
+    "tiktok"
+   ]
+  },
+  "dune-awakening_clipping": {
+   "url": "https://clippingalpha.com/campaigns/dune-awakening/clipping",
+   "platform": "Content Rewards",
+   "ca_type": "CLIPPING",
+   "heuristic_type": "gaming",
+   "cpm_usd": 1.5,
+   "post_on": [
+    "tiktok",
+    "instagram",
+    "youtube"
+   ]
+  },
+  "eclipse-2_last-whale-singer-movie": {
+   "url": "https://clippingalpha.com/campaigns/eclipse-2/last-whale-singer-movie",
+   "platform": "Content Rewards",
+   "ca_type": "CLIPPING",
+   "heuristic_type": "movie_tv_anime",
+   "cpm_usd": 2.5,
+   "post_on": [
+    "tiktok",
+    "instagram"
+   ]
+  },
+  "gambana_logo": {
+   "url": "https://clippingalpha.com/campaigns/gambana/logo",
+   "platform": "Clipster",
+   "ca_type": "LOGO",
+   "heuristic_type": "logo_overlay",
+   "cpm_usd": 0.14,
+   "post_on": [
+    "tiktok",
+    "instagram",
+    "youtube"
+   ]
+  },
+  "gurudev-podcast_clipping": {
+   "url": "https://clippingalpha.com/campaigns/gurudev-podcast/clipping",
+   "platform": "Content Rewards",
+   "ca_type": "CLIPPING",
+   "heuristic_type": "podcast_interview",
+   "cpm_usd": 1.25,
+   "post_on": [
+    "instagram",
+    "youtube",
+    "x"
+   ]
+  },
+  "instinct-ai_noah-shinn-interview": {
+   "url": "https://clippingalpha.com/campaigns/instinct-ai/noah-shinn-interview",
+   "platform": "Content Rewards",
+   "ca_type": "CLIPPING",
+   "heuristic_type": "podcast_interview",
+   "cpm_usd": 2.0,
+   "post_on": [
+    "tiktok",
+    "instagram",
+    "youtube"
+   ]
+  },
+  "jackpotcity_games-global": {
+   "url": "https://clippingalpha.com/campaigns/jackpotcity/games-global",
+   "platform": "Clipster",
+   "ca_type": "CLIPPING",
+   "heuristic_type": "gambling_casino",
+   "cpm_usd": 3.5,
+   "post_on": [
+    "instagram"
+   ]
+  },
+  "jellypal-glp1-tracker_get-paid-for-glp-1-jellypal": {
+   "url": "https://clippingalpha.com/campaigns/jellypal-glp1-tracker/get-paid-for-glp-1-jellypal",
+   "platform": "Content Rewards",
+   "ca_type": "UGC",
+   "heuristic_type": "slideshow",
+   "cpm_usd": 2.5,
+   "post_on": [
+    "tiktok"
+   ]
+  },
+  "joey_streetbike-tommy-jet-ski-backflip": {
+   "url": "https://clippingalpha.com/campaigns/joey/streetbike-tommy-jet-ski-backflip",
+   "platform": "Content Rewards",
+   "ca_type": "CLIPPING",
+   "heuristic_type": "sports",
+   "cpm_usd": 2.0,
+   "post_on": [
+    "instagram"
+   ]
+  },
+  "julia-and-raph_clipping": {
+   "url": "https://clippingalpha.com/campaigns/julia-and-raph/clipping",
+   "platform": "Content Rewards",
+   "ca_type": "CLIPPING",
+   "heuristic_type": "creator_personal_brand_other",
+   "cpm_usd": 0.8,
+   "post_on": [
+    "tiktok",
+    "instagram",
+    "youtube",
+    "facebook"
+   ]
+  },
+  "justin-hartfield_a-cannabis-science-film-per-1k-views": {
+   "url": "https://clippingalpha.com/campaigns/justin-hartfield/a-cannabis-science-film-per-1k-views",
+   "platform": "Content Rewards",
+   "ca_type": "CLIPPING",
+   "heuristic_type": "movie_tv_anime",
+   "cpm_usd": 2.0,
+   "post_on": [
+    "youtube"
+   ]
+  },
+  "kiki-games-oyun-yaz-l-m-ve-pazarlama-anonim-sirketi_can-we-cook": {
+   "url": "https://clippingalpha.com/campaigns/kiki-games-oyun-yaz-l-m-ve-pazarlama-anonim-sirketi/can-we-cook-blind-deaf-mute-challenge",
+   "platform": "Content Rewards",
+   "ca_type": "CLIPPING",
+   "heuristic_type": "creator_personal_brand_other",
+   "cpm_usd": 1.5,
+   "post_on": [
+    "tiktok",
+    "instagram",
+    "youtube"
+   ]
+  },
+  "kitsch_friends-of-normie": {
+   "url": "https://clippingalpha.com/campaigns/kitsch/friends-of-normie",
+   "platform": "Content Rewards",
+   "ca_type": "CLIPPING",
+   "heuristic_type": "brand_product",
+   "cpm_usd": 1.5,
+   "post_on": [
+    "tiktok",
+    "instagram",
+    "youtube"
+   ]
+  },
+  "loadout_clipping": {
+   "url": "https://clippingalpha.com/campaigns/loadout/clipping",
+   "platform": "Content Rewards",
+   "ca_type": "UGC",
+   "heuristic_type": "gaming",
+   "cpm_usd": 1.5,
+   "post_on": [
+    "tiktok",
+    "instagram",
+    "youtube"
+   ]
+  },
+  "ltk_holiday-gift-guides": {
+   "url": "https://clippingalpha.com/campaigns/ltk/holiday-gift-guides",
+   "platform": "Content Rewards",
+   "ca_type": "CLIPPING",
+   "heuristic_type": "brand_product",
+   "cpm_usd": 4.0,
+   "post_on": [
+    "tiktok",
+    "instagram",
+    "youtube"
+   ]
+  },
+  "millie-moon_luxury-diaper-cake": {
+   "url": "https://clippingalpha.com/campaigns/millie-moon/luxury-diaper-cake",
+   "platform": "Content Rewards",
+   "ca_type": "CLIPPING",
+   "heuristic_type": "brand_product",
+   "cpm_usd": 2.0,
+   "post_on": [
+    "tiktok",
+    "instagram"
+   ]
+  },
+  "mini-brands_clipping": {
+   "url": "https://clippingalpha.com/campaigns/mini-brands/clipping",
+   "platform": "Content Rewards",
+   "ca_type": "CLIPPING",
+   "heuristic_type": "brand_product",
+   "cpm_usd": 1.5,
+   "post_on": [
+    "tiktok",
+    "instagram"
+   ]
+  },
+  "minnee-tiny-doll_clipping": {
+   "url": "https://clippingalpha.com/campaigns/minnee-tiny-doll/clipping",
+   "platform": "Content Rewards",
+   "ca_type": "CLIPPING",
+   "heuristic_type": "brand_product",
+   "cpm_usd": 1.8,
+   "post_on": [
+    "tiktok",
+    "instagram",
+    "youtube"
+   ]
+  },
+  "needed-you_music": {
+   "url": "https://clippingalpha.com/campaigns/needed-you/music",
+   "platform": "Clipster",
+   "ca_type": "MUSIC",
+   "heuristic_type": "music_promo",
+   "cpm_usd": 1.0,
+   "post_on": [
+    "tiktok"
+   ]
+  },
+  "o13-sound-pool_music": {
+   "url": "https://clippingalpha.com/campaigns/o13-sound-pool/music",
+   "platform": "Content Rewards",
+   "ca_type": "MUSIC",
+   "heuristic_type": "music_promo",
+   "cpm_usd": 1.0,
+   "post_on": [
+    "tiktok",
+    "instagram"
+   ]
+  },
+  "one-4-me_music": {
+   "url": "https://clippingalpha.com/campaigns/one-4-me/music",
+   "platform": "Clipster",
+   "ca_type": "MUSIC",
+   "heuristic_type": "music_promo",
+   "cpm_usd": 1.0,
+   "post_on": [
+    "tiktok"
+   ]
+  },
+  "pokemon_clipping": {
+   "url": "https://clippingalpha.com/campaigns/pokemon/clipping",
+   "platform": "Content Rewards",
+   "ca_type": "CLIPPING",
+   "heuristic_type": "gaming",
+   "cpm_usd": 1.5,
+   "post_on": [
+    "tiktok",
+    "instagram",
+    "youtube"
+   ]
+  },
+  "popcons_clipping": {
+   "url": "https://clippingalpha.com/campaigns/popcons/clipping",
+   "platform": "Content Rewards",
+   "ca_type": "CLIPPING",
+   "heuristic_type": "brand_product",
+   "cpm_usd": 3.0,
+   "post_on": [
+    "tiktok",
+    "instagram"
+   ]
+  },
+  "rascals_diapers-real-parenting": {
+   "url": "https://clippingalpha.com/campaigns/rascals/diapers-real-parenting",
+   "platform": "Content Rewards",
+   "ca_type": "UGC",
+   "heuristic_type": "ugc_app_brand",
+   "cpm_usd": 2.0,
+   "post_on": [
+    "tiktok",
+    "instagram"
+   ]
+  },
+  "recruitment_ugc": {
+   "url": "https://clippingalpha.com/campaigns/recruitment/ugc",
+   "platform": "Content Rewards",
+   "ca_type": "UGC",
+   "heuristic_type": "ugc_app_brand",
+   "cpm_usd": 5.0,
+   "post_on": [
+    "tiktok",
+    "instagram",
+    "youtube",
+    "x"
+   ]
+  },
+  "rocode_make-roblox-games-with-ai": {
+   "url": "https://clippingalpha.com/campaigns/rocode/make-roblox-games-with-ai",
+   "platform": "Content Rewards",
+   "ca_type": "LOGO",
+   "heuristic_type": "logo_overlay",
+   "cpm_usd": 0.7,
+   "post_on": [
+    "tiktok",
+    "instagram",
+    "youtube"
+   ]
+  },
+  "rudolph-the-red-nosed-reindeer_music": {
+   "url": "https://clippingalpha.com/campaigns/rudolph-the-red-nosed-reindeer/music",
+   "platform": "Clipster",
+   "ca_type": "MUSIC",
+   "heuristic_type": "music_promo",
+   "cpm_usd": 2.0,
+   "post_on": [
+    "tiktok",
+    "instagram"
+   ]
+  },
+  "s9trades_s9-trades": {
+   "url": "https://clippingalpha.com/campaigns/s9trades/s9-trades",
+   "platform": "Content Rewards",
+   "ca_type": "CLIPPING",
+   "heuristic_type": "trading_crypto_finance",
+   "cpm_usd": 1.5,
+   "post_on": [
+    "tiktok"
+   ]
+  },
+  "sad-baby_nook-nooks": {
+   "url": "https://clippingalpha.com/campaigns/sad-baby/nook-nooks",
+   "platform": "Content Rewards",
+   "ca_type": "CLIPPING",
+   "heuristic_type": "creator_personal_brand_other",
+   "cpm_usd": 1.75,
+   "post_on": [
+    "tiktok",
+    "instagram"
+   ]
+  },
+  "saint-crook_life-ain-t-fair": {
+   "url": "https://clippingalpha.com/campaigns/saint-crook/life-ain-t-fair",
+   "platform": "Content Rewards",
+   "ca_type": "UGC",
+   "heuristic_type": "ugc_app_brand",
+   "cpm_usd": 4.0,
+   "post_on": [
+    "tiktok"
+   ]
+  },
+  "sara-landry_feel4u-movie-anime-rave-live": {
+   "url": "https://clippingalpha.com/campaigns/sara-landry/feel4u-movie-anime-rave-live",
+   "platform": "Content Rewards",
+   "ca_type": "MUSIC",
+   "heuristic_type": "movie_tv_anime",
+   "cpm_usd": 1.0,
+   "post_on": [
+    "tiktok",
+    "instagram"
+   ]
+  },
+  "sara-landry_get-inside-movie-anime-rave-live": {
+   "url": "https://clippingalpha.com/campaigns/sara-landry/get-inside-movie-anime-rave-live",
+   "platform": "Content Rewards",
+   "ca_type": "CLIPPING",
+   "heuristic_type": "movie_tv_anime",
+   "cpm_usd": 1.0,
+   "post_on": [
+    "tiktok",
+    "instagram"
+   ]
+  },
+  "sega_clipping": {
+   "url": "https://clippingalpha.com/campaigns/sega/clipping",
+   "platform": "Content Rewards",
+   "ca_type": "CLIPPING",
+   "heuristic_type": "movie_tv_anime",
+   "cpm_usd": 2.4,
+   "post_on": [
+    "tiktok",
+    "instagram",
+    "youtube"
+   ]
+  },
+  "sega_stranger-than-heaven-prologue-demo": {
+   "url": "https://clippingalpha.com/campaigns/sega/stranger-than-heaven-prologue-demo",
+   "platform": "Content Rewards",
+   "ca_type": "CLIPPING",
+   "heuristic_type": "gaming",
+   "cpm_usd": 2.0,
+   "post_on": [
+    "tiktok",
+    "instagram",
+    "youtube"
+   ]
+  },
+  "sloyd_make-ai": {
+   "url": "https://clippingalpha.com/campaigns/sloyd/make-ai",
+   "platform": "Content Rewards",
+   "ca_type": "UGC",
+   "heuristic_type": "ugc_app_brand",
+   "cpm_usd": 2.0,
+   "post_on": [
+    "tiktok",
+    "instagram",
+    "youtube"
+   ]
+  },
+  "star-wars_knights-of-the-old-republic-remake": {
+   "url": "https://clippingalpha.com/campaigns/star-wars/knights-of-the-old-republic-remake",
+   "platform": "Content Rewards",
+   "ca_type": "CLIPPING",
+   "heuristic_type": "gaming",
+   "cpm_usd": 1.75,
+   "post_on": [
+    "tiktok",
+    "instagram",
+    "youtube",
+    "x"
+   ]
+  },
+  "tdctrades_clipping": {
+   "url": "https://clippingalpha.com/campaigns/tdctrades/clipping",
+   "platform": "Content Rewards",
+   "ca_type": "CLIPPING",
+   "heuristic_type": "trading_crypto_finance",
+   "cpm_usd": 1.0,
+   "post_on": [
+    "tiktok"
+   ]
+  },
+  "that-boy-drew-22_hop-in-the-cybertruck-music": {
+   "url": "https://clippingalpha.com/campaigns/that-boy-drew-22/hop-in-the-cybertruck-music",
+   "platform": "Content Rewards",
+   "ca_type": "MUSIC",
+   "heuristic_type": "music_promo",
+   "cpm_usd": 1.5,
+   "post_on": [
+    "tiktok",
+    "instagram",
+    "x"
+   ]
+  },
+  "todd-v_clipping": {
+   "url": "https://clippingalpha.com/campaigns/todd-v/clipping",
+   "platform": "Content Rewards",
+   "ca_type": "CLIPPING",
+   "heuristic_type": "creator_personal_brand_other",
+   "cpm_usd": 1.5,
+   "post_on": [
+    "tiktok",
+    "instagram",
+    "youtube"
+   ]
+  },
+  "topps_clipping": {
+   "url": "https://clippingalpha.com/campaigns/topps/clipping",
+   "platform": "Content Rewards",
+   "ca_type": "CLIPPING",
+   "heuristic_type": "brand_product",
+   "cpm_usd": 1.0,
+   "post_on": [
+    "tiktok",
+    "instagram",
+    "youtube"
+   ]
+  },
+  "ultimate-fighting-bots_clipping": {
+   "url": "https://clippingalpha.com/campaigns/ultimate-fighting-bots/clipping",
+   "platform": "Content Rewards",
+   "ca_type": "CLIPPING",
+   "heuristic_type": "sports",
+   "cpm_usd": 2.0,
+   "post_on": [
+    "tiktok",
+    "instagram"
+   ]
+  },
+  "up-next-fighting_clipping": {
+   "url": "https://clippingalpha.com/campaigns/up-next-fighting/clipping",
+   "platform": "Content Rewards",
+   "ca_type": "CLIPPING",
+   "heuristic_type": "sports",
+   "cpm_usd": 1.0,
+   "post_on": [
+    "tiktok",
+    "instagram",
+    "youtube"
+   ]
+  },
+  "vintage-vuitton_music": {
+   "url": "https://clippingalpha.com/campaigns/vintage-vuitton/music",
+   "platform": "Clipster",
+   "ca_type": "MUSIC",
+   "heuristic_type": "music_promo",
+   "cpm_usd": 1.5,
+   "post_on": [
+    "tiktok"
+   ]
+  },
+  "winbit-casino_logo": {
+   "url": "https://clippingalpha.com/campaigns/winbit-casino/logo",
+   "platform": "Clipstake",
+   "ca_type": "LOGO",
+   "heuristic_type": "logo_overlay",
+   "cpm_usd": 4.7,
+   "post_on": [
+    "instagram"
+   ]
+  },
+  "zhu-and-kamjam_party-goin-party-film-80s-repost": {
+   "url": "https://clippingalpha.com/campaigns/zhu-and-kamjam/party-goin-party-film-80s-repost",
+   "platform": "Content Rewards",
+   "ca_type": "MUSIC",
+   "heuristic_type": "repost_ready",
+   "cpm_usd": 1.0,
+   "post_on": [
+    "tiktok",
+    "instagram"
+   ]
+  },
+  "ziggy_ugc": {
+   "url": "https://clippingalpha.com/campaigns/ziggy/ugc",
+   "platform": "Content Rewards",
+   "ca_type": "UGC",
+   "heuristic_type": "slideshow",
+   "cpm_usd": 1.0,
+   "post_on": [
+    "tiktok"
+   ]
+  }
+ }
+}
