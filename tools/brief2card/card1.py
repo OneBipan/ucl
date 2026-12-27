@@ -1,4 +1,4 @@
-"""P1 card -> core-engine's card-1 (ucl_repo campaigns/card_schema.json, WIP on 2026-12-27, uncommitted when written).
+"""P1 card -> core-engine's card-1 (ucl_repo campaigns/card_schema.json, branch core-v2 @ 750bbd7, 2026-12-27).
 
 card-1 keeps unknown keys as warnings, so nothing is lost: every P1 leaf card-1 has no field for goes into card-1's
 `gaps` list as "path=value" strings (the engine reports them, never silently drops them).

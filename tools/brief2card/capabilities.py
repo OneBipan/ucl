@@ -53,7 +53,7 @@ LABEL = {
     "ai_video_gen": "Generate original AI videos (not clipping)",
 }
 # Same map after the work in progress seen on 2026-12-27 ~23:50 NPT (uncommitted, NOT verified by me):
-#   core-engine card-1 path in ucl_repo working tree (bulk/card.py, card_edl.py, render/cardtext.py): layouts incl. bars,
+#   core-engine card-1 path, branch core-v2 @ 750bbd7 (bulk/card.py, card_edl.py, render/cardtext.py): layouts incl. bars,
 #   logo corner / bottom / template / midroll_freeze, fixed lines + CTA text, lyrics from given lines, song_replace,
 #   music_bed with duck, export_mute_copy, edit.beat_cuts (beats from librosa);
 #   finders worktree ucl_finders (bulk/finders/visual_scenic.py, beats.py, ...).
