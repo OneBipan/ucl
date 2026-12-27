@@ -1,0 +1,232 @@
+"""finders-v2: source adapters (parsers, routing, filters) and moment finders + combiner, offline (fixtures and synthetic
+signals; no network). Finder tests need numpy (and cv2 / ffmpeg for the visual test); they skip without them."""
+import json, math, os, random, shutil, subprocess, tempfile, unittest, wave
+from datetime import datetime, timezone
+
+from bulk.sources import base as B, youtube as YT, kick as KK, twitch as TW, adapter_for, Unsupported
+from bulk.sources import KickVOD, TwitchVOD, YouTube, SocialPost, DriveSource, DirectFile
+
+FX = os.path.join(os.path.dirname(__file__), "fixtures", "finders_v2")
+try:
+    import numpy as np
+    HAVE_NP = True
+except ImportError:
+    HAVE_NP = False
+try:
+    import cv2  # noqa
+    HAVE_CV = True
+except ImportError:
+    HAVE_CV = False
+HAVE_FF = shutil.which("ffmpeg") is not None
+
+
+def B_read(p):
+    with open(p, encoding="utf-8") as f: return f.read()
+
+
+class TestSourcesOffline(unittest.TestCase):
+    def test_title_filter_gta6_not_gta5(self):
+        f = {"must": ["GTA 6"], "not": ["GTA 5"]}
+        self.assertTrue(B.title_ok("I Broke 100 Rules in GTA 6!", f))
+        self.assertFalse(B.title_ok("GTA 5 Funny Moments", f))
+        self.assertFalse(B.title_ok("GTA 60 fps test", f))            # word boundary: 60 is not 6
+        self.assertFalse(B.title_ok("GTA 6 vs GTA 5 graphics", f))     # 'not' wins
+        self.assertTrue(B.title_ok("gta   6 heist", f))                # case + spaces
+        self.assertTrue(B.title_ok("GTA VI is here", dict(f, aliases={"GTA 6": ["GTA VI"]})))
+        self.assertTrue(B.newer_ok("2026-12-15T17:00:00", {"newer_than": "2026-11-01"}))
+        self.assertFalse(B.newer_ok("20261001", {"newer_than": "2026-11-01"}))
+
+    def test_routing(self):
+        cases = {"https://kick.com/tjr/videos/01a27f4a-c018-7da3-a0b4-58c509b40051": KickVOD, "https://www.twitch.tv/videos/2965996914": TwitchVOD,
+                 "https://www.youtube.com/watch?v=7wL24osEYJ4": YouTube, "https://www.youtube.com/@FoltynGaming3": YouTube, "https://youtu.be/7wL24osEYJ4": YouTube,
+                 "https://www.tiktok.com/@klfoltyn/video/1": SocialPost, "https://www.instagram.com/reel/x/": SocialPost, "https://x.com/a/status/1": SocialPost,
+                 "https://drive.google.com/drive/folders/1AbCdEfGhIjKlMnOpQrStUvWxYz": DriveSource, "https://example.com/a/clip.mp4?sig=1": DirectFile}
+        for u, A in cases.items(): self.assertIs(adapter_for(u), A, u)
+        with self.assertRaises(Unsupported): adapter_for("https://example.com/page.html")
+
+    def test_youtube_watch_page_and_rss(self):
+        wp = YT.parse_watch_page(B_read(os.path.join(FX, "watch_snippet.html")))
+        self.assertEqual(wp["title"], "I Broke 100 Rules in GTA 6!")
+        self.assertEqual(wp["playability"], "LOGIN_REQUIRED")
+        self.assertEqual(len(wp["heatmap"]), 12); self.assertAlmostEqual(wp["duration"], 12 * 9.26, 2)
+        items = YT.parse_rss(B_read(os.path.join(FX, "rss.xml")))
+        keep = [i for i in items if B.title_ok(i.title, {"must": ["GTA 6"], "not": ["GTA 5"]})]
+        self.assertEqual([i.id for i in keep], ["7wL24osEYJ4"])
+        w = YT.json3_words(json.loads(B_read(os.path.join(FX, "captions.json3"))))
+        self.assertEqual([x["w"] for x in w], ["oh", "my", "god", "no", "way"]); self.assertAlmostEqual(w[1]["s"], 1.4)
+        self.assertTrue(all(a["e"] <= b["s"] + 1e-6 for a, b in zip(w, w[1:])))
+
+    def test_kick_and_twitch_chat_parsers(self):
+        t0 = datetime(2026, 12, 16, 14, 39, 0, tzinfo=timezone.utc)
+        rows = KK.chat_page(json.loads(B_read(os.path.join(FX, "kick_chat_page.json"))), t0)
+        self.assertEqual([(round(t, 1), u) for t, u, _x in rows], [(5.0, "alice"), (6.5, "bob"), (7.0, "Botrix")])
+        tw = TW.chat_json(json.loads(B_read(os.path.join(FX, "twitch_chat.json"))))
+        self.assertEqual(tw, [[10.5, "dave", "KEKW lol"], [12.0, "carol", "no way"]])
+
+    def test_ytdl_pick(self):
+        from bulk.sources import ytdl
+        fs = [{"format_id": "a1", "url": "u", "vcodec": "none", "acodec": "opus", "abr": 160}, {"format_id": "a2", "url": "u", "vcodec": "none", "acodec": "mp4a", "abr": 48},
+              {"format_id": "v144", "url": "u", "vcodec": "avc1", "acodec": "none", "height": 144, "tbr": 80}, {"format_id": "v720", "url": "u", "vcodec": "avc1", "acodec": "mp4a", "height": 720, "tbr": 2000}]
+        self.assertEqual(ytdl.pick(fs, "audio")["format_id"], "a2")
+        self.assertEqual(ytdl.pick(fs, "proxy", height=144)["format_id"], "v144")
+        self.assertEqual(ytdl.pick(fs, "span", height=720)["format_id"], "v720")
+
+
+@unittest.skipUnless(HAVE_NP, "numpy missing")
+class TestFinders(unittest.TestCase):
+    def ctx(self, dur=600.0, **kw):
+        from bulk.finders import Context
+        class C(Context):
+            def __init__(s): pass
+        c = C(); c.t0, c.t1, c.dur, c.total, c.card, c.words, c.cuts, c.prior, c.fetch = 0.0, dur, dur, dur, {}, None, [], [], {}
+        c.meta = {"id": "t", "platform": "file", "duration": dur}
+        for k, v in kw.items(): setattr(c, k, v)
+        return c
+
+    def synth_chat(self, burst_at=300, spam_at=450, n=600, seed=1):
+        rnd = random.Random(seed); msgs = []
+        for t in range(n):                                   # background: ~1 msg/s from a pool of 80 users
+            if rnd.random() < 0.9: msgs.append((t + rnd.random(), f"u{rnd.randint(0, 80)}", rnd.choice(["hi", "ok", "chart?", "nice"])))
+        for k in range(45): msgs.append((burst_at + rnd.random() * 6, f"fan{k}", rnd.choice(["KEKW", "LMAOOO", "[emote:1:collectiblesGoldenKEKLEO]", "lol"])))
+        for k in range(300): msgs.append((spam_at + k * 0.03, "spammer", "BUY BUY BUY"))           # one user flooding
+        msgs.append((200, "Nightbot", "follow!")); msgs.append((201, "x", "!discord"))
+        return sorted(msgs)
+
+    def test_chat_heat_unique_not_spam(self):
+        from bulk.finders import chat_heat
+        msgs = self.synth_chat(); c = self.ctx(chat=lambda: msgs)
+        out = chat_heat.run(c, {"lag_s": 6})
+        peaks = [x["peak_s"] for x in out["candidates"]]
+        self.assertTrue(any(285 <= p <= 300 for p in peaks), peaks)
+        self.assertFalse(any(440 <= p <= 470 for p in peaks), peaks)      # the flood is one person
+        top = max(out["candidates"], key=lambda x: x["score"]); self.assertEqual(top["kind"], "chat_laugh"); self.assertGreater(top["score"], 0.6)
+        self.assertEqual(len(chat_heat.clean([(1, "Nightbot", "x"), (2, "a", "!cmd"), (3, "b", "ok")])), 1)
+
+    def test_chat_heat_too_little(self):
+        from bulk.finders import chat_heat
+        out = chat_heat.run(self.ctx(chat=lambda: [(1, "a", "hi")]))
+        self.assertEqual(out["candidates"], []); self.assertIn("too little chat", out["info"]["skipped"])
+
+    def wav(self, x, sr=16000):
+        p = tempfile.mktemp(suffix=".wav")
+        with wave.open(p, "wb") as w:
+            w.setnchannels(1); w.setsampwidth(2); w.setframerate(sr); w.writeframes((np.clip(x, -1, 1) * 32767).astype(np.int16).tobytes())
+        return p
+
+    def test_audio_tags_with_stub_tagger(self):
+        from bulk.finders import audio_tags as AT
+        sr = 16000; x = np.zeros(sr * 60, np.float32); x[sr * 30:sr * 33] = 0.5        # 'laugh' 30-33 s
+        class Ev:
+            def __init__(s, n, p): s.name, s.prob = n, p
+        class St:
+            def accept_waveform(s, sr_, seg): s.e = float(np.abs(seg).mean())
+        class T:
+            def create_stream(s): return St()
+            def compute(s, st): return [Ev("Laughter", min(0.9, st.e * 3)), Ev("Speech", 0.5)]
+        cur = AT.tag_curves(x, sr, T())
+        self.assertGreater(cur["laugh"][31], 0.5); self.assertLess(cur["laugh"][10], 0.05)
+        p = self.wav(x)
+        orig = AT.tagger; AT.tagger = lambda md, th=2: T()
+        try:
+            d = tempfile.mkdtemp(); open(os.path.join(d, "model.int8.onnx"), "w").close()
+            out = AT.run(self.ctx(60.0, audio=lambda: p), {"model_dir": d, "kinds": ["laugh"]})
+        finally: AT.tagger = orig
+        c = out["candidates"]; self.assertEqual(len(c), 1); self.assertTrue(28 <= c[0]["peak_s"] <= 34); self.assertEqual(c[0]["kind"], "laugh")
+        self.assertLessEqual(c[0]["start_s"], 30.5); self.assertGreaterEqual(c[0]["end_s"], 32.5)
+
+    def test_speech_with_stub_transcriber(self):
+        from bulk.finders import speech as SP
+        sr = 16000; x = (np.random.RandomState(0).randn(sr * 40) * 0.01).astype(np.float32); x[sr * 20:sr * 22] *= 40     # shouted line at 20-22 s
+        words = [{"w": "so", "s": 5.0, "e": 5.3}, {"w": "we", "s": 5.3, "e": 5.5}, {"w": "drive.", "s": 5.5, "e": 6.0},
+                 {"w": "oh", "s": 20.0, "e": 20.3}, {"w": "my", "s": 20.3, "e": 20.6}, {"w": "god", "s": 20.6, "e": 21.0}, {"w": "no", "s": 21.0, "e": 21.3}, {"w": "way!", "s": 21.3, "e": 21.9}]
+        p = self.wav(x); orig = SP.transcribe; SP.transcribe = lambda x_, sr_, c_, offset=0.0: [dict(w, s=w["s"] + offset, e=w["e"] + offset) for w in words]
+        try:
+            c = self.ctx(40.0, audio=lambda: p); out = SP.run(c, {})
+        finally: SP.transcribe = orig
+        self.assertEqual(len(out["candidates"]), 1); k = out["candidates"][0]
+        self.assertAlmostEqual(k["peak_s"], 21.9, 1); self.assertIn("omg", k["why"]); self.assertGreater(k["score"], 0.6)
+        self.assertEqual(len(c.words), len(words))
+        self.assertEqual(len(SP.sentences(words)), 2)
+
+    def test_replay_heat(self):
+        from bulk.finders import replay_heat as RH
+        hm = [{"start_time": i * 10, "end_time": i * 10 + 10, "value": v} for i, v in enumerate([0.9] + [0.2] * 40 + [0.95, 1.0] + [0.22] * 57)]
+        out = RH.run(self.ctx(1000.0, heatmap=lambda: hm))
+        c = out["candidates"]; self.assertEqual(len(c), 1, c)                # the first segment (start of video) is not a moment
+        self.assertEqual((c[0]["start_s"], c[0]["end_s"]), (410.0, 430.0)); self.assertGreater(c[0]["score"], 0.7)
+        flat = [{"start_time": i * 10, "end_time": i * 10 + 10, "value": 1.0 - 0.001 * (i % 3)} for i in range(100)]
+        self.assertEqual(RH.run(self.ctx(1000.0, heatmap=lambda: flat))["candidates"], [])
+
+    def test_beats_click_track(self):
+        from bulk.finders import beats as BT
+        sr = 22050; x = np.zeros(sr * 20, np.float32)
+        for k in range(40):
+            i = int(k * 0.5 * sr); x[i:i + 300] += np.hanning(300) * (1.0 if k % 4 == 0 else 0.6)
+        p = self.wav(x, sr); r = BT.analyse(p)
+        self.assertTrue(abs(r["tempo_bpm"] - 120) < 3 or abs(r["tempo_bpm"] - 60) < 2, r["tempo_bpm"])
+        d = np.diff(r["beats"]); self.assertLess(abs(np.median(d) - 60 / r["tempo_bpm"]), 0.03)
+        self.assertAlmostEqual(BT.snap_len(17.4, 2.0, 10, 20), 18.0)
+
+    def test_whole_file(self):
+        from bulk.finders import whole_file
+        c = whole_file.run(self.ctx(25.0))["candidates"][0]; self.assertEqual((c["start_s"], c["end_s"]), (0.0, 25.0))
+
+    @unittest.skipUnless(HAVE_CV and HAVE_FF, "cv2 / ffmpeg missing")
+    def test_visual_scenic_synthetic(self):
+        from bulk.finders import visual_scenic as VS
+        d = tempfile.mkdtemp(); p = os.path.join(d, "v.mp4")
+        # 0-12 s: a static frame (menu); 12-30 s: a smoothly moving colourful scene; a fixed white box (HUD) all along
+        fc = ("[0:v]split=2[a][b];[a]trim=end_frame=1,loop=loop=47:size=1,setpts=N/4/TB,crop=256:144:0:0[st];"
+              "[b]trim=start=12:end=30,setpts=PTS-STARTPTS,crop=256:144:'mod(t*40,256)':0[mv];"
+              "[st][mv]concat=n=2:v=1,drawbox=x=200:y=8:w=40:h=24:color=white:t=2,format=yuv420p[o]")
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=512x144:rate=4:duration=30", "-filter_complex", fc, "-map", "[o]",
+                        "-c:v", "libx264", "-preset", "ultrafast", p], check=True)
+        out = VS.run(self.ctx(30.0, proxy=lambda fps=4: p), {"min_run_s": 4, "thr": 0.45})
+        c = out["candidates"]; self.assertTrue(c, out["info"])
+        self.assertTrue(all(x["start_s"] >= 10 for x in c), [(x["start_s"], x["end_s"]) for x in c])
+        self.assertTrue(any(b[0] > 0.6 and b[1] < 0.4 for b in out["info"]["overlay"]["boxes"]), out["info"]["overlay"])
+
+    def test_combiner_edges_fusion_bar_dedupe(self):
+        from bulk.finders.combine import combine
+        from bulk.finders.common import cand
+        cs = [cand("chat_heat", "chat_laugh", 300, 0.7, 298, 315), cand("audio_tags", "laugh", 303, 0.6, 302, 306),
+              cand("speech", "punchline", 302, 0.5, 300, 302.5), cand("chat_heat", "chat_shock", 800, 0.55, 800, 810),
+              cand("audio_tags", "scream", 1200, 0.8, 1199, 1201), cand("chat_heat", "chat_hype", 1205, 0.5, 1205, 1215)]
+        words = [{"w": "ok", "s": 280.0, "e": 280.4}, {"w": "so.", "s": 280.5, "e": 281.0}, {"w": "watch", "s": 287.6, "e": 288.0}, {"w": "this", "s": 288.0, "e": 288.4},
+                 {"w": "haha.", "s": 309.0, "e": 312.5}]
+        keep, drop = combine(cs, "kick:x", 3600, {"length": {"min_s": 10, "max_s": 70, "lead_in_s": 14, "reaction_s": 7}}, words)
+        self.assertEqual(len(keep), 2)
+        m = keep[0]; self.assertEqual(m["finders"], ["audio_tags", "chat_heat", "speech"])
+        self.assertGreater(m["score"], 0.7); self.assertEqual(m["peak_s"], 303)                 # anchored on the audio (time-precise)
+        self.assertGreaterEqual(m["peak_s"] - m["start_s"], 14); self.assertGreaterEqual(m["end_s"] - m["peak_s"], 7)
+        self.assertEqual(m["start_s"], 287.6)                                                      # moved earlier to a sentence start
+        self.assertTrue(10 <= m["end_s"] - m["start_s"] <= 70)
+        self.assertTrue(any(d["peak_s"] == 800 and d["dropped"] == "below quality bar" for d in drop))
+        for k in ("source_id", "start_s", "end_s", "peak_s", "score", "signals", "why"): self.assertIn(k, m)
+        keep2, _ = combine(cs, "kick:x", 3600, {"length": {"fixed_s": 15, "lead_in_s": 14, "reaction_s": 7}}, None)
+        self.assertTrue(all(abs((k["end_s"] - k["start_s"]) - 15) < 0.01 for k in keep2))
+        keep3, _ = combine([cand("chat_heat", "burst", 50, 0.3)], "x", 100); self.assertEqual(keep3, [])          # zero is a valid answer
+
+    def test_combiner_scenic_and_bars(self):
+        from bulk.finders.combine import combine
+        from bulk.finders.common import cand
+        cs = [cand("visual_scenic", "scenic", 110, 0.8, 100, 140), cand("visual_scenic", "scenic", 205, 0.7, 200, 206)]
+        keep, drop = combine(cs, "x", 600, {"length": {"min_s": 8, "max_s": 20}}, bar_s=2.0)
+        self.assertEqual(len(keep), 1); self.assertLessEqual(keep[0]["end_s"] - keep[0]["start_s"], 20)
+        self.assertAlmostEqual((keep[0]["end_s"] - keep[0]["start_s"]) % 2.0, 0.0, 6)
+        self.assertEqual(drop[0]["dropped"], "shorter than the card's min length")
+
+    def test_run_all_offline_with_files(self):
+        from bulk.finders import Context, run_all, plan
+        self.assertEqual(plan(["laughs", "screams", "chat_heat", "speech"]),
+                         [("chat_heat", {}), ("audio_tags", {"kinds": ["laugh", "scream"]}), ("speech", {})])
+        d = tempfile.mkdtemp(); p = os.path.join(d, "chat.json")
+        json.dump({"messages": [[t + 1000, u, x] for t, u, x in self.synth_chat()]}, open(p, "w"))
+        ctx = Context(None, d, 1000, 1600, card={}, files={"chat": p, "duration": 3600})
+        moments, dropped, cands, series, rep = run_all(ctx, ["chat_heat"])
+        self.assertTrue(any(1280 <= m["peak_s"] <= 1300 for m in moments), [m["peak_s"] for m in moments])
+        self.assertIn("cpu_s_per_source_hour", rep["finders"]["chat_heat"])
+
+
+if __name__ == "__main__":
+    unittest.main()
