@@ -1,0 +1,29 @@
+{
+ "card_version": "card-1",
+ "slug": "foltyn_gta6",
+ "title": "GTA 6 x Foltyn (Content Rewards)",
+ "platform": "contentrewards",
+ "url": "https://contentrewards.com/c/campaigns/9e1b1db7-348a-4818-897e-3baf9590a71e",
+ "type": "gaming",
+ "post_to": ["tiktok", "youtube"],
+ "source": {"kind": "channel", "channel": "@FoltynGaming3", "items": [],
+            "filter": {"must": ["GTA 6"], "not": ["GTA 5", "GTA V", "GTA Online"], "newer_than": "2026-11-01"}},
+ "finder": ["replay_heat", "laughs", "speech"],
+ "length": {"min_s": 12, "max_s": 60, "lead_in_s": 6, "reaction_s": 3},
+ "frame": {"layout": "center_crop", "fallback": "blur_fill", "blur_fill_allowed": true},
+ "text": {
+  "hook": {"on": true, "required": true, "style": "white_box", "position": "auto"},
+  "captions": {"on": true, "style": "word_pop", "words_per_page": 3},
+  "no_text_over": ["faces", "subtitles"],
+  "language": "en"
+ },
+ "brand": {"logo": null, "ban_logos": ["stake", "rainbet", "kalshi"], "ban_watermarks": true},
+ "audio": {"mode": "original", "lufs": -14},
+ "rules": {"no_swearing": false, "no_negativity_about": ["Foltyn"], "no_repeat_moments": true, "disclosure": "none"},
+ "post_caption": {"required_first_line": null, "required_text": null,
+                  "tags": {"tiktok": "@klfoltyn", "instagram": "@realfoltyn", "youtube": "@FoltynGaming3 in title"},
+                  "hashtags": ["#gta6"], "unique_line": "hook"},
+ "pay": {"cpm_usd": 1.5, "min_payout_usd": 30, "max_payout_usd": 300, "platforms": ["tiktok", "youtube"]},
+ "notes": "Edited YouTube uploads (13-22 min) and long streams. Brief: tag Foltyn on the first line / YT title; no negativity; no repeat moments; no stolen clips or copied captions; no raw unedited footage (hook + captions on every clip); no external logos (stake, rainbet, kalshi); T1 audience.",
+ "gaps": ["YouTube source download needs a working path on runners (datacenter IPs get the sign-in check)", "whether Foltyn uploads carry a facecam is unconfirmed: center_crop + burned-text guard until a source is seen"]
+}

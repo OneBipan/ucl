@@ -1,0 +1,31 @@
+{
+ "card_version": "card-1",
+ "slug": "hewgoe_4evr",
+ "title": "GTA 6 Music Campaign - 4EVR by HEWGOE (Content Rewards)",
+ "platform": "contentrewards",
+ "url": "https://contentrewards.com/c/campaigns/32499b9a-8b95-453d-88be-36fca1c9e5fb",
+ "type": "music_edit",
+ "post_to": ["tiktok", "instagram"],
+ "source": {"kind": "search", "items": [], "filter": {"must": ["GTA 6"], "not": ["GTA 5"]}},
+ "finder": ["visual_scenic", "beats"],
+ "length": {"min_s": 10, "max_s": 30, "follow": "song"},
+ "frame": {"layout": "center_crop", "fallback": "blur_fill"},
+ "text": {
+  "hook": {"on": true, "required": true, "style": "white_box", "position": "auto",
+           "examples": ["GTA 6 radio needs this song", "Imagine driving through Vice City to this song", "This song in GTA 6 hits different"]},
+  "captions": {"on": false},
+  "lyrics": {"on": false, "source_text": null, "align": "given"},
+  "no_text_over": ["faces", "subtitles"]
+ },
+ "brand": {"logo": null, "ban_logos": [], "ban_watermarks": true},
+ "audio": {"mode": "song_replace",
+           "song_files": ["assets/hewgoe_4evr/4EVR - 13s Viral Snippet.mp3", "assets/hewgoe_4evr/4EVR - 11s Viral Snippet.mp3", "assets/hewgoe_4evr/4EVR - 28s Viral Snippet.mp3"],
+           "snippet_offset_s": 0, "song_gain_db": 0, "beat_sync": true, "export_mute_copy": true},
+ "edit": {"beat_cuts": {"on": true, "beats_per_shot": 4, "min_shot_s": 0.9, "max_shot_s": 3.2}},
+ "rules": {"disclosure": "none", "no_repeat_moments": true},
+ "post_caption": {"required_first_line": null, "required_text": "4EVR BY HEWGOE. OUT NOW. #gta6", "tags": {}, "hashtags": [], "unique_line": "hook"},
+ "pay": {"cpm_usd": 1.0, "min_payout_usd": 2, "max_payout_usd": 150, "min_followers": 500},
+ "asset_urls": {},
+ "notes": "Music promo edit: GTA 6 gameplay / night drives / radio-style edits with a provided snippet as the audio; on-screen text drawing attention to the song; written caption exactly '4EVR BY HEWGOE. OUT NOW. #gta6'; lyrics, if shown, must match the official (explicit) lyrics. The brief gives no footage: the finder sources public GTA 6 gameplay.",
+ "gaps": ["official lyric text not in the brief: lyrics stay off", "song snippets must be in the repo (assets/hewgoe_4evr/) or listed in asset_urls before a runner run", "TikTok 'official sound' can only be attached in the app: clip_nosound.mp4 is exported for that"]
+}

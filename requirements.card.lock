@@ -1,0 +1,12 @@
+# card path (bulk/card_run.py) on runners: CPU-only, permissive licences (MIT / BSD / ISC / Apache-2.0)
+numpy==2.5.5
+pillow==13.0.0
+fonttools==4.61.1
+opencv-python-headless==5.1.0.95
+onnxruntime==1.32.0
+rapidocr-onnxruntime==1.4.4
+faster-whisper==1.2.1
+ctranslate2==4.9.5
+librosa==1.0.1
+soundfile==0.14.0
+yt-dlp==2026.12.12

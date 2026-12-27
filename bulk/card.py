@@ -15,6 +15,7 @@ CLI:
   python -m bulk.card render <card> --source ID=PATH ... --moments moments.json --out DIR [--max N] [--only K]
   python -m bulk.card queue-plan <card>... [--moments-dir DIR] [--max-jobs 20]  -> matrix json (one job per clip)
   python -m bulk.card post-caption <card> [--hook TEXT]
+  python -m bulk.card assets <card>                      download missing files listed in the card's asset_urls
 """
 import copy, json, os, re, sys
 
@@ -153,11 +154,21 @@ def validate(card):
     if lay == "filler_split" and not _file_ok(r["frame"].get("filler_asset"), card):
         errs.append("frame.layout filler_split needs frame.filler_asset (a supplied clip); the engine never picks filler footage itself")
     am = r["audio"]["mode"]
-    if am in ("song_replace", "music_bed") and not _file_ok(r["audio"].get("song_file"), card):
-        errs.append(f"audio.mode {am} needs audio.song_file (an existing file)")
+    songs = r["audio"].get("song_files") or [r["audio"].get("song_file")]
+    if am in ("song_replace", "music_bed"):
+        miss = [x for x in songs if not _file_ok(x, card)]
+        if miss:
+            urls = r.get("asset_urls") or {}
+            if all(m in urls for m in miss if m): warns.append(f"audio song file(s) {miss} not here yet; the queue downloads them from asset_urls")
+            else: errs.append(f"audio.mode {am} needs audio.song_file / song_files that exist (missing: {miss})")
     lg = _g(r, "brand", "logo") or {}
     if lg and lg.get("file") and not _file_ok(lg["file"], card): errs.append(f"brand.logo.file {lg['file']} not found")
     if lg and lg.get("place") == "midroll_freeze" and lg.get("freeze_at_s") is None: warns.append("brand.logo midroll_freeze without freeze_at_s: freeze placed at 40 % of the clip")
+    cta = r["text"].get("cta") or {}
+    if cta.get("required") and not cta.get("text"): errs.append("text.cta.required but no text.cta.text: the clip cannot carry the CTA (ask for the exact text)")
+    if lg and lg.get("place") and not lg.get("file"): warns.append("brand.logo has no file: no logo is drawn until the brand's file is given")
+    for k, it in enumerate(r["text"].get("fixed_lines") or []):
+        if not str(it.get("text") or "").strip(): errs.append(f"text.fixed_lines[{k}] has no text")
     hk = r["text"]["hook"]
     if hk.get("required") and not hk.get("on"): errs.append("text.hook.required but text.hook.on is false")
     if hk.get("required") and not (hk.get("text") or hk.get("examples")): warns.append("text.hook.required: no text / examples in the card; every clip needs its hook from the agent (moment.hook)")
@@ -234,6 +245,17 @@ def main(a):
         print(json.dumps(resolve(load(a[1])), indent=1, ensure_ascii=False)); return 0
     if cmd == "spec":
         print(json.dumps(to_spec(load(a[1])), indent=1, ensure_ascii=False, default=str)); return 0
+    if cmd == "assets":                                       # download a card's missing asset_urls (queue workflow)
+        import urllib.request
+        c = load(a[1]); base = REPO; got = []
+        for rel, url in (c.get("asset_urls") or {}).items():
+            if not url or os.path.isabs(rel) or ".." in rel.split("/"): continue
+            p = os.path.join(base, rel)
+            if os.path.exists(p): continue
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with urllib.request.urlopen(url, timeout=120) as r, open(p + ".part", "wb") as f: f.write(r.read())
+            os.replace(p + ".part", p); got.append(rel)
+        print(json.dumps({"card": a[1], "downloaded": got})); return 0
     if cmd == "post-caption":
         from . import post_caption as PC
         print(PC.render_text(PC.build(resolve(load(a[1])), hook=_arg(a, "--hook")))); return 0

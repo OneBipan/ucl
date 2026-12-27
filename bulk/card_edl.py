@@ -18,7 +18,9 @@ from .render import layouts as LY
 
 W, H = 1080, 1920
 SAFE_TOP, SAFE_BOTTOM = 150, 430                 # union of TikTok / Reels / Shorts UI bands (presets/_default/campaign.json)
-STYLE_ALIAS = {"word_pop": "yellow_pop", "karaoke": "karaoke_fill", "white_box": "white_box", "none": None}
+STYLE_ALIAS = {"word_pop": "yellow_pop", "karaoke": "karaoke_fill", "white_box": "white_box", "none": None,
+               # styles drawn in the engine's own font (not in the repo): the nearest repo-font look on the card path
+               "karaoke_pop": "yellow_pop", "seam_highlight": "impact_yellow", "boxed": "bold_box_pop"}
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FONTS_DIR = os.path.join(REPO, "fonts")
 
@@ -34,7 +36,7 @@ def _g(d, *ks, default=None):
 
 
 # ------------------------------------------------------------------ layout geometry
-def facecam_geometry(cam, sw, sh, share=0.36):
+def facecam_geometry(cam, sw, sh, share=0.36, face=None):
     """cam box [x, y, w, h] (source px) -> (seam, cam crop at the panel aspect, window [x, y, w, h] outside the cam box at
     native scale). The cam crop keeps its centre and is cut (never widened past the box) to W : seam; the window is the
     canvas-width slice (W source px when the source is wide enough) beside the cam, as tall as the lower panel needs."""
@@ -43,7 +45,8 @@ def facecam_geometry(cam, sw, sh, share=0.36):
     if w / float(h) > asp: nw, nh = _even(h * asp), _even(h)
     else: nw, nh = _even(w), _even(w / asp)
     cx, cy = x + w / 2.0, y + h / 2.0
-    cam2 = [_even(max(0, min(sw - nw, cx - nw / 2))), _even(max(0, min(sh - nh, cy - nh / 2))), nw, nh]
+    if face: cx, cy = face[0], face[1] + nh * 0.08                 # face centre slightly above the panel centre (headroom)
+    cam2 = [_even(max(x, min(x + w - nw, cx - nw / 2))), _even(max(y, min(y + h - nh, cy - nh / 2))), nw, nh]
     ph = H - seam; s = max(1.0, W / float(sw))                # scale up only when the source is narrower than the canvas
     ww = _even(min(sw, W / s)); wh = _even(min(sh, ph / (W / float(ww))))
     left_room, right_room = x, sw - (x + w)
@@ -62,10 +65,11 @@ def facecam_geometry(cam, sw, sh, share=0.36):
 def speaker_panels(sp, sw, sh):
     """two speaker centres [(cx, cy, fw)] -> two crop boxes [x, y, w, h] at the W : H/2 aspect, each one person."""
     asp = W / (H / 2.0); gap = abs(sp[1][0] - sp[0][0]); out = []
-    for cx, cy, fw in sp:
+    for k, (cx, cy, fw) in enumerate(sp):
         cw = min(sw, max(fw * 3.0, min(fw * 5.0, gap * 0.95))); ch = cw / asp
         if ch > sh: ch = sh; cw = ch * asp
-        x = max(0, min(sw - cw, cx - cw / 2)); y = max(0, min(sh - ch, cy - ch * 0.42))
+        anchor = 0.56 if k == 0 else 0.40                        # top face low in its panel (hook room above), bottom face high
+        x = max(0, min(sw - cw, cx - cw / 2)); y = max(0, min(sh - ch, cy - ch * anchor))
         out.append([_even(x), _even(y), _even(cw), _even(ch)])
     return out
 
@@ -96,8 +100,8 @@ def build_layout(card, job, notes):
     if want == "facecam_screen":
         cam = fr.get("cam_box") or MD.cam_box(src, a, b, sw, sh)
         if cam:
-            seam, cam2, win, ov = facecam_geometry(cam, sw, sh, float(fr.get("cam_share") or 0.36))
-            L = dict(base, id="card_facecam", seam=seam, cam=cam2, window=win, cam_box=cam, source="card cam_box" if fr.get("cam_box") else "YuNet stable face")
+            seam, cam2, win, ov = facecam_geometry(cam[:4], sw, sh, float(fr.get("cam_share") or 0.36), cam[4:6] if len(cam) >= 6 else None)
+            L = dict(base, id="card_facecam", seam=seam, cam_rect=cam2, window_rect=win, cam_box=cam, source="card cam_box" if fr.get("cam_box") else "YuNet stable face")
             if ov: notes.append("facecam_screen: the cam box sits where no window can avoid it; window rows moved away from it")
         else: notes.append(f"facecam_screen: no stable cam face found -> fallback {fallback}"); want = fallback
     if L is None and want == "subject_track":
@@ -123,6 +127,19 @@ def build_layout(card, job, notes):
         if want == "square_box": L.update(box=W, box_y=(H - W) // 2 + 40)
         if want == "bars": L.update(fg_y=None)
     if L is None: L = dict(base, id="blur_fill"); notes.append(f"layout {want}: not drawable, blur_fill used")
+    # burned-in subtitles cut by a 9:16 crop: show the whole frame instead (card frame.fallback, default blur_fill)
+    if L["id"] in ("center_crop", "subject_track", "square_box") and "subtitles" in ((card.get("text") or {}).get("no_text_over") or ["subtitles"]):
+        try:
+            bt = MD.burned_text(src, a, b) or []
+            cw = min(sw, _even(round(sh * W / float(H)))) if L["id"] != "square_box" else min(sw, sh)
+            x0 = (sw - cw) / 2 if L["id"] != "subject_track" else sorted(k[1] for k in L["keys"])[len(L["keys"]) // 2]
+            if L.get("crop_x") is not None and L["id"] != "subject_track": x0 = max(0, min(sw - cw, float(L["crop_x"]) * sw - cw / 2))
+            cut = [x for x in bt if x["box"][0] < x0 - 4 or x["box"][0] + x["box"][2] > x0 + cw + 4]
+            if len({x["t"] for x in cut}) >= 2 and fallback in ("blur_fill", "bars", "as_is"):
+                notes.append(f"{L['id']}: burned-in text cut by the crop on {len({x['t'] for x in cut})} frames (e.g. {cut[0]['text']!r}) -> {fallback} shows the whole frame")
+                L = dict(base, id=fallback, colour=fr.get("bar_colour") or "black", fg_y=None)
+            elif bt: L["burned_text"] = bt[:6]
+        except Exception as ex: notes.append(f"burned-text check skipped: {type(ex).__name__}")
     # faces in output px (for hook / caption / logo avoidance)
     fx = []
     try:
@@ -130,9 +147,20 @@ def build_layout(card, job, notes):
         if m:
             for s in MD.faces(src, a, b, fps=1.0):
                 for f in s["faces"]: fx.append((s["t"] - a, [int(v) for v in m(f[:4])]))
-        elif L["id"] == "card_facecam": fx.append((0.0, [0, 0, W, L["seam"]]))
+        elif L["id"] == "card_facecam":
+            cx_, cy_, cw_, ch_ = L["cam_rect"]; sc = W / float(cw_)
+            for s in MD.faces(src, a, b, fps=1.0):
+                for f in s["faces"]:
+                    if cx_ <= f[0] + f[2] / 2 <= cx_ + cw_ and cy_ <= f[1] + f[3] / 2 <= cy_ + ch_:
+                        fx.append((s["t"] - a, [int((f[0] - cx_) * sc), int((f[1] - cy_) * sc), int(f[2] * sc), int(f[3] * sc * 1.25)]))
         elif L["id"] == "two_speaker":
-            fx += [(0.0, [140, 120, 800, 720]), (0.0, [140, 1080, 800, 720])]
+            ph = H // 2
+            for s in MD.faces(src, a, b, fps=1.0):
+                for f in s["faces"]:
+                    for k, (px, py, pw, phh) in enumerate(L["panels"][:2]):
+                        if px <= f[0] + f[2] / 2 <= px + pw and py <= f[1] + f[3] / 2 <= py + phh:
+                            sc = W / float(pw)
+                            fx.append((s["t"] - a, [int((f[0] - px) * sc), int((f[1] - py) * sc + k * ph), int(f[2] * sc), int(f[3] * sc * 1.2)]))
     except Exception as ex: notes.append(f"face scan for text avoidance failed: {type(ex).__name__}")
     return L, fx
 
@@ -152,7 +180,7 @@ def bands(L):
         tb = (max(SAFE_TOP, top[1]) + top[1] + top[3]) / 2 if top[3] > 160 else 380
         bb = (bot[1] + min(H - SAFE_BOTTOM, bot[1] + bot[3])) / 2 if bot[3] > 200 else 1360
         return {"hook": [int(tb), 380, 1360], "captions": [int(bb), 1360, 1250], "lyrics": [int(bb), 1300], "top_bar": top, "bottom_bar": bot}
-    if lid == "two_speaker": return {"hook": [960, 300], "captions": [1440, 960], "lyrics": [1440]}
+    if lid == "two_speaker": return {"hook": [250, 960, 1440], "captions": [960, 1440, 1300], "lyrics": [960, 1440]}
     if lid == "filler_split":
         th = _even(H * (1 - float(L.get("share", 0.4))))
         return {"hook": [300, th], "captions": [th, 1300], "lyrics": [th]}
@@ -294,7 +322,7 @@ def build(card, job, words=None):
     aspans = [{"src": s["src"], "in": s["in"], "out": s["out"], "at": s["at"]} for s in spans if not s.get("freeze")] if mode in ("original", "music_bed") else []
     song = None
     if mode in ("song_replace", "music_bed"):
-        song = {"file": resolve_path(A.get("song_file"), card), "offset": float(job.get("song_offset", A.get("snippet_offset_s") or 0)),
+        song = {"file": job.get("song_file") or resolve_path(A.get("song_file") or (A.get("song_files") or [None])[0], card), "offset": float(job.get("song_offset", A.get("snippet_offset_s") or 0)),
                 "gain_db": float(A.get("song_gain_db") or 0) if mode == "song_replace" else float(A.get("bed_gain_db") or -16), "duck": bool(A.get("duck", True)),
                 "fade_out": 0.35 if mode == "song_replace" else 0.8}
     fade = {"audio_s": 0.25 if (mode == "original" and (card.get("edit") or {}).get("fades", True)) else 0.0, "video_s": 0.0}

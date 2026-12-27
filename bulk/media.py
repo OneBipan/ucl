@@ -168,27 +168,29 @@ def cam_box(path, a, b, src_w, src_h):
     near = P[(np.abs(P[:, 0] - cx) < src_w * 0.05) & (np.abs(P[:, 1] - cy) < src_h * 0.08)]
     if len(near) < max(3, len(fs) // 3): return None
     fw = float(np.median(near[:, 2])); fh = float(np.median(near[:, 3]))
-    w = min(src_w * 0.45, fw * 3.4); h = min(src_h * 0.6, fh * 3.0)
-    x = max(0, min(src_w - w, cx - w / 2)); y = max(0, min(src_h - h, cy - h * 0.45))
-    return [int(x) // 2 * 2, int(y) // 2 * 2, int(w) // 2 * 2, int(h) // 2 * 2]
+    w = min(src_w * 0.45, fw * 4.2); h = min(src_h * 0.6, fh * 3.6)
+    x = max(0, min(src_w - w, cx - w / 2)); y = max(0, min(src_h - h, cy - h * 0.42))
+    return [int(x) // 2 * 2, int(y) // 2 * 2, int(w) // 2 * 2, int(h) // 2 * 2, int(cx), int(cy)]   # + the face centre
 
 
 # ------------------------------------------------------------------ speech (faster-whisper)
 def transcribe(path, a, b, model="base", lang=None):
     """Word timings on [a, b] -> [{w, s, e, p}] on the span clock (0 = a). Cached."""
     def run():
-        import tempfile
+        import numpy as np
         from faster_whisper import WhisperModel
-        tmp = tempfile.mktemp(suffix=".wav")
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{a:.3f}", "-t", f"{b - a:.3f}", "-i", path, "-vn", "-ac", "1", "-ar", "16000", tmp], check=True)
+        # decoded by ffmpeg here (16 kHz mono float32), not by faster-whisper's PyAV path: PyAV 19 broke its open() call
+        r = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{a:.3f}", "-t", f"{b - a:.3f}", "-i", path, "-vn", "-ac", "1", "-ar", "16000", "-f", "f32le", "-"],
+                           capture_output=True, check=True, timeout=600)
+        audio = np.frombuffer(r.stdout, np.float32).copy()
+        if audio.size < 1600: return []
         m = WhisperModel(model, device="cpu", compute_type="int8", cpu_threads=max(1, (os.cpu_count() or 2)))
-        segs, info = m.transcribe(tmp, word_timestamps=True, vad_filter=True, language=lang, beam_size=1)
+        segs, info = m.transcribe(audio, word_timestamps=True, vad_filter=True, language=lang, beam_size=1)
         out = []
         for sg in segs:
             for w in sg.words or []:
                 t = w.word.strip()
                 if t: out.append({"w": t, "s": round(w.start, 3), "e": round(w.end, 3), "p": round(w.probability, 3)})
-        os.remove(tmp)
         return out
     return _cached("asr", _ck(path, a, b, model, lang, "v1"), run)
 
@@ -237,3 +239,21 @@ def loudness(path):
     m = re.search(r"mean_volume: (-?[\d.]+|-inf) dB", r.stderr); x = re.search(r"max_volume: (-?[\d.]+|-inf) dB", r.stderr)
     f = lambda v: -120.0 if (v is None or v.group(1) == "-inf") else float(v.group(1))
     return {"mean_db": f(m), "max_db": f(x), "has_audio": bool(m)}
+
+
+def burned_text(path, a, b, n=3, band=(0.62, 0.97)):
+    """Burned-in subtitle / caption lines of the source: RapidOCR on n frames, lines whose centre sits in the bottom band
+    (share of the height). -> [{t, box: [x, y, w, h] source px, text}] (cached); None when OCR is unavailable."""
+    def run():
+        try:
+            from rapidocr_onnxruntime import RapidOCR
+        except Exception: return None
+        eng = RapidOCR(); pr = probe(path); out = []
+        for t, im in rgb_frames(path, [a + (b - a) * (k + 0.5) / n for k in range(n)], w=960):
+            sc = pr["w"] / 960.0; h = im.shape[0]; y0 = int(h * band[0]); res, _ = eng(im[y0:int(h * band[1])])
+            for box, txt, conf in res or []:
+                if float(conf) < 0.6 or len(txt.strip()) < 4: continue
+                xs = [p[0] for p in box]; ys = [p[1] + y0 for p in box]
+                out.append({"t": round(t, 2), "box": [int(min(xs) * sc), int(min(ys) * sc), int((max(xs) - min(xs)) * sc), int((max(ys) - min(ys)) * sc)], "text": txt})
+        return out
+    return _cached("burned", _ck(path, a, b, n, band, "v1"), run)

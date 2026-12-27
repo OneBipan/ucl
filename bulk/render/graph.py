@@ -140,10 +140,10 @@ def audio_graph(edl, I):
     if mode == "music_bed":
         f += song_chain(A, I, D, "bed")
         if (A.get("song") or {}).get("duck", True):
-            f.append(f"[{cur}]asplit[vo][key]")
-            f.append("[bed][key]sidechaincompress=threshold=0.03:ratio=8:attack=20:release=300[bedd]")
-            f.append("[vo][bedd]amix=inputs=2:normalize=0:duration=first[abed]")
-        else: f.append(f"[{cur}][bed]amix=inputs=2:normalize=0:duration=first[abed]")
+            f.append(f"[{cur}]aformat=channel_layouts=stereo,asplit[bvoice][bkey]")     # ([vo] is the video output label)
+            f.append("[bed][bkey]sidechaincompress=threshold=0.03:ratio=8:attack=20:release=300[bedd]")
+            f.append("[bvoice][bedd]amix=inputs=2:normalize=0:duration=first[abed]")
+        else: f.append(f"[{cur}]aformat=channel_layouts=stereo[bvoice]"); f.append("[bvoice][bed]amix=inputs=2:normalize=0:duration=first[abed]")
         cur = "abed"
     m = A.get("music")
     if m:

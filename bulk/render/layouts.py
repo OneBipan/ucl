@@ -381,7 +381,7 @@ def card_facecam(inp, out, L, fps, W=OUT_W, H=OUT_H):
     aspect and fixed on top (seam px tall); the screen below = a window of the frame outside the cam box at native scale
     (window w x h source px, scaled only when the source is narrower than the canvas), constant position (pans none).
     Geometry from bulk/card_edl.facecam_geometry (cam never inside the window)."""
-    seam = int(L["seam"]); cx, cy, cw, ch = [even(v) for v in L["cam"]]; wx, wy, ww, wh = [even(v) for v in L["window"]]
+    seam = int(L["seam"]); cx, cy, cw, ch = [even(v) for v in L["cam_rect"]]; wx, wy, ww, wh = [even(v) for v in L["window_rect"]]
     return [f"[{inp}]fps={fps},split[{out}c1][{out}c2]",
             f"[{out}c1]crop={cw}:{ch}:{cx}:{cy},scale={W}:{seam}:flags=lanczos,{SHARP},setsar=1[{out}cam]",
             f"[{out}c2]crop={ww}:{wh}:{wx}:{wy},scale={W}:{H - seam}:flags=lanczos{_sharp(L, W / float(ww))},setsar=1[{out}gm]",

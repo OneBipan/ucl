@@ -1,0 +1,178 @@
+name: queue
+# ONE queue for every campaign (core-v2, 2026-12-28). Docs: docs/CARD_SCHEMA.md ("Queue").
+#  input cards: campaign card files (campaigns/cards/<slug>.json), space or comma separated.
+#  plan:    tests -> every card validated (a card with errors is skipped and listed, never rendered) -> its finder moments
+#           (moments/<slug>.json, written by the finders) -> one matrix item per clip (music_edit: one per edit).
+#  render:  one runner per clip, max-parallel 20 shared by all cards (a finished job frees its runner for the next item);
+#           fail-fast false; NO automatic retry (a clip that errors is reported and the others go on). Each job fetches
+#           only its moment's section (bulk/fetch.py), renders with the repo renderer (bulk/card_run.py), checks it
+#           (bulk/qa_card.py: hard fail only for broken / black / silent / wrong size / length / missing required text /
+#           banned logo; everything else ranked) and writes post_caption.txt.
+#  outputs: per clip an encrypted bundle (clip.mp4 + edl + verdict + post caption, AES-256 with the UCL_KEY secret) and a
+#           public one-line verdict (hard_fail ids + rank_score, no text, no url); summary job ranks every clip.
+# Nothing is published anywhere. Runner minutes: ~2-6 min per clip (CPU, 4 vCPU), billed 0 on the public repo.
+on:
+  workflow_dispatch:
+    inputs:
+      cards:
+        description: "card files, e.g. campaigns/cards/foltyn_gta6.json campaigns/cards/hewgoe_4evr.json"
+        required: true
+      max_clips:
+        description: clips per card (1-20); music_edit = edits per card
+        required: true
+        default: "6"
+      max_parallel:
+        description: runners at once (1-20)
+        required: true
+        default: "20"
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: ucl-queue
+  cancel-in-progress: false
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            framing
+            bulk
+            presets
+            fonts
+            docs
+            campaigns
+      - name: Unit tests (stdlib; ffmpeg / numpy parts skip here)
+        run: |
+          python3 -m unittest discover -s bulk/tests -t . 2>&1 | tail -15
+          python3 -m unittest discover -s bulk/tests -t . >/dev/null 2>&1
+
+  plan:
+    needs: tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.p.outputs.matrix }}
+      count: ${{ steps.p.outputs.count }}
+      parallel: ${{ steps.p.outputs.parallel }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: p
+        name: Validate cards, build the matrix
+        env:
+          CARDS: ${{ inputs.cards }}
+          MAX: ${{ inputs.max_clips }}
+          PAR: ${{ inputs.max_parallel }}
+        run: |
+          set -e
+          case "$PAR" in ''|*[!0-9]*) PAR=20;; esac; [ "$PAR" -ge 1 ] && [ "$PAR" -le 20 ] || PAR=20; echo "parallel=$PAR" >> "$GITHUB_OUTPUT"
+          case "$MAX" in ''|*[!0-9]*) echo "max_clips must be a number"; exit 1;; esac
+          [ "$MAX" -ge 1 ] && [ "$MAX" -le 20 ] || { echo "max_clips 1-20"; exit 1; }
+          L=$(echo "$CARDS" | tr ',' ' ')
+          for c in $L; do case "$c" in campaigns/cards/*.json|campaigns/cards/*.md) ;; *) echo "card path must be campaigns/cards/<slug>.json: $c"; exit 1;; esac; done
+          python3 -m bulk.card validate $L || true
+          python3 -m bulk.card queue-plan $L --moments-dir moments --max-clips "$MAX" > plan.json
+          python3 - <<'EOF'
+          import json, os
+          j = json.load(open("plan.json"))
+          for s in j["skipped"]: print("SKIPPED", s)
+          print("items", j["count"])
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write("matrix=" + json.dumps({"include": j["include"]}) + "\n"); f.write(f"count={j['count']}\n")
+          EOF
+
+  render:
+    needs: plan
+    if: needs.plan.outputs.count != '0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ fromJSON(needs.plan.outputs.parallel) }}
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      OUT: ${{ github.workspace }}/../out
+      UCL_CACHE: ${{ github.workspace }}/../ucl-cache
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.card.lock
+      - name: Restore model cache (whisper, YuNet)
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/huggingface
+            ~/.cache/ucl_models
+          key: card-models-v1-${{ hashFiles('requirements.card.lock') }}
+      - name: Install ffmpeg + python deps
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null
+          python3 -m pip install -q -r requirements.card.lock
+          ffmpeg -version | head -1
+      - name: Card assets (songs, logos, filler from asset_urls)
+        env:
+          CARD: ${{ matrix.card }}
+        run: python3 -m bulk.card assets "$CARD"
+      - name: Render one clip
+        env:
+          CARD: ${{ matrix.card }}
+          MOM: ${{ matrix.moments }}
+          K: ${{ matrix.only }}
+        run: |
+          mkdir -p "$OUT"
+          python3 -m bulk.card render "$CARD" --moments "$MOM" --only "$K" --fetch --out "$OUT" --threads 4
+      - name: Public verdict line + encrypted bundle
+        if: always()
+        env:
+          UCL_KEY: ${{ secrets.UCL_KEY }}
+          SLUG: ${{ matrix.slug }}
+          K: ${{ matrix.only }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/up"
+          python3 - <<'EOF' > "$RUNNER_TEMP/up/verdict-$SLUG-$K.json"
+          import glob, json, os
+          s = glob.glob(os.path.join(os.environ["OUT"], "summary.json"))
+          clips = json.load(open(s[0]))["clips"] if s else []
+          print(json.dumps([{"clip": c.get("clip"), "hard_fail": [h.get("id") for h in c.get("hard_fail") or []], "rank_score": c.get("rank_score"),
+                             "render_s": c.get("render_s"), "error": bool(c.get("error"))} for c in clips]))
+          EOF
+          if [ -n "$UCL_KEY" ]; then
+            tar czf - -C "$OUT" --exclude='*.part' . | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:UCL_KEY -out "$RUNNER_TEMP/up/clip-$SLUG-$K.enc"
+          else
+            echo "no UCL_KEY secret: bundle not uploaded (nothing unencrypted leaves the runner)"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: clip-${{ matrix.slug }}-${{ matrix.only }}
+          path: ${{ runner.temp }}/up
+          retention-days: 7
+
+  summary:
+    needs: [plan, render]
+    if: always() && needs.plan.outputs.count != '0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: clip-*
+          path: arts
+      - name: Ranked table
+        run: |
+          python3 - <<'EOF' >> "$GITHUB_STEP_SUMMARY"
+          import glob, json
+          rows = []
+          for p in glob.glob("arts/*/verdict-*.json"):
+              try: rows += json.load(open(p))
+              except Exception: pass
+          rows.sort(key=lambda r: (bool(r["hard_fail"]) or r["error"], -(r["rank_score"] or 0)))
+          print("| clip | hard fail | rank | render s |\n|---|---|---|---|")
+          for r in rows: print(f"| {r['clip']} | {', '.join(r['hard_fail']) or '-'} | {r['rank_score']} | {r['render_s']} |")
+          EOF
