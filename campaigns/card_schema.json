@@ -1,0 +1,111 @@
+{
+ "$schema": "http://json-schema.org/draft-07/schema#",
+ "$id": "ucl-card-1",
+ "title": "UCL campaign card (one campaign = one card file, no code)",
+ "description": "Shared contract between the card writer, the finders and the core renderer. Docs: CLIPPING-system/campaigns/CARD_SCHEMA.md (copy in docs/CARD_SCHEMA.md). Every field is optional except slug and type; missing = engine default (presets/_default/card_defaults.json). Unknown keys are allowed (forward compatible) and reported as warnings by python -m bulk.card validate.",
+ "type": "object",
+ "required": ["slug", "type"],
+ "properties": {
+  "card_version": {"type": "string", "enum": ["card-1"]},
+  "slug": {"type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{1,63}$"},
+  "title": {"type": "string"},
+  "platform": {"type": "string"},
+  "url": {"type": "string"},
+  "type": {"type": "string", "enum": ["creator_clips", "music_edit", "brand_footage", "gaming", "movie_tv", "podcast", "logo_overlay", "slideshow", "sports", "repost", "ugc"]},
+  "post_to": {"type": "array", "items": {"type": "string", "enum": ["tiktok", "instagram", "youtube", "x", "facebook", "snapchat"]}},
+  "source": {"type": "object", "properties": {
+    "kind": {"type": "string", "enum": ["channel", "vod_list", "drive", "frame_io", "provided_files", "search"]},
+    "items": {"type": "array", "items": {"type": "string"}},
+    "channel": {"type": ["string", "null"]},
+    "filter": {"type": "object", "properties": {
+      "must": {"type": "array", "items": {"type": "string"}},
+      "not": {"type": "array", "items": {"type": "string"}},
+      "newer_than": {"type": ["string", "null"]}}}}},
+  "finder": {"type": "array", "items": {"type": "string", "enum": ["chat_heat", "laughs", "speech", "replay_heat", "visual_scenic", "beats", "whole_file", "manual"]}},
+  "length": {"type": "object", "properties": {
+    "min_s": {"type": "number", "minimum": 1, "maximum": 600},
+    "max_s": {"type": "number", "minimum": 1, "maximum": 600},
+    "fixed_s": {"type": ["number", "null"], "minimum": 1, "maximum": 600},
+    "lead_in_s": {"type": "number", "minimum": 0},
+    "reaction_s": {"type": "number", "minimum": 0},
+    "follow": {"type": "string", "enum": ["moment", "song"]}}},
+  "frame": {"type": "object", "properties": {
+    "layout": {"type": "string", "enum": ["facecam_screen", "center_crop", "subject_track", "blur_fill", "bars", "two_speaker", "speaker_switch", "filler_split", "square_box", "as_is", "auto"]},
+    "fallback": {"type": "string", "enum": ["center_crop", "blur_fill", "bars", "as_is"]},
+    "blur_fill_allowed": {"type": "boolean"},
+    "filler_asset": {"type": ["string", "null"]},
+    "filler_share": {"type": "number", "minimum": 0.2, "maximum": 0.6},
+    "cam_box": {"type": ["array", "null"], "items": {"type": "number"}},
+    "cam_share": {"type": "number", "minimum": 0.2, "maximum": 0.5},
+    "crop_x": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
+    "bar_colour": {"type": "string"},
+    "sharpen": {"type": "boolean"}}},
+  "text": {"type": "object", "properties": {
+    "hook": {"type": "object", "properties": {
+      "on": {"type": "boolean"}, "required": {"type": "boolean"},
+      "style": {"type": "string"}, "text": {"type": ["string", "null"]},
+      "examples": {"type": "array", "items": {"type": "string"}},
+      "position": {"type": "string", "enum": ["auto", "top", "upper_third", "center", "bars"]},
+      "show_s": {"type": ["number", "null"], "minimum": 0}}},
+    "captions": {"type": "object", "properties": {
+      "on": {"type": "boolean"},
+      "style": {"type": "string"},
+      "emoji": {"type": "boolean"},
+      "words_per_page": {"type": "integer", "minimum": 1, "maximum": 5},
+      "position": {"type": "string", "enum": ["auto", "lower_third", "center", "seam"]},
+      "model": {"type": "string"}}},
+    "fixed_lines": {"type": "array", "items": {"type": "object", "required": ["text"], "properties": {
+      "text": {"type": "string"}, "when": {"type": "string", "enum": ["all", "start", "end"]},
+      "position": {"type": "string", "enum": ["top", "upper_third", "center", "lower_third", "bottom"]},
+      "required": {"type": "boolean"}, "style": {"type": "string"}, "secs": {"type": "number", "minimum": 0.5}}}},
+    "cta": {"type": ["object", "null"], "properties": {
+      "text": {"type": "string"}, "when": {"type": "string", "enum": ["all", "start", "end"]}, "secs": {"type": "number"}, "required": {"type": "boolean"}}},
+    "lyrics": {"type": "object", "properties": {
+      "on": {"type": "boolean"}, "source_text": {"type": ["string", "null"]},
+      "lines": {"type": "array", "items": {"type": "object", "required": ["t", "text"], "properties": {"t": {"type": "number"}, "e": {"type": "number"}, "text": {"type": "string"}}}},
+      "align": {"type": "string", "enum": ["given", "asr", "even"]},
+      "style": {"type": "string"}}},
+    "no_text_over": {"type": "array", "items": {"type": "string", "enum": ["faces", "product", "subtitles", "hud"]}},
+    "language": {"type": "string"}}},
+  "brand": {"type": "object", "properties": {
+    "logo": {"type": ["object", "null"], "properties": {
+      "file": {"type": ["string", "null"]},
+      "place": {"type": "string", "enum": ["corner", "corner_tl", "corner_tr", "corner_bl", "corner_br", "bottom_banner", "midroll_freeze", "template"]},
+      "loop": {"type": "boolean"}, "width_px": {"type": "integer", "minimum": 40, "maximum": 1080},
+      "opacity": {"type": "number", "minimum": 0.1, "maximum": 1},
+      "freeze_at_s": {"type": ["number", "null"]}, "freeze_s": {"type": "number", "minimum": 0.3, "maximum": 5}}},
+    "ban_logos": {"type": "array", "items": {"type": "string"}},
+    "ban_watermarks": {"type": "boolean"},
+    "ban_ai_content": {"type": "boolean"}}},
+  "audio": {"type": "object", "properties": {
+    "mode": {"type": "string", "enum": ["original", "song_replace", "music_bed", "mute_for_in_app_sound"]},
+    "song_file": {"type": ["string", "null"]},
+    "snippet_offset_s": {"type": "number", "minimum": 0},
+    "snippet_len_s": {"type": ["number", "null"]},
+    "song_gain_db": {"type": "number"},
+    "bed_gain_db": {"type": "number"},
+    "duck": {"type": "boolean"},
+    "beat_sync": {"type": "boolean"},
+    "export_mute_copy": {"type": "boolean"},
+    "lufs": {"type": "number", "minimum": -30, "maximum": -6}}},
+  "edit": {"type": "object", "properties": {
+    "beat_cuts": {"type": "object", "properties": {"on": {"type": "boolean"}, "beats_per_shot": {"type": "integer", "minimum": 1, "maximum": 16}, "min_shot_s": {"type": "number"}, "max_shot_s": {"type": "number"}}},
+    "fades": {"type": "boolean"}}},
+  "rules": {"type": "object", "properties": {
+    "no_swearing": {"type": "boolean"}, "no_negativity_about": {"type": "array", "items": {"type": "string"}},
+    "no_repeat_moments": {"type": "boolean"},
+    "disclosure": {"type": "string", "enum": ["require_#ad", "forbid_#ad", "none"]}}},
+  "post_caption": {"type": "object", "properties": {
+    "required_first_line": {"type": ["string", "null"]},
+    "required_text": {"type": ["string", "null"]},
+    "tags": {"type": "object"},
+    "hashtags": {"type": "array", "items": {"type": "string"}},
+    "unique_line": {"type": "string", "enum": ["hook", "none"]}}},
+  "pay": {"type": "object"},
+  "qa": {"type": "object", "properties": {
+    "extra_banned_text": {"type": "array", "items": {"type": "string"}},
+    "rank_weights": {"type": "object"}}},
+  "notes": {"type": "string"},
+  "gaps": {"type": "array", "items": {"type": "string"}}
+ }
+}

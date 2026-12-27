@@ -24,10 +24,13 @@ class Inputs:
             self.args += (["-ss", f"{a:.3f}", "-i", path] if still else ["-ss", f"{a:.3f}", "-t", f"{dur:.3f}", "-i", path])
         return self.keys[k]
 
-    def file(self, path, loop=False):
-        k = (path, "file", loop)
+    def file(self, path, loop=False, stream_loop=False, ignore_loop=False):
+        """loop: a still image looped; stream_loop: a clip looped forever (filler); ignore_loop: an animated GIF looped."""
+        k = (path, "file", loop, stream_loop, ignore_loop)
         if k not in self.keys:
-            self.keys[k] = len(self.keys); self.args += (["-loop", "1", "-i", path] if loop else ["-i", path])
+            self.keys[k] = len(self.keys)
+            pre = ["-loop", "1"] if loop else (["-stream_loop", "-1"] if stream_loop else (["-ignore_loop", "0"] if ignore_loop else []))
+            self.args += pre + ["-i", path]
         return self.keys[k]
 
 
@@ -46,17 +49,21 @@ def video_graph(edl, I, ass_path=None, ems=()):
     cv = edl["canvas"]; W, H, fps = cv["w"], cv["h"], cv["fps"]; D = float(edl["duration"]); V = edl["video"]; src = edl["source"]["path"]
     if not contiguous(V["spans"]): raise ValueError("video spans must be back to back from 0 (layout layer)")
     f = []
+    norm = ""                                                  # card path: spans from several files -> one size / fps / sar
+    if V.get("normalize") or any(c.get("src") for c in V["spans"]):
+        sw, sh = int(edl["source"]["w"]), int(edl["source"]["h"])
+        norm = f",scale={sw}:{sh}:force_original_aspect_ratio=increase:flags=bicubic,crop={sw}:{sh},fps={fps},setsar=1"
     for k, c in enumerate(V["spans"]):
-        n = _len(c)
+        n = _len(c); sp = c.get("src") or src
         if c.get("freeze"):
-            i = I.span(src, float(c["in"]), n, still=True); nf = max(1, int(round(n * fps)))
-            f.append(f"[{i}:v]trim=end_frame=1,setpts=PTS-STARTPTS,loop=loop={nf - 1}:size=1:start=0,setpts=N/({fps}*TB)[v{k}]")
+            i = I.span(sp, float(c["in"]), n, still=True); nf = max(1, int(round(n * fps)))
+            f.append(f"[{i}:v]trim=end_frame=1,setpts=PTS-STARTPTS{norm},loop=loop={nf - 1}:size=1:start=0,setpts=N/({fps}*TB)[v{k}]")
         else:
-            i = I.span(src, float(c["in"]), n); f.append(f"[{i}:v]setpts=PTS-STARTPTS[v{k}]")
+            i = I.span(sp, float(c["in"]), n); f.append(f"[{i}:v]setpts=PTS-STARTPTS{norm}[v{k}]")
     lc, ps = V.get("crop"), V.get("prescale")
     f.append("".join(f"[v{k}]" for k in range(len(V["spans"]))) + f"concat=n={len(V['spans'])}:v=1:a=0"
              + (f",crop={lc[2]}:{lc[3]}:{lc[0]}:{lc[1]}" if lc else "") + (f",scale={ps[0]}:{ps[1]}:flags=lanczos" if ps else "") + "[vc]")
-    f += LY.build(edl["layout"], fps, "vc", "st", W, H); last = "st"
+    f += LY.build(edl["layout"], fps, "vc", "st", W, H, add_file=lambda p, stream_loop=False: I.file(p, stream_loop=stream_loop)); last = "st"
     for k, op in enumerate(o for o in edl.get("effects") or [] if o["op"] == "static_motion"):   # on the picture, under every graphic
         ch, last = FX.static_motion(last, op, W, H, fps, k); f += ch
     for k, op in enumerate(o for o in edl.get("effects") or [] if o["op"] == "layer_zoom"):
@@ -75,6 +82,12 @@ def video_graph(edl, I, ass_path=None, ems=()):
     em = [{"png": g["params"]["png"], "x": g["params"]["x"], "y": g["params"]["y"], "size": g["params"]["size"], "t0": g["t0"], "t1": g["t1"]}
           for g in gs if g["id"] == "emoji_inline"] + list(ems)
     ch, last = FX.overlays(last, em, I.file); f += ch
+    for k, lg in enumerate(edl.get("logos") or []):           # brand logos (card brand.logo): PNG, or a looping GIF / clip
+        anim = str(lg["file"]).lower().endswith((".gif", ".webm", ".mov", ".apng"))
+        i = I.file(lg["file"], ignore_loop=anim and str(lg["file"]).lower().endswith(".gif"), stream_loop=anim and not str(lg["file"]).lower().endswith(".gif"))
+        op = float(lg.get("opacity", 1.0)); en = f":enable='between(t,{float(lg['t0']):.3f},{float(lg['t1']):.3f})'" if lg.get("t0") is not None else ""
+        f.append(f"[{i}:v]fps={fps},scale={int(lg['w'])}:-2:flags=lanczos,format=rgba" + (f",colorchannelmixer=aa={op:.2f}" if op < 1 else "") + f",setpts=PTS-STARTPTS[lg{k}]")
+        f.append(f"[{last}][lg{k}]overlay=x={int(lg['x'])}:y={int(lg['y'])}:shortest=0:eof_action=repeat{en}[lgo{k}]"); last = f"lgo{k}"
     fade = float(((edl.get("audio") or {}).get("fade") or {}).get("video_s") or 0)
     f.append(f"[{last}]null[vo]")
     return f, fade
@@ -88,12 +101,28 @@ def video_graph(edl, I, ass_path=None, ems=()):
 A_SYNC = "aresample=48000:async=1:first_pts=0"
 
 
+def song_chain(A, I, D, out="song"):
+    """audio.song {file, offset, gain_db, fade_in, fade_out} -> filter line [out] (stereo 48 k, exactly D s)."""
+    sg = A["song"]; off = float(sg.get("offset") or 0); i = I.span(sg["file"], off, D + 0.05)
+    fo = float(sg.get("fade_out", 0.3)); fi = float(sg.get("fade_in", 0.03))
+    return [f"[{i}:a]asetpts=PTS-STARTPTS,{A_SYNC},aformat=channel_layouts=stereo,volume={float(sg.get('gain_db') or 0):.2f}dB,"
+            f"afade=t=in:d={fi:.3f},afade=t=out:st={max(0.0, D - fo):.3f}:d={fo:.3f},apad=whole_dur={D:.3f},atrim=0:{D:.3f}[{out}]"]
+
+
 def audio_graph(edl, I):
-    """-> (filter lines ending in [am] = the mixed, unmastered audio, D)."""
+    """-> (filter lines ending in [am] = the mixed, unmastered audio, D). audio.mode: original (source spans), song_replace
+    (the song snippet only; the edit is cut to it), music_bed (source + song under it, ducked by the speech with
+    sidechaincompress when audio.song.duck), mute (a silent stereo track: the posting app adds the official sound)."""
     A = edl["audio"]; D = float(edl["duration"]); src = edl["source"]["path"]; f = []
+    mode = A.get("mode") or "original"
+    if mode == "mute":
+        return [f"anullsrc=r=48000:cl=stereo,atrim=0:{D:.3f}[am]"], D
+    if mode == "song_replace":
+        f += song_chain(A, I, D, "a0m"); cur = "a0m"
+        f.append(f"[{cur}]anull[am]"); return f, D
     spans = A["spans"]
     if not spans: raise ValueError("no audio spans (silent clips are not supported)")
-    idx = [I.span(src, float(c["in"]), _len(c)) for c in spans]
+    idx = [I.span(c.get("src") or src, float(c["in"]), _len(c)) for c in spans]
     if contiguous(spans):
         for k, i in enumerate(idx): f.append(f"[{i}:a]asetpts=PTS-STARTPTS,{A_SYNC}[a{k}]")
         f.append("".join(f"[a{k}]" for k in range(len(idx))) + f"concat=n={len(idx)}:v=0:a=1,apad=whole_dur={D:.3f}[a0m]")
@@ -108,6 +137,14 @@ def audio_graph(edl, I):
     if A.get("mutes"):
         en = "+".join(f"between(t,{a:.3f},{b:.3f})" for a, b in A["mutes"]); f.append(f"[{cur}]volume=0:enable='{en}'[amu]"); cur = "amu"
     ch, cur = FX.sfx_mix(cur, A.get("sfx") or [], I.file); f += ch
+    if mode == "music_bed":
+        f += song_chain(A, I, D, "bed")
+        if (A.get("song") or {}).get("duck", True):
+            f.append(f"[{cur}]asplit[vo][key]")
+            f.append("[bed][key]sidechaincompress=threshold=0.03:ratio=8:attack=20:release=300[bedd]")
+            f.append("[vo][bedd]amix=inputs=2:normalize=0:duration=first[abed]")
+        else: f.append(f"[{cur}][bed]amix=inputs=2:normalize=0:duration=first[abed]")
+        cur = "abed"
     m = A.get("music")
     if m:
         i = I.file(m["file"])
@@ -146,7 +183,8 @@ def render_cmd(edl, out, threads, ass_path=None, ems=(), measured=None):
     I = Inputs()
     vf, vfade = video_graph(edl, I, ass_path, ems)
     af, D = audio_graph(edl, I)
-    af.append(master_filter(edl["audio"].get("target") or {}, measured))
+    if (edl["audio"].get("mode") or "original") == "mute": af.append("[am]anull[ao]")
+    else: af.append(master_filter(edl["audio"].get("target") or {}, measured))
     fps = edl["canvas"]["fps"]; th = str(int(threads))
     cmd = ["ffmpeg", "-v", "error", "-y"] + I.args + ["-filter_complex", ";".join(vf + af), "-filter_complex_threads", th, "-threads", th,
            "-map", "[vo]", "-map", "[ao]", "-t", f"{D:.3f}", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",

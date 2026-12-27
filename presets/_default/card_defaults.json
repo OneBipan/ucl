@@ -1,0 +1,39 @@
+{
+ "_doc": "Generic engine defaults for campaign cards (bulk/card.py). A card only states what differs. No creator names or campaign values here. by_type layers sit between these defaults and the card.",
+ "card_version": "card-1",
+ "post_to": ["tiktok", "instagram", "youtube"],
+ "finder": ["speech"],
+ "length": {"min_s": 10, "max_s": 70, "fixed_s": null, "lead_in_s": 14, "reaction_s": 7, "follow": "moment"},
+ "frame": {"layout": "auto", "fallback": "blur_fill", "blur_fill_allowed": true, "filler_asset": null, "filler_share": 0.4,
+           "cam_box": null, "cam_share": 0.36, "crop_x": null, "bar_colour": "black", "sharpen": true},
+ "text": {
+  "hook": {"on": true, "required": false, "style": "white_box", "text": null, "examples": [], "position": "auto", "show_s": null},
+  "captions": {"on": false, "style": "karaoke_pop", "emoji": false, "words_per_page": 3, "position": "auto", "model": "base"},
+  "fixed_lines": [],
+  "cta": null,
+  "lyrics": {"on": false, "source_text": null, "lines": [], "align": "given", "style": "karaoke"},
+  "no_text_over": ["faces"],
+  "language": "en"
+ },
+ "brand": {"logo": null, "ban_logos": [], "ban_watermarks": true, "ban_ai_content": false},
+ "audio": {"mode": "original", "song_file": null, "snippet_offset_s": 0, "snippet_len_s": null, "song_gain_db": 0, "bed_gain_db": -16,
+           "duck": true, "beat_sync": false, "export_mute_copy": false, "lufs": -14},
+ "edit": {"beat_cuts": {"on": false, "beats_per_shot": 4, "min_shot_s": 0.9, "max_shot_s": 3.2}, "fades": true},
+ "rules": {"no_swearing": false, "no_negativity_about": [], "no_repeat_moments": true, "disclosure": "none"},
+ "post_caption": {"required_first_line": null, "required_text": null, "tags": {}, "hashtags": [], "unique_line": "hook"},
+ "qa": {"extra_banned_text": [], "rank_weights": {}},
+ "by_type": {
+  "creator_clips": {"frame": {"layout": "facecam_screen"}, "finder": ["chat_heat", "laughs", "replay_heat"]},
+  "gaming": {"frame": {"layout": "center_crop"}, "text": {"captions": {"on": true}}},
+  "podcast": {"frame": {"layout": "two_speaker"}, "text": {"captions": {"on": true}}, "finder": ["speech", "laughs"]},
+  "music_edit": {"frame": {"layout": "center_crop"}, "finder": ["visual_scenic"], "length": {"min_s": 6, "max_s": 60, "follow": "song", "lead_in_s": 0, "reaction_s": 0},
+                 "audio": {"mode": "song_replace", "beat_sync": true}, "edit": {"beat_cuts": {"on": true}}, "text": {"hook": {"required": true}}},
+  "movie_tv": {"frame": {"layout": "blur_fill"}},
+  "sports": {"frame": {"layout": "subject_track"}},
+  "brand_footage": {"frame": {"layout": "blur_fill"}},
+  "logo_overlay": {"frame": {"layout": "as_is"}},
+  "repost": {"frame": {"layout": "as_is"}, "text": {"hook": {"on": false}}},
+  "ugc": {"frame": {"layout": "as_is"}},
+  "slideshow": {"frame": {"layout": "as_is"}}
+ }
+}

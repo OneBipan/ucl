@@ -176,8 +176,11 @@ def segment_chain(inp, out, seg, fps, W=OUT_W, H=OUT_H):
     raise ValueError(f"layout {k!r} is not drawn by the repo renderer")
 
 
-def build(L, fps, inp="vc", out="st", W=OUT_W, H=OUT_H):
-    """EDL layout -> filter lines [inp] -> [out] (W x H, the EDL canvas)."""
+def build(L, fps, inp="vc", out="st", W=OUT_W, H=OUT_H, add_file=None):
+    """EDL layout -> filter lines [inp] -> [out] (W x H, the EDL canvas). add_file(path, stream_loop) -> input index
+    (filler_split only)."""
+    if L["id"] in CARD_FN: return CARD_FN[L["id"]](inp, out, L, fps, W, H)
+    if L["id"] == "filler_split": return filler_split(inp, out, L, fps, W, H, add_file)
     if L["id"] == "facecam_screen": return facecam_screen(inp, out, L, fps, W, H)
     if L["id"] == "full_source": return full_source(inp, out, L, fps, W, H)
     if L["id"] == "face_crop": return face_crop(inp, out, L, fps, W, H)
@@ -270,3 +273,120 @@ def adapt_segment(sg, W, H, rect=None):
         nw, nh, ks = adapt_crop(int(sg["w"]), int(sg["h"]), [tuple(x) for x in sg.get("keys") or [(0.0, 0, 0)]], sw, sh, W, H - cam_h, rect)
         sg.update(w=nw, h=nh, keys=[list(x) for x in ks])
     return sg
+
+
+# ------------------------------------------------------------------ card layouts (bulk/card_edl.py; docs/CARD_SCHEMA.md)
+# Whole-clip layouts the card path asks for. Every one draws [inp] (the concatenated spans at the EDL source size) to
+# exactly W x H. Geometry is decided in bulk/card_edl.py (faces, cam box, speakers) and carried in the layout dict.
+CARD_LAYOUTS = ("card_facecam", "center_crop", "subject_track", "blur_fill", "bars", "square_box", "two_speaker", "filler_split", "as_is")
+SHARP = "unsharp=5:5:0.6:5:5:0"
+
+
+def _sharp(L, scale):
+    return ("," + SHARP) if L.get("sharpen", True) and scale > 1.15 else ""
+
+
+def center_crop(inp, out, L, fps, W=OUT_W, H=OUT_H):
+    """Canvas-aspect crop of the full source height at crop_x (0..1 = centre of the crop across the frame; default 0.5)."""
+    sw, sh = int(L["src_w"]), int(L["src_h"])
+    cw = min(sw, even(round(sh * W / float(H)))); ch = sh if cw < sw else min(sh, even(round(sw * H / float(W))))
+    cx = float(L.get("crop_x") if L.get("crop_x") is not None else 0.5) * sw
+    x = even(max(0, min(sw - cw, cx - cw / 2))); y = even((sh - ch) / 2)
+    return [f"[{inp}]fps={fps},crop={cw}:{ch}:{x}:{y},scale={W}:{H}:flags=lanczos{_sharp(L, W / float(cw))},setsar=1[{out}]"]
+
+
+def subject_track(inp, out, L, fps, W=OUT_W, H=OUT_H):
+    """Canvas-aspect crop following the subject: keys [(t, x, y)] (bulk/media.subject_path: dead zone, max pan speed,
+    reset at cuts), piecewise-linear between keys."""
+    sw, sh = int(L["src_w"]), int(L["src_h"])
+    cw = min(sw, even(round(sh * W / float(H)))); ch = sh if cw < sw else even(round(cw * H / float(W)))
+    seg = {"w": cw, "h": ch, "keys": L.get("keys") or [(0.0, even((sw - cw) / 2), 0)]}
+    k = seg["keys"]; xs = expr(k, 1) if len({kk[1] for kk in k}) > 1 else str(even(k[0][1]))
+    return [f"[{inp}]fps={fps},crop={cw}:{ch}:{xs}:{even((sh - ch) / 2)},scale={W}:{H}:flags=lanczos{_sharp(L, W / float(cw))},setsar=1[{out}]"]
+
+
+def blur_fill(inp, out, L, fps, W=OUT_W, H=OUT_H):
+    """Whole frame at the canvas width (or height for tall sources), centred over a low-res blurred, darkened copy
+    (gblur on a 1/4-size copy: the cheap path measured in formats.md 3.1c). fg_y = top of the picture (default centred)."""
+    sw, sh = int(L["src_w"]), int(L["src_h"])
+    s = min(W / float(sw), H / float(sh)); fw, fh = min(W, even(sw * s)), min(H, even(sh * s))
+    y = L.get("fg_y"); y = (H - fh) // 2 if y is None else int(y)
+    bw, bh = W // 4, H // 4
+    return [f"[{inp}]fps={fps},split[{out}a][{out}b]",
+            f"[{out}a]scale={bw}:{bh}:force_original_aspect_ratio=increase:flags=bilinear,crop={bw}:{bh},gblur=sigma=6,scale={W}:{H}:flags=bilinear,eq=brightness=-0.10:saturation=0.85[{out}bg]",
+            f"[{out}b]scale={fw}:{fh}:flags=lanczos{_sharp(L, s)}[{out}fg]",
+            f"[{out}bg][{out}fg]overlay=x=({W}-{fw})/2:y={y},setsar=1[{out}]"]
+
+
+def bars(inp, out, L, fps, W=OUT_W, H=OUT_H):
+    """Letterbox: whole frame at the canvas width on a flat colour (default black); the bars above / below carry text
+    (placed by bulk/card_edl.py in the bar rects reported by bar_rects())."""
+    sw, sh = int(L["src_w"]), int(L["src_h"]); fh = min(H, even(sh * W / float(sw)))
+    y = L.get("fg_y"); y = even((H - fh) / 2) if y is None else int(y)
+    col = L.get("colour", "black")
+    return [f"[{inp}]fps={fps},scale={W}:{fh}:flags=lanczos{_sharp(L, W / float(sw))},pad={W}:{H}:0:{y}:color={col},setsar=1[{out}]"]
+
+
+def bar_rects(L, W=OUT_W, H=OUT_H):
+    """-> (top bar [x, y, w, h], bottom bar) of the bars / square_box / blur_fill layouts (output px)."""
+    sw, sh = int(L["src_w"]), int(L["src_h"])
+    if L["id"] == "square_box": fh = int(L.get("box", W)); y = int(L.get("box_y", (H - fh) // 2))
+    else:
+        s = min(W / float(sw), H / float(sh)); fh = min(H, even(sh * s)); y = L.get("fg_y"); y = (H - fh) // 2 if y is None else int(y)
+    return [0, 0, W, y], [0, y + fh, W, H - y - fh]
+
+
+def square_box(inp, out, L, fps, W=OUT_W, H=OUT_H):
+    """Centre square of the source (crop_x moves it) scaled to box x box (default the canvas width) on a flat colour."""
+    sw, sh = int(L["src_w"]), int(L["src_h"]); sq = even(min(sw, sh)); box = even(int(L.get("box", W)))
+    cx = float(L.get("crop_x") if L.get("crop_x") is not None else 0.5) * sw
+    x = even(max(0, min(sw - sq, cx - sq / 2))); y = even((sh - sq) / 2)
+    by = int(L.get("box_y", (H - box) // 2)); col = L.get("colour", "black")
+    return [f"[{inp}]fps={fps},crop={sq}:{sq}:{x}:{y},scale={box}:{box}:flags=lanczos{_sharp(L, box / float(sq))},pad={W}:{H}:{(W - box) // 2}:{by}:color={col},setsar=1[{out}]"]
+
+
+def two_speaker(inp, out, L, fps, W=OUT_W, H=OUT_H):
+    """Two face crops stacked (top = panels[0]); each panel W x H/2, crop boxes [x, y, w, h] already at that aspect."""
+    ps = L["panels"]; ph = even(H / 2)
+    lines = [f"[{inp}]fps={fps},split=2[{out}p0][{out}p1]"]
+    for k, p in enumerate(ps[:2]):
+        x, y, w, h = [even(v) for v in p]
+        lines.append(f"[{out}p{k}]crop={w}:{h}:{x}:{y},scale={W}:{ph if k == 0 else H - ph}:flags=lanczos{_sharp(L, W / float(w))},setsar=1[{out}q{k}]")
+    lines.append(f"[{out}q0][{out}q1]vstack=inputs=2[{out}]")
+    return lines
+
+
+def filler_split(inp, out, L, fps, W=OUT_W, H=OUT_H, add_file=None):
+    """Content on top (canvas-width crop of the centre, top_h = (1 - share) x H), a SUPPLIED filler clip below (looped,
+    muted, centre-cropped to its panel). Never drawn without a filler file (bulk/card.py refuses the card)."""
+    if not (L.get("filler") and add_file): raise ValueError("filler_split needs a supplied filler asset")
+    sw, sh = int(L["src_w"]), int(L["src_h"]); th = even(H * (1 - float(L.get("share", 0.4)))); bh = H - th
+    cw = min(sw, even(sh * W / float(th))); ch = min(sh, even(cw * th / float(W)))
+    cx = float(L.get("crop_x") if L.get("crop_x") is not None else 0.5) * sw; x = even(max(0, min(sw - cw, cx - cw / 2)))
+    i = add_file(L["filler"], stream_loop=True)
+    return [f"[{inp}]fps={fps},crop={cw}:{ch}:{x}:{even((sh - ch) / 2)},scale={W}:{th}:flags=lanczos{_sharp(L, W / float(cw))},setsar=1[{out}t]",
+            f"[{i}:v]fps={fps},scale={W}:{bh}:force_original_aspect_ratio=increase:flags=bilinear,crop={W}:{bh},setsar=1,setpts=PTS-STARTPTS[{out}f]",
+            f"[{out}t][{out}f]vstack=inputs=2:shortest=1[{out}]"]
+
+
+def as_is(inp, out, L, fps, W=OUT_W, H=OUT_H):
+    """Whole frame fitted inside the canvas on a flat colour (a 9:16 source is just scaled)."""
+    sw, sh = int(L["src_w"]), int(L["src_h"]); s = min(W / float(sw), H / float(sh)); fw, fh = min(W, even(sw * s)), min(H, even(sh * s))
+    col = L.get("colour", "black")
+    return [f"[{inp}]fps={fps},scale={fw}:{fh}:flags=lanczos,pad={W}:{H}:({W}-{fw})/2:({H}-{fh})/2:color={col},setsar=1[{out}]"]
+
+
+def card_facecam(inp, out, L, fps, W=OUT_W, H=OUT_H):
+    """facecam_screen for the card path: cam box [x, y, w, h] (card frame.cam_box or bulk/media.cam_box) cut to the panel
+    aspect and fixed on top (seam px tall); the screen below = a window of the frame outside the cam box at native scale
+    (window w x h source px, scaled only when the source is narrower than the canvas), constant position (pans none).
+    Geometry from bulk/card_edl.facecam_geometry (cam never inside the window)."""
+    seam = int(L["seam"]); cx, cy, cw, ch = [even(v) for v in L["cam"]]; wx, wy, ww, wh = [even(v) for v in L["window"]]
+    return [f"[{inp}]fps={fps},split[{out}c1][{out}c2]",
+            f"[{out}c1]crop={cw}:{ch}:{cx}:{cy},scale={W}:{seam}:flags=lanczos,{SHARP},setsar=1[{out}cam]",
+            f"[{out}c2]crop={ww}:{wh}:{wx}:{wy},scale={W}:{H - seam}:flags=lanczos{_sharp(L, W / float(ww))},setsar=1[{out}gm]",
+            f"[{out}cam][{out}gm]vstack[{out}]"]
+
+
+CARD_FN = {"card_facecam": card_facecam, "center_crop": center_crop, "subject_track": subject_track, "blur_fill": blur_fill, "bars": bars,
+           "square_box": square_box, "two_speaker": two_speaker, "as_is": as_is}

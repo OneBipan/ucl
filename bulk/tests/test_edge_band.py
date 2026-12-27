@@ -42,13 +42,22 @@ class EdgeBand(unittest.TestCase):
         self.assertEqual(r["status"], "PASS", r)
 
     def test_white_rows_on_top_of_cam_review(self):
-        for n in (10, 7, 3):                                      # run 51326272201: c3 10 rows, c4 / c5 7 rows
+        for n in (10, 7, 6):                                      # run 51326272201: c3 10 rows, c4 / c5 7 rows
             r = self.run_([frame(0, top_band=n)], {"graphics": []})
             self.assertEqual(r["status"], "REVIEW", (n, r)); b = r["evidence"]["bands"][0]
             self.assertEqual((b["panel"], b["edge"], b["px"]), ("cam", "top", n))
 
     def test_two_rows_tolerated(self):
         self.assertEqual(self.run_([frame(0, top_band=2)], {"graphics": []})["status"], "PASS")
+
+    def test_thin_rows_not_flagged(self):                         # owner-approved c11_D024: 4 white rows on top of the cam
+        for n in (3, 4, 5):
+            r = self.run_([frame(0, top_band=n)], {"graphics": []})
+            self.assertEqual(r["status"], "PASS", (n, r)); self.assertTrue(r["evidence"]["not_flagged"], r)
+
+    def test_thick_black_letterbox_not_flagged(self):             # owner-approved Karma Lake: >= 40 px black above the cam
+        im = frame(0); im[:60] = 2
+        self.assertEqual(self.run_([im], {"graphics": []})["status"], "PASS")
 
     def test_progress_bar_rows_skipped(self):
         r = self.run_([frame(0, bar=True)], {"graphics": [{"id": "progress_bar"}]})

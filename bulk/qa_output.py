@@ -266,7 +266,12 @@ def window_edges(F, seam, rec, P=None):
     return c("window_edges", "REVIEW" if issues else "PASS", **ev)
 
 
-EDGE_BAND_PX = 3          # a uniform band this thick at an output edge or the cam / content seam -> REVIEW
+EDGE_BAND_PX = 3          # a uniform band this thick at an output edge or the cam / content seam is measured ...
+EDGE_BAND_MIN_FLAG = 6    # ... and flagged from this thickness (2026-12-28: 3-5 px is not visible on a phone; the owner-approved
+                          # c11_D024 clip has 4 white rows on top of the cam and a 3 px page edge at the window's left side)
+EDGE_BAND_MAX_FLAG = 40   # a flat band >= 40 px is a picture area (dark / foggy scene, deliberate letterbox: the owner-approved
+                          # Karma Lake clip has >= 40 px black above its cam), reported as info, never flagged
+FOREIGN_MIN_PX = 4        # foreign strip at a window side: 4..12 px (c11's 3 px page edge is not one)
 UNI_STD, UNI_STEP = 4.0, 12.0
 
 
@@ -275,6 +280,7 @@ def _uniform_run(lines, std_max=UNI_STD):
     n, lv = 0, []
     for v in lines:
         if float(v.std()) >= std_max: break
+        if lv and abs(float(v.mean()) - lv[-1]) > UNI_STEP: break      # a band is one level: a step to another flat level ends it
         n += 1; lv.append(float(v.mean()))
     return n, (sum(lv) / len(lv) if lv else None)
 
@@ -294,7 +300,7 @@ def edge_band(F, seam, P=None):
     import numpy as np
     if not F: return c("edge_band", "SKIPPED", why="no frames")
     bar = any(g.get("id") == "progress_bar" for g in ((P or {}).get("graphics") or [])) if P else True
-    found = []
+    found, info = [], []
     for t, im in F:
         g = im.astype(np.float32).mean(2); Hh, Ww = g.shape
         panels = [("cam", 0, seam), ("window", seam, Hh)] if seam else [("frame", 0, Hh)]
@@ -314,11 +320,13 @@ def edge_band(F, seam, P=None):
                 n, lvl = _uniform_run(lines)
                 if n < EDGE_BAND_PX: continue
                 if name != "cam" and abs(lvl - bg) <= UNI_STEP: continue   # page background running to the edge: content
-                found.append({"t": t, "panel": name, "edge": side, "px": n if n < 40 else ">=40", "level": round(lvl, 1)})
+                band = {"t": t, "panel": name, "edge": side, "px": n if n < 40 else ">=40", "level": round(lvl, 1)}
+                if n < EDGE_BAND_MIN_FLAG or n >= EDGE_BAND_MAX_FLAG: info.append(band); continue
+                found.append(band)
             if name in ("window", "frame"):                     # foreign strip at the side edges
                 for side in ("left", "right"):
                     cols = p if side == "left" else p[:, ::-1]
-                    for k in range(EDGE_BAND_PX, 13):
+                    for k in range(FOREIGN_MIN_PX, 13):
                         step = np.abs(cols[:, k - 1] - cols[:, k])
                         inner = np.abs(cols[:, 1:k] - cols[:, :k - 1]).max(axis=1)   # every column of the strip alike (no soft ramp)
                         rows = (step > 40) & (inner < 0.5 * step)
@@ -328,7 +336,8 @@ def edge_band(F, seam, P=None):
                         sm = np.convolve(rows.astype(np.float32), np.ones(31) / 31, mode="same")
                         if (sm > 0.6).sum() >= 120:
                             found.append({"t": t, "panel": name, "edge": side, "px": k, "kind": "foreign_strip", "rows": int(rows.sum())}); break
-    return c("edge_band", "REVIEW" if found else "PASS", bands=found[:24], min_px=EDGE_BAND_PX, progress_bar_rows_skipped=bool(seam and bar))
+    return c("edge_band", "REVIEW" if found else "PASS", bands=found[:24], min_px=EDGE_BAND_MIN_FLAG, max_px=EDGE_BAND_MAX_FLAG,
+             not_flagged=info[:12], progress_bar_rows_skipped=bool(seam and bar))
 
 
 CENTER_TOL_PX, CENTER_TOL_FRAC = 12, 0.02      # |left margin - right margin| above max(12 px, 2 % of the width) -> REVIEW

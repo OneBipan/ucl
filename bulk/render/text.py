@@ -183,7 +183,7 @@ def headline(g, M):
     return out
 
 
-TEXT_GRAPHICS = {"title_box", "quote_line", "number_pop", "headline", "text_item"}
+TEXT_GRAPHICS = {"title_box", "quote_line", "number_pop", "headline", "text_item", "lyrics"}
 
 
 def header(M, W, H, basic=None):
@@ -219,6 +219,9 @@ def build_ass(edl, path, M=None, emoji_png=None, emoji_box=1.0):
     try:
         for g in gs:
             if g["id"] == "headline": ev += headline(g, M)
+            elif g["id"] == "lyrics":
+                from . import cardtext as CT
+                ev += CT.lyrics(g, M, W)
             else: ev += CS.GRAPHICS[g["id"]](g, M, W)
             if g["id"] in CS.GRAPHIC_OVERLAYS and g.get("emoji_on") and emoji_png: ems += CS.GRAPHIC_OVERLAYS[g["id"]](g, M, W, emoji_png)
             rep["drawn"].append(g["id"])

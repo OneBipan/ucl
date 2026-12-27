@@ -21,7 +21,7 @@ import hashlib, json, os, sys
 VERSION = "ucl-edl-1"
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCHEMA_PATH = os.path.join(HERE, "edl_schema.json")
-REPO_GRAPHICS = ("progress_bar", "flash", "zoom_punch", "emoji_inline", "title_box", "quote_line", "number_pop", "headline", "text_item")
+REPO_GRAPHICS = ("progress_bar", "flash", "zoom_punch", "emoji_inline", "title_box", "quote_line", "number_pop", "headline", "text_item", "lyrics")
 GEOMETRY_LAYOUTS = ("full_frame", "podcast_split", "gaming_facecam", "passthrough", "sports_follow")
 FX_OPS = ("punch_in", "shake", "flash_fx", "grade")
 
@@ -74,6 +74,10 @@ def validate(edl):
     if t < float(edl["duration"]) - 0.06: errs.append(f"video.spans cover {round(t, 3)} s < duration {edl['duration']}")
     for q in edl["captions"]["cues"]:
         if q["e"] < q["s"] - 1e-3 or q["s"] > float(edl["duration"]) + 0.05: errs.append(f"captions.cues: bad cue {q}")
+    A = edl.get("audio") or {}; mode = A.get("mode") or "original"
+    if mode not in AUDIO_MODES: errs.append(f"audio.mode {mode!r} not in {AUDIO_MODES}")
+    if mode in ("original", "music_bed") and not A.get("spans"): errs.append(f"audio.mode {mode}: no source audio spans")
+    if mode in ("song_replace", "music_bed") and not (A.get("song") or {}).get("file"): errs.append(f"audio.mode {mode}: no audio.song.file")
     segs = edl["layout"].get("segments") or []
     for a, b in zip(segs, segs[1:]):
         if abs(float(b["t0"]) - float(a["t1"])) > 0.06: errs.append("layout.segments: not contiguous")
@@ -81,12 +85,14 @@ def validate(edl):
 
 
 WHOLE_LAYOUTS = ("full_source", "face_crop", "blur_fit")     # drawn by bulk/render/layouts.py without router segments
+CARD_LAYOUTS = ("card_facecam", "center_crop", "subject_track", "blur_fill", "bars", "square_box", "two_speaker", "filler_split", "as_is")
+AUDIO_MODES = ("original", "song_replace", "music_bed", "mute")
 
 
 def unsupported(edl):
     out = list(edl.get("unsupported") or [])
     lid = (edl.get("layout") or {}).get("id")
-    if lid not in ("facecam_screen", "segments") + WHOLE_LAYOUTS: out.append(f"layout {lid}: not drawn by the repo renderer")
+    if lid not in ("facecam_screen", "segments") + WHOLE_LAYOUTS + CARD_LAYOUTS: out.append(f"layout {lid}: not drawn by the repo renderer")
     if lid == "segments":
         out += [f"layout segment {s.get('layout')}: not drawn by the repo renderer" for s in edl["layout"].get("segments") or []
                 if s.get("layout") not in ("facecam_screen",) + GEOMETRY_LAYOUTS]
