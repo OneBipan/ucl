@@ -159,7 +159,7 @@ def validate(card):
         miss = [x for x in songs if not _file_ok(x, card)]
         if miss:
             urls = r.get("asset_urls") or {}
-            if all(m in urls for m in miss if m): warns.append(f"audio song file(s) {miss} not here yet; the queue downloads them from asset_urls")
+            if all(m and m in urls for m in miss): warns.append(f"audio song file(s) {miss} not here yet; the queue downloads them from asset_urls")
             else: errs.append(f"audio.mode {am} needs audio.song_file / song_files that exist (missing: {miss})")
     lg = _g(r, "brand", "logo") or {}
     if lg and lg.get("file") and not _file_ok(lg["file"], card): errs.append(f"brand.logo.file {lg['file']} not found")

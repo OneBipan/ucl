@@ -1,7 +1,7 @@
 """Clip verdict, owner rule 2026-12-27 23:21 NPT: the owner picks the final clips; the checker never loops.
 
   hard_fail (the clip is not shown) ONLY for:
-    broken_file       not decodable, no video stream, or the whole clip is one frozen picture
+    broken_file       not decodable, no video stream, picture ending > 0.3 s before the audio, or the whole clip is one frozen picture
     black             >= 40 % of the clip near-black (mean luma < 0.06)
     silent            no audio stream, or max volume < -50 dB (unless the card's audio mode is mute_for_in_app_sound)
     wrong_size        not 1080 x 1920
@@ -28,12 +28,12 @@ def _num(x, d=0.0):
 
 
 def probe(mp4):
-    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,width,height,nb_frames:format=duration", "-of", "json", mp4],
+    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,width,height,nb_frames,duration:format=duration", "-of", "json", mp4],
                        capture_output=True, text=True)
     if r.returncode: return None
     j = json.loads(r.stdout); v = next((s for s in j.get("streams", []) if s.get("codec_type") == "video"), None)
     return {"w": int((v or {}).get("width") or 0), "h": int((v or {}).get("height") or 0), "dur": _num((j.get("format") or {}).get("duration")),
-            "video": v is not None, "audio": any(s.get("codec_type") == "audio" for s in j.get("streams", []))}
+            "vdur": _num((v or {}).get("duration")), "video": v is not None, "audio": any(s.get("codec_type") == "audio" for s in j.get("streams", []))}
 
 
 def frames(mp4, fps=2.0, w=180):
@@ -106,6 +106,8 @@ def check(mp4, card=None, edl=None):
     if not pr or not pr["video"] or pr["dur"] <= 0.2:
         fail("broken_file", "not decodable / no video stream"); return {"clip": os.path.basename(mp4), "hard_fail": hard, "rank_score": 0.0, "notes": notes, "metrics": M, "qa_version": QA_VERSION}
     M.update(size=[pr["w"], pr["h"]], duration=round(pr["dur"], 3), has_audio=pr["audio"])
+    if pr.get("vdur") and pr["dur"] - pr["vdur"] > 0.3:
+        fail("broken_file", f"video stream {pr['vdur']:.2f} s but the clip runs {pr['dur']:.2f} s (picture ends early)")
     if (pr["w"], pr["h"]) != (W, H): fail("wrong_size", f"{pr['w']}x{pr['h']} != {W}x{H}")
     from .card import length_window
     lo, hi = length_window(card) if card else (1, 600)

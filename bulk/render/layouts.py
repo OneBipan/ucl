@@ -313,7 +313,7 @@ def blur_fill(inp, out, L, fps, W=OUT_W, H=OUT_H):
     y = L.get("fg_y"); y = (H - fh) // 2 if y is None else int(y)
     bw, bh = W // 4, H // 4
     return [f"[{inp}]fps={fps},split[{out}a][{out}b]",
-            f"[{out}a]scale={bw}:{bh}:force_original_aspect_ratio=increase:flags=bilinear,crop={bw}:{bh},gblur=sigma=6,scale={W}:{H}:flags=bilinear,eq=brightness=-0.10:saturation=0.85[{out}bg]",
+            f"[{out}a]scale={bw}:{bh}:force_original_aspect_ratio=increase:flags=bilinear,crop={bw}:{bh},gblur=sigma=12,scale={W}:{H}:flags=bilinear,eq=brightness=-0.13:saturation=0.85[{out}bg]",
             f"[{out}b]scale={fw}:{fh}:flags=lanczos{_sharp(L, s)}[{out}fg]",
             f"[{out}bg][{out}fg]overlay=x=({W}-{fw})/2:y={y},setsar=1[{out}]"]
 

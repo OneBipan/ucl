@@ -57,7 +57,9 @@ def video_graph(edl, I, ass_path=None, ems=()):
         n = _len(c); sp = c.get("src") or src
         if c.get("freeze"):
             i = I.span(sp, float(c["in"]), n, still=True); nf = max(1, int(round(n * fps)))
-            f.append(f"[{i}:v]trim=end_frame=1,setpts=PTS-STARTPTS{norm},loop=loop={nf - 1}:size=1:start=0,setpts=N/({fps}*TB)[v{k}]")
+            # loop first, then size: fps= on a lone frame emits nothing (O03 2026-12-28: the 1.5 s freeze vanished, video 1.5 s short)
+            nz = norm.replace(f",fps={fps}", "")
+            f.append(f"[{i}:v]trim=end_frame=1,setpts=PTS-STARTPTS,loop=loop={nf - 1}:size=1:start=0,setpts=N/({fps}*TB){nz}[v{k}]")
         else:
             i = I.span(sp, float(c["in"]), n); f.append(f"[{i}:v]setpts=PTS-STARTPTS{norm}[v{k}]")
     lc, ps = V.get("crop"), V.get("prescale")

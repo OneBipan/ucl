@@ -1,1 +1,5 @@
 __pycache__/
+
+# campaign assets (songs, logos, filler clips): fetched by the queue from card asset_urls, not committed
+assets/*
+!assets/README.md

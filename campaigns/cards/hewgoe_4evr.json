@@ -9,7 +9,7 @@
  "source": {"kind": "search", "items": [], "filter": {"must": ["GTA 6"], "not": ["GTA 5"]}},
  "finder": ["visual_scenic", "beats"],
  "length": {"min_s": 10, "max_s": 30, "follow": "song"},
- "frame": {"layout": "center_crop", "fallback": "blur_fill"},
+ "frame": {"layout": "center_crop", "fallback": "center_crop", "_why_fallback": "streamer footage: a whole-frame layout would show the facecam (right) and minimap (bottom left) the finder reported; game subtitles cut by the crop are acceptable under a song"},
  "text": {
   "hook": {"on": true, "required": true, "style": "white_box", "position": "auto",
            "examples": ["GTA 6 radio needs this song", "Imagine driving through Vice City to this song", "This song in GTA 6 hits different"]},

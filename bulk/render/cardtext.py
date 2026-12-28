@@ -12,9 +12,11 @@ from .. import caption_styles as CS
 FONT_ID = "montserrat_black"
 
 
-def _font(fid):
+def _font(fid, M=None):
     fi = CS.font_info(fid) or {}
-    path = CS.font_file(CS._g(), fi) if fi else None
+    G = CS._G_OVERRIDE[-1] if CS._G_OVERRIDE else M     # standalone call (tests, tools): use the metrics helper we were given
+    if G is None: G = CS._g()
+    path = CS.font_file(G, fi) if fi else None
     return fi.get("ass_family", "Montserrat"), path
 
 
@@ -31,12 +33,14 @@ def _wrap(words, M, path, size, maxw):
 
 def lyrics(g, M, W=1080):
     P = CS.PALETTE; out = []
-    fam, path = _font(g.get("font") or FONT_ID)
+    fam, path = _font(g.get("font") or FONT_ID, M)
     size0 = int(g.get("size") or 72); ratio = CS._metric_ratio(path) if path else 1.2
     hl = P.get((g.get("colours") or {}).get("highlight", "yellow"), P["yellow"]); base = P.get((g.get("colours") or {}).get("text", "white"), P["white"])
     yc = int(g.get("yc") or 1180); maxw = int(g.get("max_width_px") or 940)
-    for ln in g.get("lines") or []:
+    lines = sorted(g.get("lines") or [], key=lambda x: float(x["s"]))
+    for k, ln in enumerate(lines):
         s, e = float(ln["s"]), float(ln["e"])
+        if k + 1 < len(lines): e = min(e, float(lines[k + 1]["s"]) - 0.04)     # one lyric line on screen at a time
         if e - s < 0.15: continue
         ws = ln.get("words") or []
         toks = [w["w"] for w in ws] if ws else ln["text"].split()

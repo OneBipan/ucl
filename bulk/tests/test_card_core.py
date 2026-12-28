@@ -108,6 +108,9 @@ class Geometry(unittest.TestCase):
             self.assertTrue(win[0] + win[2] <= cam[0] or win[0] >= cam[0] + cam[2] or win[1] + win[3] <= cam[1] or win[1] >= cam[1] + cam[3], (cam, win))
             self.assertAlmostEqual(c2[2] / float(c2[3]), 1080 / float(seam), delta=0.02)
             self.assertTrue(cam[0] <= c2[0] and c2[0] + c2[2] <= cam[0] + cam[2] + 2, (cam, c2))   # cam crop inside the cam box
+            self.assertAlmostEqual(win[2] / float(win[3]), 1080 / float(1920 - seam), delta=0.01)       # lower panel never stretched
+        _, _, win, _ = CE.facecam_geometry([1340, 432, 578, 648], 1920, 1080, text_cx=960)
+        self.assertEqual(win[0] + win[2], 1340)                       # as near the subtitles' centre as the cam allows (minimap out)
 
     def test_speaker_panels_aspect(self):
         for p in CE.speaker_panels([(400, 400, 160), (1500, 420, 150)], 1920, 1080):
@@ -120,6 +123,26 @@ class Geometry(unittest.TestCase):
     def test_pick_y_avoids_faces_and_ui(self):
         y, rep = CE.pick_y([400, 1300], 120, [(0.0, [300, 300, 400, 300])], 0, 5)
         self.assertEqual(y, 1300); y, _ = CE.pick_y([60, 900], 120, [], 0, 5); self.assertEqual(y, 900)
+
+    def test_pick_y_blocked_prefers_face_over_text(self):
+        # L07 2026-12-28: captions fell back onto the hook box; text on text is worse than text over a face
+        y, rep = CE.pick_y([960, 1440], 120, [(0.0, [300, 1380, 400, 200])], 0, 5, taken=[[60, 900, 960, 120]])
+        self.assertEqual(y, 1440); self.assertIn("face", rep["fallback"])
+
+    def test_as_is_hook_dropped_over_burned_text(self):
+        from unittest import mock
+        card = C.resolve(base(frame={"layout": "as_is"}, text={"hook": {"on": True}}))
+        L = {"id": "as_is", "src_w": 1080, "src_h": 1920}
+        job = {"spans": [{"src": "x.mp4", "in": 0, "out": 5}], "hook": "a hook", "index": 0}
+        with mock.patch.object(CE.MD, "burned_text", return_value=[{"t": 1, "box": [200, 800, 600, 90], "text": "BIG TITLE"}, {"t": 1, "box": [10, 10, 80, 14], "text": "small chat"}]):
+            bx = CE.burned_boxes(L, job)
+        self.assertEqual(bx, [[200, 800, 600, 90]])                   # small text ignored
+
+    def test_freeze_span_loops_before_fps(self):
+        e = edl_for("original"); e["duration"] = 5.5
+        e["video"]["spans"] = [{"src": "a.mp4", "in": 0, "out": 4, "at": 0}, {"src": "a.mp4", "in": 4, "out": 5.5, "at": 4, "freeze": True}]
+        I = GR.Inputs(); f, _ = GR.video_graph(e, I); fz = next(x for x in f if "loop=loop=" in x)
+        self.assertNotIn("fps=", fz); self.assertLess(fz.index("loop="), fz.index("scale="))
 
 
 def edl_for(mode, song=None, logos=(), lyrics=None):
@@ -158,6 +181,8 @@ class Lyrics(unittest.TestCase):
                                                   {"s": 3.0, "e": 4.0, "text": "no word timings here"}]}
         ev = CT.lyrics(g, M)
         self.assertEqual(len(ev), 2); self.assertIn("\\kf40", ev[0]); self.assertIn("\\k10", ev[0]); self.assertIn("\\kf", ev[1])
+        ev2 = CT.lyrics({"lines": [{"s": 0, "e": 2.0, "text": "a b"}, {"s": 1.5, "e": 3, "text": "c d"}]}, M)
+        self.assertIn("0:00:01.46", ev2[0].split(",")[2])               # one line on screen at a time
 
 
 class PostCaption(unittest.TestCase):
@@ -182,6 +207,16 @@ class MusicEdit(unittest.TestCase):
         b = ME.shot_bounds(bt, 13.5, 4, 0.9, 3.2)
         self.assertEqual(b[0], 0.0); self.assertEqual(b[-1], 13.5)
         L = [y - x for x, y in zip(b, b[1:])]; self.assertTrue(all(0.5 <= x <= 3.21 for x in L), (b, L)); self.assertIn(6.0, b)
+
+    def test_edits_of_one_run_never_reuse_a_shot(self):
+        from unittest import mock
+        pool = [{"src": f"s{i}.mp4", "start": 0.0, "end": 20.0, "score": 0.5} for i in range(3)]
+        prof = [{"t": t / 2, "motion": 0.05, "bright": 0.4, "detail": 0.06} for t in range(40)]
+        with mock.patch.object(ME, "_windows", lambda p: [(x, prof) for x in p]):
+            avoid = {}; a = ME.fill(pool, [2.0] * 5, 0, avoid); b = ME.fill(pool, [2.0] * 5, 1, avoid)
+        for x in a:
+            for y in b:
+                if x["src"] == y["src"]: self.assertTrue(x["out"] <= y["in"] or y["out"] <= x["in"], (x, y))
 
     def test_snap_edges(self):
         ws = [{"w": "a", "s": 0.0, "e": 0.4}, {"w": "b.", "s": 0.5, "e": 1.0}, {"w": "c", "s": 2.0, "e": 2.3}, {"w": "d", "s": 2.4, "e": 2.9}, {"w": "e", "s": 12.0, "e": 12.5}]

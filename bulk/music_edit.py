@@ -52,9 +52,15 @@ def _score(prof, a, b):
     return min(1.0, mo / 0.05) * 0.6 + min(1.0, de / 0.06) * 0.3 + min(1.0, br / 0.3) * 0.1
 
 
-def fill(pool, lens, index=0):
-    """shot lengths -> spans [{src, in, out, score}] from the pool's best unused windows (round-robin start by index)."""
-    W = _windows(pool); used = {i: [] for i in range(len(W))}; spans = []
+def fill(pool, lens, index=0, avoid=None):
+    """shot lengths -> spans [{src, in, out, score}] from the pool's best unused windows (round-robin start by index).
+    avoid {src: [(in, out)]}: windows earlier edits of the same run took (no shot is reused across edits while the pool
+    has fresh footage); the spans chosen here are added to it."""
+    W = _windows(pool); spans = []
+    used = {i: [tuple(u) for u in (avoid or {}).get(W[i][0]["src"], []) if float(W[i][0]["start"]) - 1 <= u[0] <= float(W[i][0]["end"]) + 1] for i in range(len(W))}
+    if avoid is not None:                                     # the pool must still hold every shot; else forget the old edits
+        free = sum(max(0.0, float(p["end"]) - float(p["start"]) - sum(u1 - u0 for u0, u1 in used[i])) for i, (p, _) in enumerate(W))
+        if free < sum(lens) * 1.5: used = {i: [] for i in range(len(W))}
     order = list(range(len(W))); order = order[index % max(1, len(order)):] + order[:index % max(1, len(order))]
     for k, L in enumerate(lens):
         best = None
@@ -69,11 +75,12 @@ def fill(pool, lens, index=0):
             if best and best[0] > 0.55: break                 # good enough in this span: keep the variety of the round-robin
         if best is None: raise ValueError(f"footage pool too short for shot {k} ({L:.2f} s)")
         s, j, t = best; used[j].append((t - 0.5, t + L + 0.5))
+        if avoid is not None: avoid.setdefault(W[j][0]["src"], []).append((t - 0.5, t + L + 0.5))
         spans.append({"src": W[j][0]["src"], "in": round(t, 3), "out": round(t + L, 3), "score": round(s, 3)})
     return spans
 
 
-def build_job(card, pool, hook, index=0, clip=None):
+def build_job(card, pool, hook, index=0, clip=None, avoid=None):
     A = card.get("audio") or {}; E = (card.get("edit") or {}).get("beat_cuts") or {}
     from .card import resolve_path
     files = A.get("song_files") or [A.get("song_file")]
@@ -84,6 +91,6 @@ def build_job(card, pool, hook, index=0, clip=None):
     bt = MD.beats(song, off, D)
     bounds = shot_bounds(bt, D, int(E.get("beats_per_shot") or 4), float(E.get("min_shot_s") or 0.9), float(E.get("max_shot_s") or 3.2)) if E.get("on", True) else [0.0, D]
     lens = [round(b - a, 3) for a, b in zip(bounds, bounds[1:])]
-    spans = fill(pool, lens, index)
+    spans = fill(pool, lens, index, avoid)
     return {"clip": clip or f"{card['slug']}_edit{index}.mp4", "spans": spans, "hook": hook, "index": index, "song_offset": off, "song_file": song,
             "beats": {"tempo": bt["tempo"], "cuts": bounds, "drop": bt["drop"]}, "audio_mode": "song_replace"}

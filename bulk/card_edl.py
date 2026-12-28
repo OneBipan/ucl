@@ -36,10 +36,13 @@ def _g(d, *ks, default=None):
 
 
 # ------------------------------------------------------------------ layout geometry
-def facecam_geometry(cam, sw, sh, share=0.36, face=None):
+def facecam_geometry(cam, sw, sh, share=0.36, face=None, text_cx=None, max_rows=None):
     """cam box [x, y, w, h] (source px) -> (seam, cam crop at the panel aspect, window [x, y, w, h] outside the cam box at
     native scale). The cam crop keeps its centre and is cut (never widened past the box) to W : seam; the window is the
-    canvas-width slice (W source px when the source is wide enough) beside the cam, as tall as the lower panel needs."""
+    canvas-width slice (W source px when the source is wide enough) beside the cam, as tall as the lower panel needs (narrower
+    when the source is not that tall: the panel is never stretched), centred as near the frame centre (or text_cx, the
+    burned subtitles' centre) as the cam columns allow (2026-12-28: the window sat in the middle of the free side and cut
+    the game subtitles + kept the minimap)."""
     x, y, w, h = cam; seam = _even(min(H * 0.5, max(H * 0.2, H * share)))
     asp = W / float(seam)                                     # panel aspect (w / h)
     if w / float(h) > asp: nw, nh = _even(h * asp), _even(h)
@@ -48,15 +51,18 @@ def facecam_geometry(cam, sw, sh, share=0.36, face=None):
     if face: cx, cy = face[0], face[1] + nh * 0.08                 # face centre slightly above the panel centre (headroom)
     cam2 = [_even(max(x, min(x + w - nw, cx - nw / 2))), _even(max(y, min(y + h - nh, cy - nh / 2))), nw, nh]
     ph = H - seam; s = max(1.0, W / float(sw))                # scale up only when the source is narrower than the canvas
-    ww = _even(min(sw, W / s)); wh = _even(min(sh, ph / (W / float(ww))))
-    left_room, right_room = x, sw - (x + w)
-    if right_room >= ww: wx = x + w + (right_room - ww) / 2.0 if left_room < ww else (sw - ww) / 2.0
-    elif left_room >= ww: wx = (left_room - ww) / 2.0
-    else: wx = 0 if right_room < left_room else sw - ww      # cam spans the middle: take the side with more room
-    if left_room >= ww and right_room >= ww: wx = (sw - ww) / 2.0
+    rows = int(min(sh, max_rows)) if max_rows else sh          # max_rows: window rows above the burned subtitles (top-anchored)
+    ww = _even(min(sw, W / s)); wh = _even(min(rows, ph / (W / float(ww))))
+    if wh < ph / (W / float(ww)) - 2: ww = _even(wh * W / float(ph))   # source too short for the panel: narrow the window (never stretch)
+    tx = float(text_cx) if text_cx is not None else sw / 2.0  # window centred on the action / the burned subtitles, cam columns kept out
+    sides = [(0.0, x - ww)] if x >= ww else []
+    if sw - (x + w) >= ww: sides.append((x + w, sw - ww))
+    if sides:
+        wx = min((max(a, min(b, tx - ww / 2.0)) for a, b in sides), key=lambda v: abs(v + ww / 2.0 - tx))
+    else: wx = 0 if (sw - (x + w)) < x else sw - ww          # cam spans the middle: take the side with more room
     if not (wx + ww <= x or wx >= x + w):                    # window overlaps the cam columns: keep the rows clear instead
         wy = 0 if y > sh / 2 else sh - wh
-    else: wy = (sh - wh) / 2.0
+    else: wy = (sh - wh) / 2.0 if not max_rows else 0.0
     win = [_even(max(0, min(sw - ww, wx))), _even(max(0, min(sh - wh, wy))), ww, wh]
     overlap = not (win[0] + win[2] <= x or win[0] >= x + w or win[1] + win[3] <= y or win[1] >= y + h)
     return seam, cam2, win, overlap
@@ -86,7 +92,27 @@ def _crop_map(L, sw, sh):
     if lid in ("blur_fill", "bars"):
         s = min(W / float(sw), H / float(sh)); fh = sh * s; y0 = (H - fh) / 2 if L.get("fg_y") is None else L["fg_y"]
         return lambda b: [b[0] * s, y0 + b[1] * s, b[2] * s, b[3] * s]
+    if lid == "as_is":
+        s = min(W / float(sw), H / float(sh)); x0, y0 = (W - sw * s) / 2, (H - sh * s) / 2
+        return lambda b: [x0 + b[0] * s, y0 + b[1] * s, b[2] * s, b[3] * s]
     return None
+
+
+BURNED_MIN_H = 40          # output px: burned titles / captions are big; HUD numbers, chat and page text are smaller
+
+
+def burned_boxes(L, job):
+    """Big burned-in text of the source (its own title, captions, subtitles) in output px, for the layouts that show it
+    (whole-frame crops / fits). -> [[x, y, w, h]] (one box per OCR line, all sampled times); [] when none / no OCR."""
+    m = _crop_map(L, int(L["src_w"]), int(L["src_h"]))
+    if not m: return []
+    sp0 = job["spans"][0]; a, b = float(sp0["in"]), float(sp0["out"])
+    out = []
+    for x in MD.burned_text(sp0["src"], a, b, n=4, band=(0.0, 1.0)) or []:
+        bx = [int(v) for v in m(x["box"])]
+        if bx[3] < BURNED_MIN_H or bx[0] + bx[2] < 0 or bx[0] > W: continue
+        out.append(bx)
+    return out
 
 
 def build_layout(card, job, notes):
@@ -100,7 +126,21 @@ def build_layout(card, job, notes):
     if want == "facecam_screen":
         cam = fr.get("cam_box") or MD.cam_box(src, a, b, sw, sh)
         if cam:
-            seam, cam2, win, ov = facecam_geometry(cam[:4], sw, sh, float(fr.get("cam_share") or 0.36), cam[4:6] if len(cam) >= 6 else None)
+            tcx, bt = None, []
+            if "subtitles" in ((card.get("text") or {}).get("no_text_over") or ["subtitles"]):
+                try:
+                    bt = MD.burned_text(src, a, b, n=6) or []
+                    if bt: w0 = max(bt, key=lambda t: t["box"][2]); tcx = w0["box"][0] + w0["box"][2] / 2.0
+                except Exception as ex: notes.append(f"burned-text check skipped: {type(ex).__name__}")
+            geo = lambda mr=None: facecam_geometry(cam[:4], sw, sh, float(fr.get("cam_share") or 0.36), cam[4:6] if len(cam) >= 6 else None, text_cx=tcx, max_rows=mr)
+            seam, cam2, win, ov = geo()
+            cut = [t for t in bt if (t["box"][0] < win[0] - 4 or t["box"][0] + t["box"][2] > win[0] + win[2] + 4) and t["box"][1] < win[1] + win[3]]
+            if len({t["t"] for t in cut}) >= 2:                  # subtitles wider than the window: keep the window above them
+                top = min(t["box"][1] for t in cut) - 10            # (the clip's own captions carry the words)
+                if top >= sh * 0.6:
+                    seam, cam2, win, ov = geo(top)
+                    notes.append(f"facecam_screen: burned subtitles wider than the window beside the cam (e.g. {cut[0]['text']!r}): window rows 0-{top} only, subtitles left out")
+                else: notes.append(f"facecam_screen: {len(cut)} burned text line(s) cut at the window edge (e.g. {cut[0]['text']!r})")
             L = dict(base, id="card_facecam", seam=seam, cam_rect=cam2, window_rect=win, cam_box=cam, source="card cam_box" if fr.get("cam_box") else "YuNet stable face")
             if ov: notes.append("facecam_screen: the cam box sits where no window can avoid it; window rows moved away from it")
         else: notes.append(f"facecam_screen: no stable cam face found -> fallback {fallback}"); want = fallback
@@ -180,7 +220,7 @@ def bands(L):
         tb = (max(SAFE_TOP, top[1]) + top[1] + top[3]) / 2 if top[3] > 160 else 380
         bb = (bot[1] + min(H - SAFE_BOTTOM, bot[1] + bot[3])) / 2 if bot[3] > 200 else 1360
         return {"hook": [int(tb), 380, 1360], "captions": [int(bb), 1360, 1250], "lyrics": [int(bb), 1300], "top_bar": top, "bottom_bar": bot}
-    if lid == "two_speaker": return {"hook": [250, 960, 1440], "captions": [960, 1440, 1300], "lyrics": [960, 1440]}
+    if lid == "two_speaker": return {"hook": [250, 960, 1440], "captions": [960, 1440, 1300, 1490], "lyrics": [960, 1440, 1490]}
     if lid == "filler_split":
         th = _even(H * (1 - float(L.get("share", 0.4))))
         return {"hook": [300, th], "captions": [th, 1300], "lyrics": [th]}
@@ -195,10 +235,17 @@ def pick_y(cands, h, faces, t0, t1, taken=(), x0=60, w=W - 120):
         box = [x0, int(y - h / 2), w, int(h)]
         if box[1] < SAFE_TOP - 20 or box[1] + box[3] > H - SAFE_BOTTOM + 60: tried.append((y, "ui_zone")); continue
         hit = [f for t, f in faces if t0 - 0.5 <= t <= t1 + 0.5 and _overlaps(box, f)]
-        if hit: tried.append((y, f"face x{len(hit)}")); continue
+        if hit:
+            ov = sum(max(0, min(box[1] + box[3], f[1] + f[3]) - max(box[1], f[1])) * max(0, min(box[0] + box[2], f[0] + f[2]) - max(box[0], f[0])) for f in hit)
+            tried.append((y, f"face x{len(hit)}", ov)) if not any(_overlaps(box, b, 8) for b in taken) else tried.append((y, "text"))
+            continue
         if any(_overlaps(box, b, 8) for b in taken): tried.append((y, "text")); continue
-        return int(y), {"y": int(y), "tried": tried}
-    return int(cands[0]), {"y": int(cands[0]), "tried": tried, "fallback": "first candidate (every band blocked)"}
+        return int(y), {"y": int(y), "tried": [list(t[:2]) for t in tried]}
+    fb = [t for t in tried if len(t) == 3]                      # every band blocked: a face under the text beats text on text;
+    if fb:                                                     # the band covering the least face area
+        y = min(fb, key=lambda t: t[2])[0]
+        return int(y), {"y": int(y), "tried": [list(t[:2]) for t in tried], "fallback": "over a face (no band clear of faces and text)"}
+    return int(cands[0]), {"y": int(cands[0]), "tried": [list(t[:2]) for t in tried], "fallback": "first candidate (every band blocked)"}
 
 
 # ------------------------------------------------------------------ main
@@ -232,6 +279,12 @@ def build(card, job, words=None):
     L, faces = build_layout(card, job, notes)
     B = bands(L); graphics, taken, place = [], [], {}
     tx = card.get("text") or {}
+    burned = []
+    if any((tx.get(k) or {}).get("on") for k in ("hook", "captions", "lyrics")) or tx.get("fixed_lines") or tx.get("cta"):
+        try: burned = burned_boxes(L, job)
+        except Exception as ex: notes.append(f"burned-text scan for text placement skipped: {type(ex).__name__}")
+    if burned:
+        taken.extend(burned); place["burned_text"] = burned[:8]
     # hook (existing title system: title_box in a title style)
     hk = tx.get("hook") or {}; hook = job.get("hook") or hk.get("text")
     if hk.get("on") and not hook and hk.get("examples"): hook = hk["examples"][int(job.get("index", 0)) % len(hk["examples"])]
@@ -243,10 +296,20 @@ def build(card, job, words=None):
         try: bh = CS.title_geometry(dict(g, yc=0), M, W)["box"][3]
         finally: CS._G_OVERRIDE.pop()
         cand = B["hook"] if hk.get("position") in (None, "auto", "bars") else {"top": [330], "upper_third": [520], "center": [960]}[hk["position"]]
-        y, rep = pick_y(cand, bh, faces, 0, t1, taken); g["yc"] = y; graphics.append(g); place["hook"] = rep
-        CS._G_OVERRIDE.append(M)
-        try: taken.append(CS.title_geometry(g, M, W)["box"])
-        finally: CS._G_OVERRIDE.pop()
+        req = bool(hk.get("required"))
+        if burned and L["id"] == "as_is" and not req:
+            cand = []; notes.append(f"hook dropped: as_is source carries its own burned-in title / captions ({len(burned)} big text lines); a second title on top reads as clutter")
+        elif burned: cand = list(cand) + [c for c in (260, 560, 760, 960, 1180, 1400) if c not in cand]
+        y, rep = pick_y(cand, bh, faces, 0, t1, taken) if cand else (None, {"dropped": "burned text"})
+        if burned and rep.get("fallback") and req: notes.append("hook required by the card but every band touches burned-in text / faces: kept at the first band")
+        elif burned and rep.get("fallback"):
+            notes.append("hook dropped: every band is blocked by the source's burned-in text / faces"); y = None; rep["dropped"] = "no clear band"
+        place["hook"] = rep
+        if y is not None:
+            g["yc"] = y; graphics.append(g)
+            CS._G_OVERRIDE.append(M)
+            try: taken.append(CS.title_geometry(g, M, W)["box"])
+            finally: CS._G_OVERRIDE.pop()
     elif hk.get("on"): notes.append("hook on but no hook text (moment.hook / card text.hook.text / examples): none drawn")
     # fixed lines + CTA (text_item, own title style)
     pos = {"top": [300], "upper_third": [520, 600], "center": [960], "lower_third": [1300, 1380], "bottom": [1450, 1400]}

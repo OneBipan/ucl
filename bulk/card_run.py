@@ -54,12 +54,16 @@ def snap(a, b, words, lo, hi, reach=1.5, gap=0.25):
 def moment_job(card, m, sources, k, fetch=False, workdir=None):
     """finder moment -> job (one span), inside the card's length window, edges on word gaps when speech is known."""
     sid = m.get("source_id"); src = sources.get(sid)
+    if src:                                                    # a local section that does not hold this moment is no source for it
+        o = float(src.get("offset") or 0); d = MD.probe(src["path"])["dur"]
+        if float(m["end_s"]) <= o or float(m["start_s"]) >= o + d: src = None
     if not src and fetch and m.get("url"):
         lo, hi = C.length_window(card); pad = 4.0
         a0 = max(0.0, float(m["start_s"]) - pad); n = float(m["end_s"]) - float(m["start_s"]) + 2 * pad
-        p = os.path.join(workdir or tempfile.mkdtemp(), f"{sid}_{int(a0)}.mp4")
+        p = os.path.join(workdir or tempfile.mkdtemp(), "_sources", f"{str(sid).replace(':', '_')}_{int(a0)}.mp4")
         from . import fetch as FE
-        FE.section(m["url"], a0, n, p); src = {"path": p, "offset": a0}; sources[sid] = src
+        if not os.path.exists(p): FE.section(m["url"], a0, n, p)
+        src = {"path": p, "offset": a0}                       # per moment: never cached under the source id (moments of one VOD differ)
     if not src: raise ValueError(f"no source file for {sid!r} (use --source {sid}=PATH or --fetch with a moment url)")
     off = float(src.get("offset") or 0); dur = MD.probe(src["path"])["dur"]
     a, b = float(m["start_s"]) - off, float(m["end_s"]) - off; pk = float(m.get("peak_s", (m["start_s"] + m["end_s"]) / 2)) - off
@@ -150,8 +154,10 @@ def main(a):
             if s: pool.append({"src": s["path"], "start": max(0.0, float(m["start_s"]) - s["offset"]), "end": float(m["end_s"]) - s["offset"], "score": m.get("score")})
         if not pool: print(json.dumps({"card": card["slug"], "error": "music_edit: no footage pool (moments without local sources; use --source or --fetch)"})); return 1
         hooks = [m.get("hook") for m in ms if m.get("hook")] or (card["text"]["hook"].get("examples") or [card["text"]["hook"].get("text")])
-        for k in ([int(only)] if only is not None else range(mx)):
-            jobs.append(ME.build_job(card, pool, hooks[k % len(hooks)] if hooks else None, index=k, clip=f"{card['slug']}_{k}.mp4"))
+        avoid = {}                                            # edits of one run never reuse a shot (--only K replays edits 0..K-1)
+        for k in range(int(only) + 1 if only is not None else mx):
+            j = ME.build_job(card, pool, hooks[k % len(hooks)] if hooks else None, index=k, clip=f"{card['slug']}_{k}.mp4", avoid=avoid)
+            if only is None or k == int(only): jobs.append(j)
     else:
         for k, m in enumerate(ms[:mx] if only is None else [ms[int(only)]]):
             kk = k if only is None else int(only)
