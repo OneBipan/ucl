@@ -79,7 +79,7 @@ class SocialPost(_LocalMedia):
     def _src(self):
         m = self.meta(); out = self.cache(f"{self.platform}_{m['id']}.mp4")
         if not os.path.exists(out):
-            run(["yt-dlp", "-q", "--no-progress", "-f", "b[height<=720]/bv*[height<=720]+ba/b", "--merge-output-format", "mp4", "-o", out, self.url], timeout=600)
+            run(["yt-dlp", "-q", "--no-progress", *ytdl.cli_args(), "-f", "b[height<=720]/bv*[height<=720]+ba/b", "--merge-output-format", "mp4", "-o", out, self.url], timeout=600)
         return out
 
 
@@ -115,8 +115,21 @@ class DriveSource(_LocalMedia):
         if not m: raise Unsupported("not a Drive file url")
         return m.group(1)
 
+    def _title(self):
+        """File name from the public view page's <title> ("NAME - Google Drive"); cached next to the download."""
+        fid = self._id(); nf = self.cache(f"drive_{fid}.name")
+        if os.path.exists(nf): return open(nf, encoding="utf-8").read().strip()
+        try:
+            req = urllib.request.Request(f"https://drive.google.com/file/d/{fid}/view", headers={"User-Agent": "Mozilla/5.0"})
+            html = urllib.request.urlopen(req, timeout=20).read(400000).decode("utf-8", "replace")
+            m = re.search(r"<title>(.*?) - Google Drive</title>", html, re.S)
+            name = __import__("html").unescape(m.group(1)).strip() if m else fid
+        except Exception: name = fid
+        with open(nf, "w", encoding="utf-8") as f: f.write(name)
+        return name
+
     def _src(self):
-        fid = self._id(); hits = glob.glob(self.cache(f"drive_{fid}") + ".*")
+        fid = self._id(); hits = [h for h in glob.glob(self.cache(f"drive_{fid}") + ".*") if not h.endswith(".name")]
         if hits: return hits[0]
         import gdown
         tmp = self.cache(f"drive_{fid}.bin")

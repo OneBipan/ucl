@@ -11,7 +11,15 @@
    For a montage card (edit.beat_cuts.on or length.follow = song) a scenic span is a SOURCE of shots: it only needs
    max(3 s, 2 x min_shot_s), and is marked edges.role = montage_source.
 4. Quality bar (no quota): keep a moment when fused >= bar, and either >= 2 finders support it or one finder alone
-   scores >= solo_bar. Overlaps (IoU >= dedupe_iou or same peak) keep the stronger. Zero moments is a valid answer.
+   scores >= solo_bar. Speech is weak alone (weight 0.6) and gets two ways through: (a) the audience agrees: the line is
+   followed by a chat burst / chat laugh density / laughter tag (speech_agree >= agree_min) and its own score >=
+   speech_agree_bar; (b) a strong reaction phrase said loud: cue weight >= strong_cue, >= strong_loud_db over the local
+   median, own score >= speech_solo_bar (a higher bar). Either sets fused to max(fused, score x speech_pass_w).
+   Overlaps (IoU >= dedupe_iou or same peak) keep the stronger. Zero moments is a valid answer.
+5. Topics: each moment's words (speech in the clip, chat in the clip) are checked against TOPICS (gambling, drugs,
+   alcohol, sexual); hits go in `flags`. When the card bans that topic (rules.banned_topics, source.niches_banned,
+   rules.no_gambling, or a banned brand logo such as stake / rainbet named in the clip), the moment is dropped with
+   reason "card bans <topic>" and stays visible in moments_dropped.json with its flags.
 Output rows follow campaigns/CARD_SCHEMA (moments.json): source_id, start_s, end_s, peak_s, score, signals, why (+ kind,
 finders, rank, edges, text when there are words)."""
 import re
@@ -19,8 +27,18 @@ import re
 import numpy as np
 
 DEFAULT_WEIGHTS = {"chat_heat": 1.0, "audio_tags": 0.9, "speech": 0.6, "replay_heat": 0.9, "visual_scenic": 1.0, "whole_file": 1.0}
-DEFAULT = {"join_s": 12.0, "snap_s": 5.0, "lead_min_s": 6.0, "bar": 0.5, "solo_bar": 0.72, "dedupe_iou": 0.35, "pause_s": 0.5,
-           "precise": ("audio_tags", "speech"), "weights": DEFAULT_WEIGHTS}
+DEFAULT = {"join_s": 12.0, "snap_s": 5.0, "lead_min_s": 6.0, "bar": 0.5, "solo_bar": 0.72, "dedupe_iou": 0.35, "pause_s": 0.5, "pad_s": 0.3,
+           "precise": ("audio_tags", "speech"), "weights": DEFAULT_WEIGHTS,
+           "agree_min": 0.25, "speech_agree_bar": 0.6, "speech_solo_bar": 0.8, "strong_cue": 0.9, "strong_loud_db": 6.0, "speech_pass_w": 0.8,
+           "chat_topic_min_users": 3}
+TOPICS = {
+    "gambling": r"\b(casino|gambl\w*|gamble|roulette|blackjack|baccarat|slots?|poker|jackpot|parlays?|sportsbook|wager\w*|betting|bet365|"
+                r"stake(?:\.com|\.us)?|rainbet|roobet|shuffle\.com|bc\.?game|plinko|bonus buy|free spins|crash game|kalshi|polymarket)\b",
+    "drugs": r"\b(weed|cocaine|meth|mdma|xanax|percs|shrooms|edibles)\b",
+    "alcohol": r"\b(beer|vodka|tequila|whiskey|drunk|liquor|hennessy)\b",
+    "sexual": r"\b(onlyfans|nsfw|porn\w*|nudes?|sex|sexy|stripper|strip club)\b",
+}
+TOPICS_RX = {k: re.compile(v, re.I) for k, v in TOPICS.items()}
 LEN = {"min_s": 10.0, "max_s": 70.0, "fixed_s": None, "lead_in_s": 14.0, "reaction_s": 7.0}
 REACTION = {"chat_heat", "audio_tags", "speech", "replay_heat"}
 
@@ -55,9 +73,13 @@ def pauses(words, pause_s):
     return st, en
 
 
-def snap_start(t, starts, cuts, snap_s):
+def snap_start(t, starts, cuts, snap_s, pad_s=0.0):
+    """Move t EARLIER to the nearest sentence start / shot cut within snap_s. A sentence start gets pad_s of pre-roll
+    (word timestamps clip the first consonant); a shot cut gets none (pre-roll would flash the previous shot)."""
     opts = [x for x in list(starts) + list(cuts) if t - snap_s <= x <= t + 0.01]
-    return (max(opts), "sentence/cut") if opts else (t, "raw")
+    if not opts: return t, "raw"
+    x = max(opts)
+    return (x, "sentence/cut") if x in cuts else (x - pad_s, "sentence/cut")
 
 
 def snap_end(t, ends, cuts, snap_s):
@@ -81,7 +103,45 @@ def iou(a, b):
     return inter / uni if uni > 0 else 0.0
 
 
-def combine(cands, source_id, dur, card=None, words=None, cuts=None, cfg=None, bar_s=None, url=None):
+def card_bans(card):
+    """Topics the card bans (lower-case) + banned brand words (logos named in speech count as that brand's topic)."""
+    card = card or {}; r = card.get("rules") or {}; src = card.get("source") or {}
+    bans = {str(x).lower() for x in (r.get("banned_topics") or []) + (src.get("niches_banned") or [])}
+    if r.get("no_gambling"): bans.add("gambling")
+    bans = {("gambling" if any(w in b for w in ("gambl", "casino", "betting")) else "sexual" if any(w in b for w in ("sexual", "nsfw")) else
+             "drugs" if "drug" in b else "alcohol" if "alcohol" in b else b) for b in bans}
+    logos = [str(x).lower() for x in ((card.get("brand") or {}).get("ban_logos") or [])]
+    return bans, logos
+
+
+def topic_flags(text, chat_msgs, logos, min_users=3):
+    """-> {topic: 'speech: w1, w2' / 'chat: w x n users'} for the clip's words and chat."""
+    out = {}
+    for k, rx in TOPICS_RX.items():
+        hs = sorted({m.group(0).lower() for m in rx.finditer(text or "")})
+        if hs: out[k] = "speech: " + ", ".join(hs[:5])
+        users = {}
+        for _t, u, x in chat_msgs:
+            for m in rx.finditer(x or ""): users.setdefault(m.group(0).lower(), set()).add(u)
+        big = {w: len(v) for w, v in users.items() if len(v) >= min_users}
+        if big and k not in out: out[k] = "chat: " + ", ".join(f"{w} x{n} users" for w, n in sorted(big.items(), key=lambda kv: -kv[1])[:4])
+    for lg in logos:
+        if lg and re.search(r"\b" + re.escape(lg) + r"\b", text or "", re.I): out.setdefault("brand:" + lg, f"speech: {lg}")
+    return out
+
+
+def speech_pass(g2, c):
+    """Speech-only cluster: the audience agreed, or a strong phrase said loud (higher bar). -> (ok, how)."""
+    sp = [x for x in g2 if x["finder"] == "speech"]
+    if not sp: return False, None
+    x = max(sp, key=lambda x: x["score"]); sg = x["signals"]
+    if sg.get("speech_agree", 0) >= c["agree_min"] and x["score"] >= c["speech_agree_bar"]: return True, f"speech + {sg.get('speech_agree_src') or 'reaction'} agree"
+    if sg.get("speech_cue", 0) >= c["strong_cue"] and sg.get("speech_loud_db", 0) >= c["strong_loud_db"] and x["score"] >= c["speech_solo_bar"]:
+        return True, "strong reaction phrase, loud"
+    return False, None
+
+
+def combine(cands, source_id, dur, card=None, words=None, cuts=None, cfg=None, bar_s=None, url=None, chat=None):
     c = dict(DEFAULT, **(cfg or {})); W = dict(DEFAULT_WEIGHTS, **(c.get("weights") or {}))
     L = card_length(card); starts, ends = pauses(words, c["pause_s"]); cuts = cuts or []
     rows = []
@@ -93,12 +153,14 @@ def combine(cands, source_id, dur, card=None, words=None, cuts=None, cfg=None, b
             if k not in best or x["score"] > best[k]["score"]: best[k] = x
         g2 = list(best.values()); finders = sorted({x["finder"] for x in g2})
         fused = noisy_or([x["score"] * W.get(x["finder"], 0.7) for x in g2])
+        sp_ok, sp_how = speech_pass(g2, c)
+        if sp_ok: fused = max(fused, max(x["score"] for x in g2 if x["finder"] == "speech") * c["speech_pass_w"])
         prec = [x for x in g2 if x["finder"] in c["precise"]]
         anchor = max(prec or g2, key=lambda x: x["score"] * W.get(x["finder"], 0.7))
         peak = anchor["peak_s"]
         ev_end = max([x["end_s"] for x in g2 if x["finder"] != "replay_heat"] or [peak])
         s0 = peak - L["lead_in_s"]; e0 = max(peak + L["reaction_s"], min(ev_end, peak + L["reaction_s"] + 15))
-        s1, how_s = snap_start(s0, starts, cuts, c["snap_s"]); e1, how_e = snap_end(e0, ends, cuts, c["snap_s"])
+        s1, how_s = snap_start(s0, starts, cuts, c["snap_s"], c["pad_s"]); e1, how_e = snap_end(e0, ends, cuts, c["snap_s"])
         s2, e2 = fit_len(s1, e1, peak, L, c["lead_min_s"], dur)
         kinds = sorted({x["kind"] for x in g2})
         signals = {}
@@ -109,7 +171,7 @@ def combine(cands, source_id, dur, card=None, words=None, cuts=None, cfg=None, b
         text = " ".join(w["w"] for w in (words or []) if s2 <= w["s"] < e2)
         rows.append({"source_id": source_id, "start_s": round(s2, 2), "end_s": round(e2, 2), "peak_s": round(peak, 2), "score": round(fused, 3),
                      "signals": signals, "why": " | ".join(x["why"] for x in sorted(g2, key=lambda x: -x["score"]))[:600],
-                     "kind": "+".join(kinds), "finders": finders, "support": len(finders),
+                     "kind": "+".join(kinds), "finders": finders, "support": len(finders), **({"speech_pass": sp_how} if sp_ok else {}),
                      "edges": {"lead_in_s": round(peak - s2, 2), "reaction_s": round(e2 - peak, 2), "start": how_s, "end": how_e, "len_s": round(e2 - s2, 2)},
                      **({"text": text[:1200]} if words else {})})
     edit = ((card or {}).get("edit") or {}).get("beat_cuts") or {}
@@ -127,9 +189,17 @@ def combine(cands, source_id, dur, card=None, words=None, cuts=None, cfg=None, b
                      "signals": dict(x["signals"], **{f"score_{x['finder']}": x["score"]}), "why": x["why"], "kind": x["kind"], "finders": [x["finder"]], "support": 1,
                      "edges": {"len_s": round(e - s, 2), "start": "finder span", "end": "finder span", "short_for_card": not ok_len,
                                **({"role": "montage_source"} if montage and x["finder"] == "visual_scenic" else {})}})
+    bans, logos = card_bans(card); chat = chat or []
+    for r in rows:
+        txt = " ".join(w["w"] for w in (words or []) if r["start_s"] <= w["s"] < r["end_s"])
+        cm = [m for m in chat if r["start_s"] <= m[0] < r["end_s"] + 8]          # chat lags the clip by seconds
+        fl = topic_flags(txt, cm, logos, c["chat_topic_min_users"])
+        if fl: r["flags"] = fl
     keep = []
     for r in sorted(rows, key=lambda r: -r["score"]):
-        solo_ok = r["support"] >= 2 or r["score"] >= c["solo_bar"] or r["finders"][0] in ("visual_scenic", "whole_file")
+        solo_ok = r["support"] >= 2 or r["score"] >= c["solo_bar"] or r["finders"][0] in ("visual_scenic", "whole_file") or bool(r.get("speech_pass"))
+        banned = [k for k in (r.get("flags") or {}) if k in bans or k.startswith("brand:")]
+        if banned: r["dropped"] = "card bans " + ", ".join(banned) + " (" + "; ".join(r["flags"][k] for k in banned) + ")"; continue
         if r["score"] < c["bar"] or not solo_ok: r["dropped"] = "below quality bar"; continue
         if r["edges"].get("short_for_card"): r["dropped"] = "shorter than the card's min length"; continue
         if any(iou((r["start_s"], r["end_s"]), (k["start_s"], k["end_s"])) >= c["dedupe_iou"] or abs(r["peak_s"] - k["peak_s"]) < c["join_s"] for k in keep):

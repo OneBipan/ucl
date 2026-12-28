@@ -207,7 +207,7 @@ class TestFinders(unittest.TestCase):
         m = keep[0]; self.assertEqual(m["finders"], ["audio_tags", "chat_heat", "speech"])
         self.assertGreater(m["score"], 0.7); self.assertEqual(m["peak_s"], 303)                 # anchored on the audio (time-precise)
         self.assertGreaterEqual(m["peak_s"] - m["start_s"], 14); self.assertGreaterEqual(m["end_s"] - m["peak_s"], 7)
-        self.assertEqual(m["start_s"], 287.6)                                                      # moved earlier to a sentence start
+        self.assertEqual(m["start_s"], 287.3)                                      # moved earlier to a sentence start, 0.3 s pre-roll
         self.assertTrue(10 <= m["end_s"] - m["start_s"] <= 70)
         self.assertTrue(any(d["peak_s"] == 800 and d["dropped"] == "below quality bar" for d in drop))
         for k in ("source_id", "start_s", "end_s", "peak_s", "score", "signals", "why"): self.assertIn(k, m)
@@ -229,7 +229,61 @@ class TestFinders(unittest.TestCase):
         from bulk.finders.common import cand
         ctx = Context(None, tempfile.mkdtemp(), 0, 3600, files={"duration": 3600})
         ctx.prior = [cand("chat_heat", "x", 100, .5), cand("chat_heat", "x", 140, .5), cand("chat_heat", "x", 3590, .5)]
-        self.assertEqual(ctx._windows(30, 5), [(70, 170), (3560, 3600)])
+        self.assertEqual(ctx._windows(30, 5), [(70, 185), (3560, 3600)])                       # 1.5 x around after
+        ctx.prior = [cand("chat_heat", "x", 300, .5, 300, 330)]                                   # a burst that runs on: window follows its end
+        self.assertEqual(ctx._windows(30, 5), [(270, 375)])
+
+    def test_chat_laugh_density(self):
+        """A chat that keeps its volume but switches to laughing (many different people) is a chat_laugh candidate."""
+        from bulk.finders import chat_heat
+        rnd = random.Random(3); msgs = []
+        for t in range(900):
+            for _ in range(3): msgs.append((t + rnd.random(), f"u{rnd.randint(0, 300)}", rnd.choice(["hi", "ok", "chart?", "nice", "what", "true"])))
+        for k in range(14): msgs.append((600 + rnd.random() * 8, f"u{rnd.randint(0, 300)}", rnd.choice(["KEKW", "LMAOOO", "[emote:9:collectiblesGoldenKEKLEO]"])))
+        out = chat_heat.run(self.ctx(900.0, chat=lambda: sorted(msgs)), {"lag_s": 6})
+        lc = [x for x in out["candidates"] if x["signals"].get("chat_mode") == "laugh_density"]
+        self.assertTrue(any(585 <= x["peak_s"] <= 602 for x in lc), [(x["peak_s"], x["why"]) for x in out["candidates"]])
+        self.assertIn("chat_laugh", out["series"])
+
+    def test_speech_agreement_and_strong_phrase(self):
+        from bulk.finders.combine import combine
+        from bulk.finders.common import cand
+        L = {"length": {"min_s": 10, "max_s": 70, "lead_in_s": 14, "reaction_s": 7}}
+        agree = cand("speech", "punchline", 500, 0.7, 498, 500, speech_cue=0.4, speech_loud_db=3, speech_agree=0.4, speech_agree_src="chat_laugh")
+        alone = cand("speech", "punchline", 900, 0.7, 898, 900, speech_cue=0.4, speech_loud_db=3, speech_agree=0.0)
+        strong = cand("speech", "punchline", 1300, 0.85, 1298, 1300, speech_cue=1.4, speech_loud_db=9, speech_agree=0.0)
+        strong_quiet = cand("speech", "punchline", 1700, 0.85, 1698, 1700, speech_cue=1.4, speech_loud_db=2, speech_agree=0.0)
+        keep, drop = combine([agree, alone, strong, strong_quiet], "x", 3600, L)
+        self.assertEqual(sorted(k["peak_s"] for k in keep), [500, 1300])
+        self.assertEqual({k["peak_s"]: k["speech_pass"] for k in keep}[500], "speech + chat_laugh agree")
+        self.assertTrue(all(d["dropped"] == "below quality bar" for d in drop if d["peak_s"] in (900, 1700)))
+
+    def test_speech_finder_reads_agreement(self):
+        from bulk.finders import speech as SP
+        sr = 16000; x = (np.random.RandomState(1).randn(sr * 40) * 0.01).astype(np.float32)
+        words = [{"w": "show", "s": 20.0, "e": 20.3}, {"w": "some", "s": 20.3, "e": 20.6}, {"w": "cheeks?", "s": 20.6, "e": 21.0}]
+        ser = [0.0] * 41
+        for i in range(23, 30): ser[i] = 0.5                       # chat laughs 2-9 s after the line
+        p = self.wav(x); orig = SP.transcribe; SP.transcribe = lambda x_, sr_, c_, offset=0.0: [dict(w, s=w["s"] + offset, e=w["e"] + offset) for w in words]
+        try:
+            out = SP.run(self.ctx(40.0, audio=lambda: p, series={"chat_laugh": ser}), {"thr": 0.1})
+            out0 = SP.run(self.ctx(40.0, audio=lambda: p, series={}), {"thr": 0.1})
+        finally: SP.transcribe = orig
+        self.assertEqual(len(out["candidates"]), 1); self.assertGreaterEqual(out["candidates"][0]["signals"]["speech_agree"], 0.5)
+        self.assertEqual(out0["candidates"], [])                    # no cue, no reaction: not a candidate
+
+    def test_banned_topic_flag(self):
+        from bulk.finders.combine import combine
+        from bulk.finders.common import cand
+        cs = [cand("chat_heat", "chat_hype", 300, 0.8, 300, 310), cand("chat_heat", "chat_laugh", 900, 0.8, 900, 910)]
+        words = [{"w": "hit", "s": 295.0, "e": 295.3}, {"w": "roulette", "s": 295.3, "e": 296.0}, {"w": "again!", "s": 296.0, "e": 296.5}]
+        chat = [(905.0 + i, f"v{i}", "STAKE code pls") for i in range(4)]
+        keep, drop = combine(cs, "x", 3600, {}, words, chat=chat)
+        self.assertEqual(len(keep), 2); self.assertIn("gambling", keep[0]["flags"])            # flagged, kept: card bans nothing
+        keep, drop = combine(cs, "x", 3600, {"rules": {"banned_topics": ["Gambling"]}}, words, chat=chat)
+        self.assertEqual(keep, []); self.assertTrue(all(d["dropped"].startswith("card bans gambling") for d in drop))
+        keep, drop = combine(cs[:1], "x", 3600, {"brand": {"ban_logos": ["roulette"]}}, words)
+        self.assertEqual(keep, []); self.assertIn("brand:roulette", drop[0]["dropped"])
 
     def test_run_all_offline_with_files(self):
         from bulk.finders import Context, run_all, plan

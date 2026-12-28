@@ -1,6 +1,7 @@
 """CLI: python -m bulk.finders run --url URL --out DIR [--card card.json] [--finders a,b] [--range A B]
                                   [--audio wav] [--proxy mp4] [--chat json] [--heatmap json] [--song wav] [--sheet N]
      python -m bulk.finders list --url CHANNEL [--must "GTA 6"] [--not "GTA 5"] [--limit 20]
+     python -m bulk.finders recombine --out DIR [--card card.json] [--chat json] [--cfg json]   (re-rank a run offline: no fetch, no models)
      python -m bulk.finders caps
 
 run writes DIR/moments.json (CARD_SCHEMA list), DIR/moments_dropped.json, DIR/candidates.json, DIR/report.json
@@ -17,7 +18,7 @@ def contact_sheet(src, moments, out_dir, n=5, height=360, local_video=None, span
     rows, os_ = [], span_dir or os.path.join(out_dir, "spans"); os.makedirs(os_, exist_ok=True)
     for m in moments[:n]:
         a, b, p = m["start_s"], m["end_s"], m["peak_s"]
-        span = os.path.join(os_, f"r{m['rank']:02d}_{int(a)}_{int(b)}.mp4")
+        span = os.path.join(os_, f"r{m['rank']:02d}_{a:.1f}_{b:.1f}.mp4")
         if not os.path.exists(span):
             if local_video: subprocess.run(["ffmpeg", "-y", "-v", "error", "-ss", str(a), "-i", local_video, "-t", str(b - a), "-vf", f"scale=-2:{height}", "-an", span], check=True)
             else: src.fetch_span(a, b, span, height)
@@ -39,6 +40,28 @@ def contact_sheet(src, moments, out_dir, n=5, height=360, local_video=None, span
     p = os.path.join(out_dir, "contact_sheet.jpg"); sheet.save(p, quality=85); return p
 
 
+def recombine(a, card):
+    """candidates.json + words.json (+ chat) of an earlier run -> moments again with a new card / combine cfg."""
+    from .combine import combine
+    from .chat_heat import clean
+    rd = lambda f: json.load(open(os.path.join(a.out, f))) if os.path.exists(os.path.join(a.out, f)) else None
+    cands, words, rep = rd("candidates.json") or [], rd("words.json"), rd("report.json") or {}
+    chat = []
+    if a.chat:
+        js = json.load(open(a.chat)); raw = js["messages"] if isinstance(js, dict) else js
+        chat = [(t + a.chat_offset, u, x) for t, u, x in clean(raw)]
+    src = rep.get("source") or {}
+    cfg = json.loads(a.cfg) if a.cfg else {}
+    moments, dropped = combine(cands, f"{src.get('platform', 'file')}:{src.get('id')}", float(src.get("duration") or 0), card, words, [],
+                               cfg.get("_combine"), url=src.get("url"), chat=chat)
+    suf = "_" + os.path.splitext(os.path.basename(a.card))[0] if a.card else ""
+    json.dump(moments, open(os.path.join(a.out, f"moments_recombined{suf}.json"), "w"), indent=1)
+    json.dump(dropped, open(os.path.join(a.out, f"moments_dropped_recombined{suf}.json"), "w"), indent=1)
+    print(json.dumps({"moments": [(m["start_s"], m["end_s"], m["peak_s"], m["score"], m.get("flags")) for m in moments],
+                      "banned": [(m["start_s"], m["dropped"][:120]) for m in dropped if m["dropped"].startswith("card bans")]}, indent=1))
+    return 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="python -m bulk.finders")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -49,6 +72,8 @@ def main(argv=None):
     r.add_argument("--cache", help="where fetched audio / proxy / spans go (default OUT/cache)")
     l = sub.add_parser("list"); l.add_argument("--url", required=True); l.add_argument("--must", action="append"); l.add_argument("--not", dest="not_", action="append")
     l.add_argument("--newer"); l.add_argument("--limit", type=int, default=20)
+    rc = sub.add_parser("recombine"); rc.add_argument("--out", required=True); rc.add_argument("--card"); rc.add_argument("--chat"); rc.add_argument("--cfg")
+    rc.add_argument("--chat-offset", type=float, default=0.0)
     sub.add_parser("caps")
     a = ap.parse_args(argv)
     if a.cmd == "caps": print(json.dumps(capabilities(), indent=1)); return 0
@@ -57,6 +82,7 @@ def main(argv=None):
         items = src.list_items({"must": a.must or [], "not": a.not_ or [], "newer_than": a.newer}, a.limit)
         print(json.dumps({"via": getattr(src, "list_via", src.platform), "items": [i.to_dict() for i in items]}, indent=1)); return 0
     card = json.load(open(a.card)) if a.card else {}
+    if a.cmd == "recombine": return recombine(a, card)
     finders = a.finders.split(",") if a.finders else (card.get("finder") or ["chat_heat", "laughs", "screams", "speech", "replay_heat"])
     cfg = json.loads(a.cfg) if a.cfg else {}
     os.makedirs(a.out, exist_ok=True)
@@ -69,6 +95,7 @@ def main(argv=None):
     rep["wall_s"] = round(time.time() - t, 1)
     dump = lambda o, f: json.dump(o, open(os.path.join(a.out, f), "w"), indent=1)
     dump(moments, "moments.json"); dump(dropped, "moments_dropped.json"); dump(cands, "candidates.json")
+    if ctx.words: dump(ctx.words, "words.json")
     json.dump(series, open(os.path.join(a.out, "series.json"), "w"))
     if a.sheet and moments:
         t2 = time.time(); rep["contact_sheet"] = contact_sheet(src, moments, a.out, a.sheet, local_video=a.sheet_video, span_dir=os.path.join(cache, "spans"))

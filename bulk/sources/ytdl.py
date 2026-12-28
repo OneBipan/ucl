@@ -22,8 +22,20 @@ def opts(extra=None):
         o["js_runtimes"] = {"node": {}}
     pot = os.environ.get("UCL_POT_URL")              # bgutil http server, e.g. http://127.0.0.1:4416
     if pot: o.setdefault("extractor_args", {})["youtubepot-bgutilhttp"] = {"base_url": [pot]}
+    ck = os.environ.get("UCL_YTDL_COOKIES")          # Netscape cookies.txt of a throwaway account (YouTube sign-in check, Instagram login wall)
+    if ck and os.path.exists(ck): o["cookiefile"] = ck
+    px = os.environ.get("UCL_YTDL_PROXY")            # e.g. a residential / home proxy when the runner IP is bot-checked
+    if px: o["proxy"] = px
     o.update(extra or {})
     return o
+
+
+def cli_args():
+    """The same cookies / proxy for the yt-dlp command line."""
+    a, ck, px = [], os.environ.get("UCL_YTDL_COOKIES"), os.environ.get("UCL_YTDL_PROXY")
+    if ck and os.path.exists(ck): a += ["--cookies", ck]
+    if px: a += ["--proxy", px]
+    return a
 
 
 def info(url, extra=None):
@@ -71,7 +83,7 @@ def headers(f): return f.get("http_headers") or {}
 def section(url, a, b, out, fmt="bv*[height<=720]+ba/b[height<=720]/b", extra_args=None):
     """yt-dlp --download-sections: only [a, b] is downloaded (HLS/DASH segments in range)."""
     if shutil.which("yt-dlp") is None: raise Unsupported("yt-dlp CLI not on PATH")
-    cmd = ["yt-dlp", "--no-progress", "-q", "-f", fmt, "--download-sections", f"*{a:.2f}-{b:.2f}", "--force-keyframes-at-cuts",
+    cmd = ["yt-dlp", "--no-progress", "-q", *cli_args(), "-f", fmt, "--download-sections", f"*{a:.2f}-{b:.2f}", "--force-keyframes-at-cuts",
            "--merge-output-format", "mp4", "-o", out] + (extra_args or []) + [url]
     run(cmd, timeout=900)
     return out

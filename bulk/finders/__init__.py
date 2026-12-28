@@ -36,7 +36,7 @@ class Context:
             self.total = probe_duration(self.files["audio"]); self.meta = dict(m, duration=self.total)
         self.t0 = float(t0 or 0.0); self.t1 = float(t1) if t1 else self.total
         self.dur = max(0.0, self.t1 - self.t0)
-        self.words, self.cuts, self.prior = None, [], []
+        self.words, self.cuts, self.prior, self.series = None, [], [], {}
         self._audio = self._proxy = self._chat = self._heat = None
         self.fetch = {}
 
@@ -73,7 +73,12 @@ class Context:
         return out
 
     def _windows(self, around_s, merge_gap):
-        w = sorted((max(self.t0, c["peak_s"] - around_s), min(self.t1, c["peak_s"] + around_s)) for c in self.prior)
+        # around the candidate's whole evidence (peak .. end of the chat burst / laugh), not only its peak: a reaction
+        # that keeps going (a chat burst that runs on, a second punchline after the first) stays inside the window.
+        # The window runs longer AFTER (1.5 x) than before: what is said right after the burst (the follow-up line, the
+        # "oh my god") is part of the reaction.
+        w = sorted((max(self.t0, min(c["peak_s"], c.get("start_s", c["peak_s"])) - around_s),
+                    min(self.t1, max(c["peak_s"], min(c.get("end_s", c["peak_s"]), c["peak_s"] + 60)) + 1.5 * around_s)) for c in self.prior)
         m = []
         for a, b in w:
             if m and a <= m[-1][1] + merge_gap: m[-1][1] = max(m[-1][1], b)
@@ -141,7 +146,7 @@ def run_all(ctx, card_finders, cfgs=None, combine_cfg=None, song=None):
     for name, base_cfg in plan(card_finders):
         cfg = dict(base_cfg, **(cfgs.get(name) or {}))
         t, c0 = time.time(), cpu()
-        ctx.prior = list(cands)
+        ctx.prior = list(cands); ctx.series = dict(series)          # later finders (speech) read earlier curves for agreement
         try: out = FINDERS[name].run(ctx, cfg)
         except Exception as ex: out = {"candidates": [], "series": {}, "info": {"error": f"{type(ex).__name__}: {str(ex)[:300]}"}}
         wall, cs = time.time() - t, cpu() - c0
@@ -159,6 +164,7 @@ def run_all(ctx, card_finders, cfgs=None, combine_cfg=None, song=None):
         report["beats"] = dict({k: v for k, v in bt.items() if k not in ("beats", "downbeats")}, n_beats=len(bt["beats"]), cpu_s=round(cpu() - c0, 1))
     report["fetch"] = ctx.fetch
     sid = f"{ctx.meta.get('platform', 'file')}:{ctx.meta.get('id')}"
-    moments, dropped = combine(cands, sid, ctx.total, ctx.card, ctx.words, ctx.cuts, combine_cfg, bar_s, url=ctx.meta.get("url"))
+    chat_abs = [(t + ctx.t0, u, x) for t, u, x in (ctx._chat or [])]
+    moments, dropped = combine(cands, sid, ctx.total, ctx.card, ctx.words, ctx.cuts, combine_cfg, bar_s, url=ctx.meta.get("url"), chat=chat_abs)
     report["candidates"] = len(cands); report["moments"] = len(moments); report["dropped"] = len(dropped)
     return moments, dropped, cands, series, report
