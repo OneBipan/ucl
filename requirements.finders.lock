@@ -1,0 +1,16 @@
+# finders-v2 moment stage on runners (bulk.yml moments job with finders=v2; python -m bulk.moments fv2): CPU-only,
+# permissive licences. Models are not wheels: ci/finder_models.sh fetches CED-tiny (Apache-2.0) + WeSpeaker CAM++
+# (Apache-2.0) sha256-pinned and TwitchDownloaderCLI (MIT); faster-whisper pulls Whisper base.en (MIT) into HF_HOME.
+numpy==2.5.5
+pillow==13.0.0
+opencv-python-headless==5.1.0.95
+onnxruntime==1.32.0
+sherpa-onnx==2.0.4
+faster-whisper==1.2.1
+ctranslate2==4.9.5
+librosa==1.0.1
+soundfile==0.14.0
+scenedetect==0.7.4
+yt-dlp==2026.12.12
+curl_cffi==0.17.1
+gdown==6.5.2

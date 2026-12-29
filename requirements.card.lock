@@ -6,6 +6,7 @@ opencv-python-headless==5.1.0.95
 onnxruntime==1.32.0
 rapidocr-onnxruntime==1.4.4
 faster-whisper==1.2.1
+sherpa-onnx==2.0.4
 ctranslate2==4.9.5
 librosa==1.0.1
 soundfile==0.14.0

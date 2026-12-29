@@ -103,18 +103,20 @@ jobs:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: requirements.card.lock
-      - name: Restore model cache (whisper, YuNet)
+      - name: Restore model cache (whisper, YuNet, CED-tiny, CAM++)
         uses: actions/cache@v4
         with:
           path: |
             ~/.cache/huggingface
             ~/.cache/ucl_models
-          key: card-models-v1-${{ hashFiles('requirements.card.lock') }}
+          key: card-models-v2-${{ hashFiles('requirements.card.lock', 'ci/finder_models.sh') }}
       - name: Install ffmpeg + python deps
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null
           python3 -m pip install -q -r requirements.card.lock
           ffmpeg -version | head -1
+      - name: Finder models (CED-tiny + WeSpeaker CAM++, sha256-pinned; sets UCL_CED_DIR / UCL_SPK_MODEL)
+        run: bash ci/finder_models.sh
       - name: Card assets (songs, logos, filler from asset_urls)
         env:
           CARD: ${{ matrix.card }}
