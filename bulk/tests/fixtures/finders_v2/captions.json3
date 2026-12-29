@@ -1,0 +1,1 @@
+{"events": [{"tStartMs": 1000, "dDurationMs": 2000, "segs": [{"utf8": "oh"}, {"utf8": " my", "tOffsetMs": 400}, {"utf8": " god", "tOffsetMs": 800}]}, {"tStartMs": 4000, "dDurationMs": 1000, "segs": [{"utf8": "no way"}]}]}

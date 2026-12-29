@@ -29,6 +29,8 @@ shot ──► classify.py ──► registry.METHODS[type] ──► FramingRes
 - `handoff.py`: `framing_review` request (files in/out, agent-agnostic; answer `accept | fix_cam | fix_window | reject_shot`).
 - `run.py`: glue on a framing-trial run (trial plan + beat stills + ScreenParser boxes + reelsaw decisions + words) ->
   `<clip>.framing.json`, `handoff/<shot>.json`, one 1080x1920 phone still per beat. Needs Pillow (engine venv).
+- `cam_border.py` (PROTOTYPE, not routed): facecam box from static borders + a persistent live face (YuNet), no
+  ScreenParser; idea from NeonClipping (AGPL, idea only, own code). Results: finders-v2 REPORT / docs/SOURCES_FINDERS.md.
 - `tests/`: `python -m unittest discover -s framing/tests -t .` (stdlib only; run in framing-trial.yml before installs).
 
 Adding a type: write `methods/<type>.py` with `frame()`, register it in `METHODS`, add tests. Never change the interface
