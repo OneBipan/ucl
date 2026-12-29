@@ -4,17 +4,19 @@
   run_all(ctx, ["chat_heat", "laughs", "speech"]) -> moments, dropped, report
 
 Finder names a card may list (CARD_SCHEMA `finder`): chat_heat, laughs, cheers, screams (= audio_tags with those kinds),
-speech, replay_heat, visual_scenic, beats (helper: needs the card's song), whole_file.
+audio_transient (= impacts / crashes: sound hits + loudness vs the last 120 s, no model), speech, replay_heat,
+visual_scenic, beats (helper: needs the card's song), whole_file.
 Each finder's CPU seconds (self + children) and wall seconds are measured and reported per hour of analysed source."""
 import json, os, resource, time
 
-from . import chat_heat, audio_tags, speech, replay_heat, visual_scenic, whole_file, beats
+from . import chat_heat, audio_tags, audio_transient, speech, replay_heat, visual_scenic, whole_file, beats
 from .combine import combine, card_length
 
-FINDERS = {"chat_heat": chat_heat, "audio_tags": audio_tags, "speech": speech, "replay_heat": replay_heat, "visual_scenic": visual_scenic,
+FINDERS = {"chat_heat": chat_heat, "audio_tags": audio_tags, "audio_transient": audio_transient, "speech": speech, "replay_heat": replay_heat, "visual_scenic": visual_scenic,
            "whole_file": whole_file}
 ALIASES = {"laughs": ("audio_tags", "laugh"), "cheers": ("audio_tags", "cheer"), "screams": ("audio_tags", "scream")}
-ORDER = ["chat_heat", "replay_heat", "audio_tags", "visual_scenic", "whole_file", "speech"]     # speech last: scope 'around' uses the others
+ALIASES_MOD = {"impacts": "audio_transient", "crashes": "audio_transient"}      # card names for the sound-hit finder
+ORDER = ["chat_heat", "replay_heat", "audio_tags", "audio_transient", "visual_scenic", "whole_file", "speech"]     # speech last: scope 'around' uses the others
 
 
 def cpu():
@@ -135,6 +137,7 @@ def plan(card_finders):
     out, kinds = {}, []
     for f in card_finders or []:
         if f in ALIASES: kinds.append(ALIASES[f][1]); out.setdefault("audio_tags", {})
+        elif f in ALIASES_MOD: out.setdefault(ALIASES_MOD[f], {})
         elif f in FINDERS: out.setdefault(f, {})
     if "audio_tags" in out and kinds: out["audio_tags"]["kinds"] = sorted(set(kinds))
     return [(k, out[k]) for k in ORDER if k in out]

@@ -297,5 +297,115 @@ class TestFinders(unittest.TestCase):
         self.assertIn("cpu_s_per_source_hour", rep["finders"]["chat_heat"])
 
 
+@unittest.skipUnless(HAVE_NP, "numpy")
+class TestMergeTransientCam(unittest.TestCase):
+    L = {"length": {"min_s": 10, "max_s": 70, "lead_in_s": 14, "reaction_s": 7}}
+
+    def rows(self):
+        from bulk.finders.common import cand
+        # the Kai shape: a chat burst (setup + first laugh), then two lines the chat laughs at, edges touching
+        return [cand("chat_heat", "chat_laugh", 545, 0.95, 540, 566, chat_unique=104),
+                cand("speech", "punchline", 573, 0.75, 571, 573, speech_cue=0.4, speech_loud_db=10, speech_agree=1.0, speech_agree_src="chat_heat"),
+                cand("speech", "punchline", 597, 0.7, 592, 597, speech_cue=1.4, speech_loud_db=9, speech_agree=0.5, speech_agree_src="chat_laugh")]
+
+    def test_merge_adjacent_one_clip_with_setup(self):
+        from bulk.finders.combine import combine
+        keep, drop = combine(self.rows(), "x", 3600, self.L)
+        self.assertEqual(len(keep), 1, [(k["start_s"], k["end_s"]) for k in keep])
+        m = keep[0]
+        self.assertLessEqual(m["start_s"], 531.0)                         # the setup of the first stays
+        self.assertGreaterEqual(m["end_s"], 597 + 3)                      # reaction after the last line stays
+        self.assertLessEqual(m["end_s"] - m["start_s"], 70.0 + 1e-6)     # card max
+        self.assertEqual(len(m["merged_from"]), 3); self.assertEqual(m["edges"]["merged"], 3)
+        self.assertEqual(m["score"], max(r["score"] for r in m["merged_from"]))          # merging never inflates
+        self.assertEqual(sum(1 for d in drop if d["dropped"].startswith("merged into")), 3)
+        keep0, _ = combine(self.rows(), "x", 3600, self.L, cfg={"merge": False})
+        self.assertGreaterEqual(len(keep0), 2)                           # without the merge the moment is split
+
+    def test_merge_needs_shared_support_and_small_gap(self):
+        from bulk.finders.combine import combine, merge_adjacent, support_channels, DEFAULT, card_length
+        from bulk.finders.common import cand
+        a = cand("chat_heat", "chat_laugh", 300, 0.9, 296, 306)
+        b = cand("audio_tags", "scream", 330, 0.9, 329, 331)             # audio only: no shared support with a chat-only moment
+        keep, _ = combine([a, b], "x", 3600, self.L)
+        self.assertEqual(len(keep), 2)
+        r1 = {"finders": ["chat_heat"], "signals": {}, "start_s": 100.0, "end_s": 130.0, "peak_s": 115.0, "score": 0.9, "kind": "k", "why": "a", "edges": {}}
+        r2 = dict(r1, start_s=134.0, end_s=160.0, peak_s=150.0, why="b")    # gap 4 s > 3 s
+        self.assertEqual(len(merge_adjacent([r1, r2], card_length(self.L), dict(DEFAULT))), 2)
+        r3 = dict(r2, start_s=132.5)                                       # gap 2.5 s
+        self.assertEqual(len(merge_adjacent([r1, r3], card_length(self.L), dict(DEFAULT))), 1)
+        r4 = dict(r1, start_s=131.0, end_s=200.0, peak_s=195.0)            # union 100-200: peaks 115 / 195 cannot fit 70 s
+        self.assertEqual(len(merge_adjacent([r1, r4], card_length(self.L), dict(DEFAULT))), 2)
+        self.assertEqual(support_channels({"finders": ["speech"], "signals": {"speech_loud_db": 20}}, DEFAULT), set())   # loud alone is no support
+        self.assertEqual(support_channels({"finders": ["speech"], "signals": {"speech_agree": 0.5, "speech_agree_src": "tag_laugh"}}, DEFAULT), {"audio"})
+
+    def test_merge_does_not_pull_in_a_banned_topic(self):
+        from bulk.finders.combine import combine
+        from bulk.finders.common import cand
+        cs = [cand("chat_heat", "chat_laugh", 300, 0.9, 296, 306), cand("chat_heat", "chat_laugh", 330, 0.9, 322, 334)]
+        words = [{"w": "casino", "s": 324.0, "e": 324.5}]
+        keep, _ = combine(cs, "x", 3600, dict(self.L, rules={"banned_topics": ["gambling"]}), words)
+        self.assertTrue(all("casino" not in (k.get("text") or "") for k in keep))
+        self.assertTrue(all(not k.get("merged_from") for k in keep))
+
+    def wav(self, x, sr=16000):
+        p = tempfile.mktemp(suffix=".wav")
+        with wave.open(p, "wb") as w:
+            w.setnchannels(1); w.setsampwidth(2); w.setframerate(sr); w.writeframes((np.clip(x, -1, 1) * 32767).astype(np.int16).tobytes())
+        return p
+
+    def test_audio_transient_hit_not_music_not_unmute(self):
+        from bulk.finders import audio_transient as AT
+        sr = 16000; rs = np.random.RandomState(0); n = 300
+        x = (rs.randn(sr * n) * 0.02).astype(np.float32)                          # calm bed
+        k = int(sr * 1.5); x[sr * 150:sr * 150 + k] += (rs.randn(k) * 0.6 * np.exp(-np.arange(k) / (0.5 * sr))).astype(np.float32)   # crash: hit that rings 1.5 s
+        t = np.arange(sr * 40) / sr
+        x[sr * 200:sr * 240] += (0.15 * np.sin(2 * np.pi * 220 * t)).astype(np.float32)        # steady loud tone: no hit after its onset
+        x[sr * 60:sr * 70] = 0.0; x[sr * 70:int(sr * 70.4)] += (rs.randn(int(sr * 0.4)) * 0.02).astype(np.float32)   # silence -> bed again
+        p = self.wav(x)
+        class C: pass
+        c = C(); c.t0, c.dur, c.prior = 0.0, float(n), []
+        c.audio_segments = lambda scope="all", around_s=30: [(0.0, p)]
+        out = AT.run(c, {})
+        pk = [(k["peak_s"], k["score"]) for k in out["candidates"]]
+        self.assertTrue(any(149 <= q <= 151.5 for q, _s in pk), pk)
+        self.assertFalse(any(66 <= q <= 72 for q, _s in pk), pk)                # sound back after silence is no hit
+        self.assertFalse(any(203 <= q <= 240 for q, _s in pk), pk)              # the steady tone after its onset is no hit
+        hit = next(k for k in out["candidates"] if 149 <= k["peak_s"] <= 151.5)
+        self.assertGreaterEqual(hit["signals"]["step_db"], 6); self.assertIn("audio_impact", out["series"])
+
+    def test_transient_weight_and_solo(self):
+        from bulk.finders.combine import combine
+        from bulk.finders.common import cand
+        weak = cand("audio_transient", "impact", 100, 0.8, 99, 101, transient_solo=False)
+        strong = cand("audio_transient", "impact", 400, 0.95, 399, 401, transient_solo=True)
+        keep, drop = combine([weak, strong], "x", 3600, self.L)
+        self.assertEqual([k["peak_s"] for k in keep], [400]); self.assertTrue(keep[0].get("transient_pass"))
+        # a hit lifts a moment other finders agree on
+        sp = cand("speech", "punchline", 405, 0.7, 403, 405, speech_cue=1.0, speech_loud_db=8, speech_agree=0.0)
+        k1, _ = combine([sp], "x", 3600, self.L); k2, _ = combine([sp, weak | {"peak_s": 402.0, "start_s": 401.0, "end_s": 403.0}], "x", 3600, self.L)
+        self.assertEqual(k1, []); self.assertEqual(len(k2), 1)
+
+    @unittest.skipUnless(HAVE_CV, "cv2")
+    def test_cam_border_synthetic(self):
+        import sys
+        sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+        from framing import cam_border as CB
+        rs = np.random.RandomState(0); W, H = 640, 360; cam = (0, 200, 180, 300)
+        room = (rs.rand(cam[3] - cam[1], cam[2] - cam[0], 3) * 60 + 100).astype(np.uint8)
+        room[:, 40] = 255                                                          # a still door frame INSIDE the cam
+        frames, faces = [], []
+        for i in range(20):
+            f = (rs.rand(H, W, 3) * 255).astype(np.uint8)                           # changing game
+            f[cam[1]:cam[3], cam[0]:cam[2]] = room
+            f[cam[1], cam[0]:cam[2]] = 255; f[cam[1]:cam[3], cam[2] - 1] = 255     # cam border (top, right)
+            frames.append(f); dx = i % 3
+            faces.append([(80 + dx, 225, 110 + dx, 262, 0.95)] + ([(400, 50, 470, 130, 0.9)] if i == 3 else []))   # one game face once
+        r = CB.detect_cam(frames, faces)
+        self.assertGreater(CB.iou(r["box"], cam), 0.85, r)
+        self.assertEqual(r["sides"]["left"], "flush"); self.assertEqual(r["sides"]["right"], "border")
+        self.assertIsNone(CB.detect_cam(frames, [[] for _ in frames])["box"])
+
+
 if __name__ == "__main__":
     unittest.main()

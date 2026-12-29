@@ -3,7 +3,16 @@
 Code: `bulk/sources/` (where footage comes from) and `bulk/finders/` (where the moments are). Tests:
 `bulk/tests/test_finders_v2.py` (offline: fixtures + synthetic signals, no network). Zero paid services: yt-dlp
 (Unlicense), TwitchDownloaderCLI (MIT), gdown (MIT), faster-whisper (MIT) + Whisper base.en (MIT), CED-tiny via
-sherpa-onnx (Apache-2.0), OpenCV / PySceneDetect (BSD), ffmpeg.
+sherpa-onnx (Apache-2.0), OpenCV / PySceneDetect (BSD), ffmpeg, YuNet face model (OpenCV Zoo, MIT; facecam prototype).
+
+Borrowed ideas (2026-12-29 OSS bake-off, `CLIPPING-system/02_work/oss_bakeoff/REPORT.md`):
+- `bulk/finders/audio_transient.py`: scoring design adapted from **highlight-detector** (github.com/uralozden/highlight-detector,
+  commit 92bcdfd, **MIT License, Copyright (c) 2026 uralozden and highlight-detector contributors**): loudness vs a
+  rolling 120 s median, spectral-flux transients at ~3 robust SDs, weighted quadratic-mean blend. Re-implemented (no
+  source lines copied); attribution kept in the file header because the design and its constants come from there.
+- `framing/cam_border.py` (prototype): facecam = static border + live face, idea from **NeonClipping** (AGPL-3.0).
+  Idea only, written from scratch; no NeonClipping code read into or copied into this repo.
+- Merge of adjacent candidates in `combine.py`: our own code.
 
 ## 1. Sources: one interface
 
@@ -43,6 +52,7 @@ are visible to later ones.
 | chat_heat | unique chatters per 10 s vs a 10 min rolling median (z, lift); bots / !commands dropped; spam = one user, ignored. **Laugh density**: distinct senders laughing (KEKW, LMAO, emote names containing KEK / LUL / laugh) even when total volume does not jump. Peak = burst onset - 6 s. Classifies laugh / hype / shock / sad. | ~0 |
 | audio_tags (laughs / screams / cheers) | CED-tiny AudioSet tags, 2 s windows. Scope `all` or `around` earlier candidates. | 17 (around) - 39 (all, 1 thread) |
 | speech | faster-whisper base.en int8, word timestamps + VAD. Timed words for edges and text; punchline candidates from reaction phrases x loudness, plus **agreement**: a line followed (within -2..+12 s) by a chat burst, chat laughter or a laugh / cheer tag. | 127-214 (around); ~0.2 CPU s per transcribed second |
+| audio_transient (= impacts / crashes) | sound hits with no words or laugh: spectral flux + loudness vs the TRAILING 120 s median, and an impact check (level step >= 6 dB vs the 3 s before; a step out of near-silence, i.e. an unmute, is skipped). Weight 0.55 in the combiner: it lifts a moment another finder backs (crash + scream tag). Never passes alone unless run with `solo: true` (cutscene sound effects are hits too). | <1 (0.2 s per 10 min) |
 | replay_heat | YouTube most-replayed peaks | ~0 |
 | visual_scenic | 144p 4 fps proxy: cuts (PySceneDetect), optical flow, clean-frame score, overlay boxes (facecam / HUD) | 46 |
 | beats | song tempo / bars / drop (helper for montage cards) | <1 per song |
@@ -66,7 +76,18 @@ end (capped at peak + 60 s), so the follow-up line after a chat burst is transcr
    or a banned brand logo name (`brand.ban_logos`, e.g. stake / rainbet) is said, the moment is dropped with reason
    `card bans <topic> (...)` and stays visible in moments_dropped.json. Word lists flag figurative uses too
    ("gamble trade" on a trading stream): flags are for review, a ban drops conservatively.
-5. Dedupe: IoU >= 0.35 or peaks within join_s keep the stronger. Zero moments is a valid answer.
+5. **Merge adjacent** (after the bar, before dedupe; `merge: false` turns it off): passing reaction moments whose edges
+   touch (next start - previous end <= `merge_gap_s` 3 s, overlap included) and that **share support** (both have chat
+   evidence — a chat burst / laugh density or a line the chat agreed with — or both have audio-reaction evidence — a laugh
+   / scream / cheer tag, a sound hit, or a line a tag agreed with; loud speech alone is not support) become one moment:
+   setup of the first through reaction of the last. Held to the card's max_s (fixed_s when set): tail cut first while
+   >= 3 s stays after the last member peak, else the head while lead_min_s stays before the first peak; if neither fits,
+   they stay separate. Score and peak = the strongest member's (no inflation); members in `merged_from`, originals in
+   moments_dropped.json as `merged into A-B`. A merge that would pull a banned topic into the clip is not made.
+6. Dedupe: IoU >= 0.35 or peaks within join_s keep the stronger. Zero moments is a valid answer.
+
+Speech cue `omg` also matches "my god" / "my gosh" without "oh" (Whisper drops the "oh": Kai "who put that lake there"
+line was missed once because of it).
 
 ## 4. CLI
 
@@ -103,5 +124,11 @@ first):
   as laughs and punchlines (voxy test: 2-3 of the top 5 were cutscene audio). Chat agreement is the guard where chat
   is busy; low-chat VODs need a speaker check (separate mic track when the platform has one, or a facecam motion /
   mouth check) — not built.
+- audio_transient hears game sound effects as hits too (voxy GTA: cutscene "[applause]" / "[gunshots]" / elevator);
+  it raised a known false positive to rank 1 there. Same root cause as above (no speaker / scene check).
+- Facecam: `framing/cam_border.py` is a prototype, not wired into the router. On 30 frames each of Kai / TJR / voxy it
+  found the cam box with IoU 0.95 / 0.99 (bordered / borderless corner cam) and a low-confidence face-only box (IoU 0.72)
+  for voxy's cut-out cam; the router's classifier without ScreenParser gives no cam box at all on these (faces only).
+  Tuned on those same three windows (GT boxes drawn by hand): needs a held-out check before wiring.
 - Instagram single posts need cookies or the browser path.
 - Topic word lists are English only and literal.

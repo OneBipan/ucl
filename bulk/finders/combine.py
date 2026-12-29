@@ -15,6 +15,17 @@
    followed by a chat burst / chat laugh density / laughter tag (speech_agree >= agree_min) and its own score >=
    speech_agree_bar; (b) a strong reaction phrase said loud: cue weight >= strong_cue, >= strong_loud_db over the local
    median, own score >= speech_solo_bar (a higher bar). Either sets fused to max(fused, score x speech_pass_w).
+   A sound hit (audio_transient, weight 0.55) lifts a moment other finders back; it passes alone only when the finder
+   was run with solo: true and marked the hit transient_solo (very sharp, >= 12 dB step); fused is then
+   max(fused, score x transient_pass_w). Off by default (game sound effects in cutscenes are hits too).
+   Merge (after the bar, before dedupe): passing reaction moments whose edges touch (next start - previous end <=
+   merge_gap_s, overlap included) AND that share support (both have chat evidence: a chat burst / chat laugh density,
+   or a speech line the chat agreed with; or both have audio-reaction evidence: a laugh / scream / cheer tag, a sound hit,
+   or a line a tag agreed with) become ONE moment: setup of the first through reaction of the last. The union is held
+   to the card's max_s (fixed_s when set): the tail is cut first as long as merge_tail_min_s stays after the last member
+   peak, else the head as long as lead_min_s stays before the first member peak; when neither fits the moments stay
+   separate. Score = the strongest member's (merging never inflates it); peak = the strongest member's; members kept in
+   merged_from. A merge that would bring a banned topic into the clip is not made. Loud speech alone is not support.
    Overlaps (IoU >= dedupe_iou or same peak) keep the stronger. Zero moments is a valid answer.
 5. Topics: each moment's words (speech in the clip, chat in the clip) are checked against TOPICS (gambling, drugs,
    alcohol, sexual); hits go in `flags`. When the card bans that topic (rules.banned_topics, source.niches_banned,
@@ -26,11 +37,12 @@ import re
 
 import numpy as np
 
-DEFAULT_WEIGHTS = {"chat_heat": 1.0, "audio_tags": 0.9, "speech": 0.6, "replay_heat": 0.9, "visual_scenic": 1.0, "whole_file": 1.0}
+DEFAULT_WEIGHTS = {"chat_heat": 1.0, "audio_tags": 0.9, "audio_transient": 0.55, "speech": 0.6, "replay_heat": 0.9, "visual_scenic": 1.0, "whole_file": 1.0}
 DEFAULT = {"join_s": 12.0, "snap_s": 5.0, "lead_min_s": 6.0, "bar": 0.5, "solo_bar": 0.72, "dedupe_iou": 0.35, "pause_s": 0.5, "pad_s": 0.3,
            "precise": ("audio_tags", "speech"), "weights": DEFAULT_WEIGHTS,
            "agree_min": 0.25, "speech_agree_bar": 0.6, "speech_solo_bar": 0.8, "strong_cue": 0.9, "strong_loud_db": 6.0, "speech_pass_w": 0.8,
-           "chat_topic_min_users": 3}
+           "chat_topic_min_users": 3, "transient_pass_w": 0.7,
+           "merge_gap_s": 3.0, "merge_tail_min_s": 3.0, "merge": True}
 TOPICS = {
     "gambling": r"\b(casino|gambl\w*|gamble|roulette|blackjack|baccarat|slots?|poker|jackpot|parlays?|sportsbook|wager\w*|betting|bet365|"
                 r"stake(?:\.com|\.us)?|rainbet|roobet|shuffle\.com|bc\.?game|plinko|bonus buy|free spins|crash game|kalshi|polymarket)\b",
@@ -40,7 +52,7 @@ TOPICS = {
 }
 TOPICS_RX = {k: re.compile(v, re.I) for k, v in TOPICS.items()}
 LEN = {"min_s": 10.0, "max_s": 70.0, "fixed_s": None, "lead_in_s": 14.0, "reaction_s": 7.0}
-REACTION = {"chat_heat", "audio_tags", "speech", "replay_heat"}
+REACTION = {"chat_heat", "audio_tags", "audio_transient", "speech", "replay_heat"}
 
 
 def card_length(card):
@@ -141,6 +153,76 @@ def speech_pass(g2, c):
     return False, None
 
 
+def support_channels(r, c):
+    """Which kinds of audience / audio evidence a moment has: {'chat', 'audio'} (loud speech alone is neither)."""
+    f = set(r.get("finders") or []); sg = r.get("signals") or {}; ch = set()
+    if "chat_heat" in f: ch.add("chat")
+    if f & {"audio_tags", "audio_transient"}: ch.add("audio")
+    src = str(sg.get("speech_agree_src") or "")
+    if src and float(sg.get("speech_agree") or 0) >= c["agree_min"]:
+        ch.add("chat" if src.startswith("chat") else "audio" if src.startswith("tag_") else "other")
+    ch.discard("other")
+    return ch
+
+
+def _fit_union(s, e, peaks, L, c):
+    """Union [s, e] of merged members -> held to max_s (fixed_s when set) or None when the member peaks do not fit."""
+    hi = L["fixed_s"] or L["max_s"]
+    if e - s <= hi + 1e-6: return s, e
+    if s + hi >= max(peaks) + c["merge_tail_min_s"]: return s, s + hi                   # cut the tail first
+    if e - hi <= min(peaks) - c["lead_min_s"]: return e - hi, e                        # else the head
+    return None
+
+
+def _merge_rows(grp, s, e, c, words, chat, logos):
+    best = max(grp, key=lambda r: r["score"])
+    sig = {}
+    for r in grp:
+        for k, v in r["signals"].items():
+            if k not in sig or (isinstance(v, (int, float)) and isinstance(sig[k], (int, float)) and v > sig[k]): sig[k] = v
+    finders = sorted({f for r in grp for f in r["finders"]})
+    kinds = sorted({k for r in grp for k in r["kind"].split("+")})
+    peaks = [r["peak_s"] for r in grp]
+    m = dict(best, start_s=round(s, 2), end_s=round(e, 2), signals=sig, finders=finders, support=len(finders), kind="+".join(kinds),
+             why=" || ".join(r["why"] for r in sorted(grp, key=lambda r: -r["score"]))[:900],
+             merged_from=[{"start_s": r["start_s"], "end_s": r["end_s"], "peak_s": r["peak_s"], "score": r["score"]} for r in sorted(grp, key=lambda r: r["start_s"])],
+             edges=dict(best["edges"], start=grp[0]["edges"].get("start"), end=grp[-1]["edges"].get("end"), lead_in_s=round(min(peaks) - s, 2),
+                        reaction_s=round(e - max(peaks), 2), len_s=round(e - s, 2), merged=len(grp)))
+    if words is not None and "text" in best:
+        m["text"] = " ".join(w["w"] for w in words if s <= w["s"] < e)[:1200]
+    txt = " ".join(w["w"] for w in (words or []) if s <= w["s"] < e)
+    fl = topic_flags(txt, [x for x in (chat or []) if s <= x[0] < e + 8], logos, c["chat_topic_min_users"])
+    m.pop("flags", None)
+    if fl: m["flags"] = fl
+    return m
+
+
+def merge_adjacent(rows, L, c, words=None, chat=None, bans=(), logos=()):
+    """Passing moments -> adjacent ones (gap <= merge_gap_s, shared chat / audio support, union fits max_s) merged.
+    Only reaction moments merge (scenic / whole spans keep their own span)."""
+    react = sorted([r for r in rows if set(r["finders"]) <= REACTION], key=lambda r: r["start_s"])
+    other = [r for r in rows if not set(r["finders"]) <= REACTION]
+    out, grp = [], []
+    for r in react:
+        if grp:
+            s, e = min(x["start_s"] for x in grp), max(x["end_s"] for x in grp)
+            shared = set.union(*(support_channels(x, c) for x in grp)) & support_channels(r, c)
+            fit = _fit_union(s, max(e, r["end_s"]), [x["peak_s"] for x in grp] + [r["peak_s"]], L, c) if (r["start_s"] - e <= c["merge_gap_s"] and shared) else None
+            if fit:
+                cand_m = _merge_rows(grp + [r], fit[0], fit[1], c, words, chat, logos)
+                if not [k for k in (cand_m.get("flags") or {}) if k in bans or k.startswith("brand:")]:
+                    grp.append(r); continue
+        if grp: out.append(grp)
+        grp = [r]
+    if grp: out.append(grp)
+    for g in out:
+        if len(g) == 1: other.append(g[0]); continue
+        s, e = _fit_union(min(x["start_s"] for x in g), max(x["end_s"] for x in g), [x["peak_s"] for x in g], L, c)
+        m = _merge_rows(g, s, e, c, words, chat, logos); other.append(m)
+        for x in g: x["dropped"] = f"merged into {m['start_s']}-{m['end_s']}"
+    return other
+
+
 def combine(cands, source_id, dur, card=None, words=None, cuts=None, cfg=None, bar_s=None, url=None, chat=None):
     c = dict(DEFAULT, **(cfg or {})); W = dict(DEFAULT_WEIGHTS, **(c.get("weights") or {}))
     L = card_length(card); starts, ends = pauses(words, c["pause_s"]); cuts = cuts or []
@@ -155,6 +237,8 @@ def combine(cands, source_id, dur, card=None, words=None, cuts=None, cfg=None, b
         fused = noisy_or([x["score"] * W.get(x["finder"], 0.7) for x in g2])
         sp_ok, sp_how = speech_pass(g2, c)
         if sp_ok: fused = max(fused, max(x["score"] for x in g2 if x["finder"] == "speech") * c["speech_pass_w"])
+        tr_ok = any(x["finder"] == "audio_transient" and x["signals"].get("transient_solo") for x in g2)
+        if tr_ok: fused = max(fused, max(x["score"] for x in g2 if x["finder"] == "audio_transient") * c["transient_pass_w"])
         prec = [x for x in g2 if x["finder"] in c["precise"]]
         anchor = max(prec or g2, key=lambda x: x["score"] * W.get(x["finder"], 0.7))
         peak = anchor["peak_s"]
@@ -171,7 +255,7 @@ def combine(cands, source_id, dur, card=None, words=None, cuts=None, cfg=None, b
         text = " ".join(w["w"] for w in (words or []) if s2 <= w["s"] < e2)
         rows.append({"source_id": source_id, "start_s": round(s2, 2), "end_s": round(e2, 2), "peak_s": round(peak, 2), "score": round(fused, 3),
                      "signals": signals, "why": " | ".join(x["why"] for x in sorted(g2, key=lambda x: -x["score"]))[:600],
-                     "kind": "+".join(kinds), "finders": finders, "support": len(finders), **({"speech_pass": sp_how} if sp_ok else {}),
+                     "kind": "+".join(kinds), "finders": finders, "support": len(finders), **({"speech_pass": sp_how} if sp_ok else {}), **({"transient_pass": True} if tr_ok else {}),
                      "edges": {"lead_in_s": round(peak - s2, 2), "reaction_s": round(e2 - peak, 2), "start": how_s, "end": how_e, "len_s": round(e2 - s2, 2)},
                      **({"text": text[:1200]} if words else {})})
     edit = ((card or {}).get("edit") or {}).get("beat_cuts") or {}
@@ -195,15 +279,23 @@ def combine(cands, source_id, dur, card=None, words=None, cuts=None, cfg=None, b
         cm = [m for m in chat if r["start_s"] <= m[0] < r["end_s"] + 8]          # chat lags the clip by seconds
         fl = topic_flags(txt, cm, logos, c["chat_topic_min_users"])
         if fl: r["flags"] = fl
-    keep = []
+    passing = []
     for r in sorted(rows, key=lambda r: -r["score"]):
-        solo_ok = r["support"] >= 2 or r["score"] >= c["solo_bar"] or r["finders"][0] in ("visual_scenic", "whole_file") or bool(r.get("speech_pass"))
+        solo_ok = (r["support"] >= 2 or r["score"] >= c["solo_bar"] or r["finders"][0] in ("visual_scenic", "whole_file") or bool(r.get("speech_pass"))
+                   or bool(r.get("transient_pass")))
         banned = [k for k in (r.get("flags") or {}) if k in bans or k.startswith("brand:")]
         if banned: r["dropped"] = "card bans " + ", ".join(banned) + " (" + "; ".join(r["flags"][k] for k in banned) + ")"; continue
         if r["score"] < c["bar"] or not solo_ok: r["dropped"] = "below quality bar"; continue
         if r["edges"].get("short_for_card"): r["dropped"] = "shorter than the card's min length"; continue
+        passing.append(r)
+    if c.get("merge", True):
+        passing = merge_adjacent(passing, L, c, words, chat, bans, logos)
+    keep = []
+    for r in sorted(passing, key=lambda r: -r["score"]):
         if any(iou((r["start_s"], r["end_s"]), (k["start_s"], k["end_s"])) >= c["dedupe_iou"] or abs(r["peak_s"] - k["peak_s"]) < c["join_s"] for k in keep):
-            r["dropped"] = "overlaps a stronger moment"; continue
+            r["dropped"] = "overlaps a stronger moment"
+            if r.get("merged_from"): rows.append(r)
+            continue
         keep.append(r)
     for i, r in enumerate(keep, 1):
         r["rank"] = i

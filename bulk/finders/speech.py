@@ -17,7 +17,7 @@ DEFAULT = {"model": "base.en", "compute_type": "int8", "threads": 2, "beam_size"
 # chat laugh density, laughter / cheer tags) within agree_lag_s of its end. Chat lags speech by seconds; tags are near.
 AGREE_SERIES = ("chat_heat", "chat_laugh", "tag_laugh", "tag_cheer")
 CUES = [  # (regex on lowercase text, weight, label)
-    (r"\b(oh my god|oh my gosh|omg)\b", 1.0, "omg"), (r"\bno way\b", 1.0, "no_way"), (r"\bwhat the (hell|heck|fuck|f)\b", 1.0, "wtf"),
+    (r"\b((oh )?my (god|gosh)|omg)\b", 1.0, "omg"), (r"\bno way\b", 1.0, "no_way"), (r"\bwhat the (hell|heck|fuck|f)\b", 1.0, "wtf"),
     (r"\b(let'?s go+|lets go+|let's goo+)\b", 0.9, "lets_go"), (r"\b(are you (kidding|serious)|you'?re kidding)\b", 0.9, "kidding"),
     (r"\b(i'?m (dead|dying|crying))\b", 0.9, "dead"), (r"\b(bro+|bruh+|dude)\b", 0.4, "bro"), (r"\b(holy (shit|crap|moly)?)\b", 0.9, "holy"),
     (r"\b(ha(ha)+|hehe+|lol)\b", 0.7, "laugh_word"), (r"\b(what+\?|what!|wait what)\b", 0.7, "what"), (r"\b(oh no+|nooo+)\b", 0.8, "oh_no"),
