@@ -52,7 +52,7 @@ class TestSwitch(unittest.TestCase):
         y = open(os.path.join(REPO, ".github", "workflows", "bulk.yml"), encoding="utf-8").read()
         self.assertIn("render_engine:", y); self.assertIn('default: ""', y.split("render_engine:")[1][:400])
         self.assertIn('case "$RENGINE" in ""|engine|repo)', y)
-        self.assertEqual(len(re.findall(r"^      [a-z_]+:\n        description", y.split("permissions:")[0], re.M)), 9)   # <= 10 dispatch inputs
+        self.assertEqual(len(re.findall(r"^      [a-z_]+:\n        description", y.split("permissions:")[0], re.M)), 10)   # <= 10 dispatch inputs (10th: finders, 2026-12-29)
 
 
 if __name__ == "__main__":

@@ -51,6 +51,7 @@ class Switch(unittest.TestCase):
         self.assertEqual(run("--finders-env", "F").stdout.strip(), "v1")
         self.assertEqual(run("--finders-env", "F", "--overrides-env", "O").stdout.strip(), "v2")
 
+    @unittest.skipUnless(os.path.exists(os.path.join(REPO, ".github", "workflows", "bulk.yml")), "tests job sparse checkout has no .github")
     def test_workflow_guarded_default_v1(self):
         with open(os.path.join(REPO, ".github", "workflows", "bulk.yml")) as f: y = f.read()
         self.assertRegex(y, r"\n      finders:\n        description: [^\n]+\n        required: false\n        default: \"\"\n")
