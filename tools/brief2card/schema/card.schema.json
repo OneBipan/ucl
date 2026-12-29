@@ -1,0 +1,965 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "ucl/campaign-card",
+ "title": "Campaign card: draft v0 (CLIPPING-system/campaigns/CARD_SCHEMA_draft.md) + proposal P1",
+ "description": "Every property marked x-proposed is part of proposal P1 (campaigns/CARD_SCHEMA_proposals.md), not of draft v0. validate.py --schema v0 strips them (and rejects cards that use them); --schema p1 accepts both. Every field optional except slug.",
+ "type": "object",
+ "required": [
+  "slug"
+ ],
+ "additionalProperties": false,
+ "$defs": {
+  "str_list": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "range_s": {
+   "type": [
+    "number",
+    "null"
+   ],
+   "minimum": 0
+  },
+  "platform": {
+   "enum": [
+    "tiktok",
+    "instagram",
+    "youtube",
+    "x",
+    "facebook",
+    "snapchat"
+   ]
+  }
+ },
+ "properties": {
+  "slug": {
+   "type": "string",
+   "pattern": "^[a-z0-9][a-z0-9_.-]*$"
+  },
+  "card_version": {
+   "type": "string",
+   "x-proposed": true
+  },
+  "platform": {
+   "type": [
+    "string",
+    "null"
+   ]
+  },
+  "url": {
+   "type": [
+    "string",
+    "null"
+   ]
+  },
+  "brief_urls": {
+   "$ref": "#/$defs/str_list",
+   "x-proposed": true
+  },
+  "type": {
+   "enum": [
+    "creator_clips",
+    "music_edit",
+    "brand_footage",
+    "gaming",
+    "movie_tv",
+    "podcast",
+    "logo_overlay",
+    "slideshow",
+    "sports",
+    "repost",
+    "ugc"
+   ]
+  },
+  "post_to": {
+   "type": "array",
+   "items": {
+    "$ref": "#/$defs/platform"
+   }
+  },
+  "source": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "kind": {
+     "enum": [
+      "channel",
+      "vod_list",
+      "drive",
+      "frame_io",
+      "provided_files",
+      "search",
+      "own_footage",
+      "app_capture",
+      "any_own_rights"
+     ],
+     "x-proposed-enum": [
+      "own_footage",
+      "app_capture",
+      "any_own_rights"
+     ]
+    },
+    "items": {
+     "$ref": "#/$defs/str_list"
+    },
+    "channel": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "filter": {
+     "type": "object",
+     "additionalProperties": false,
+     "properties": {
+      "must": {
+       "$ref": "#/$defs/str_list"
+      },
+      "not": {
+       "$ref": "#/$defs/str_list"
+      },
+      "newer_than": {
+       "type": [
+        "string",
+        "null"
+       ]
+      }
+     }
+    },
+    "niches_allowed": {
+     "$ref": "#/$defs/str_list",
+     "x-proposed": true
+    },
+    "niches_banned": {
+     "$ref": "#/$defs/str_list",
+     "x-proposed": true
+    },
+    "own_footage_allowed": {
+     "type": "boolean",
+     "x-proposed": true
+    },
+    "outside_footage_allowed": {
+     "type": "boolean",
+     "x-proposed": true
+    },
+    "ad_insert": {
+     "type": "object",
+     "x-proposed": true,
+     "additionalProperties": false,
+     "properties": {
+      "file": {
+       "type": [
+        "string",
+        "null"
+       ]
+      },
+      "whole_uncut": {
+       "type": "boolean"
+      }
+     }
+    },
+    "credit_original_creator": {
+     "type": "boolean",
+     "x-proposed": true
+    }
+   }
+  },
+  "finder": {
+   "type": "array",
+   "items": {
+    "enum": [
+     "chat_heat",
+     "laughs",
+     "speech",
+     "replay_heat",
+     "visual_scenic",
+     "beats",
+     "whole_file"
+    ]
+   }
+  },
+  "length": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "min_s": {
+     "$ref": "#/$defs/range_s"
+    },
+    "max_s": {
+     "$ref": "#/$defs/range_s"
+    },
+    "fixed_s": {
+     "$ref": "#/$defs/range_s"
+    },
+    "lead_in_s": {
+     "$ref": "#/$defs/range_s"
+    },
+    "reaction_s": {
+     "$ref": "#/$defs/range_s"
+    }
+   }
+  },
+  "output": {
+   "type": "object",
+   "x-proposed": true,
+   "additionalProperties": false,
+   "properties": {
+    "kind": {
+     "enum": [
+      "video",
+      "photo_carousel"
+     ]
+    },
+    "aspect": {
+     "enum": [
+      "9:16",
+      "16:9",
+      "1:1",
+      "4:5",
+      "any"
+     ]
+    },
+    "min_height_px": {
+     "type": [
+      "integer",
+      "null"
+     ]
+    },
+    "slides": {
+     "type": "object",
+     "additionalProperties": false,
+     "properties": {
+      "min": {
+       "type": [
+        "integer",
+        "null"
+       ]
+      },
+      "max": {
+       "type": [
+        "integer",
+        "null"
+       ]
+      },
+      "hook_slide": {
+       "type": "boolean"
+      }
+     }
+    }
+   }
+  },
+  "frame": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "layout": {
+     "enum": [
+      "facecam_screen",
+      "center_crop",
+      "subject_track",
+      "blur_fill",
+      "bars",
+      "two_speaker",
+      "speaker_switch",
+      "filler_split",
+      "square_box",
+      "as_is"
+     ]
+    },
+    "blur_fill_allowed": {
+     "type": [
+      "boolean",
+      "null"
+     ]
+    },
+    "filler_asset": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "fill_screen": {
+     "type": "boolean",
+     "x-proposed": true
+    },
+    "keep_visible": {
+     "$ref": "#/$defs/str_list",
+     "x-proposed": true
+    },
+    "blur_on_screen": {
+     "$ref": "#/$defs/str_list",
+     "x-proposed": true
+    }
+   }
+  },
+  "text": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "hook": {
+     "type": "object",
+     "additionalProperties": false,
+     "properties": {
+      "on": {
+       "type": "boolean"
+      },
+      "style": {
+       "type": [
+        "string",
+        "null"
+       ]
+      },
+      "examples": {
+       "$ref": "#/$defs/str_list"
+      },
+      "within_s": {
+       "type": [
+        "number",
+        "null"
+       ],
+       "x-proposed": true
+      },
+      "no_copy_examples": {
+       "type": "boolean",
+       "x-proposed": true
+      }
+     }
+    },
+    "captions": {
+     "type": "object",
+     "additionalProperties": false,
+     "properties": {
+      "on": {
+       "type": "boolean"
+      },
+      "style": {
+       "type": [
+        "string",
+        "null"
+       ]
+      },
+      "emoji": {
+       "type": "boolean"
+      },
+      "required": {
+       "type": "boolean",
+       "x-proposed": true
+      }
+     }
+    },
+    "fixed_lines": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "text"
+      ],
+      "properties": {
+       "text": {
+        "type": "string"
+       },
+       "when": {
+        "enum": [
+         "all",
+         "start",
+         "end"
+        ]
+       }
+      }
+     }
+    },
+    "lyrics": {
+     "type": "object",
+     "additionalProperties": false,
+     "properties": {
+      "on": {
+       "type": "boolean"
+      },
+      "source_text": {
+       "type": [
+        "string",
+        "null"
+       ]
+      }
+     }
+    },
+    "no_text_over": {
+     "$ref": "#/$defs/str_list"
+    },
+    "language": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "languages_allowed": {
+     "$ref": "#/$defs/str_list",
+     "x-proposed": true
+    },
+    "must_mention": {
+     "$ref": "#/$defs/str_list",
+     "x-proposed": true
+    },
+    "cta": {
+     "type": "object",
+     "x-proposed": true,
+     "additionalProperties": false,
+     "properties": {
+      "required": {
+       "type": "boolean"
+      },
+      "text": {
+       "type": [
+        "string",
+        "null"
+       ]
+      },
+      "where": {
+       "enum": [
+        "video_end",
+        "caption",
+        "either"
+       ]
+      },
+      "card_file": {
+       "type": [
+        "string",
+        "null"
+       ]
+      }
+     }
+    }
+   }
+  },
+  "brand": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "logo": {
+     "type": "object",
+     "additionalProperties": false,
+     "properties": {
+      "file": {
+       "type": [
+        "string",
+        "null"
+       ]
+      },
+      "place": {
+       "enum": [
+        "corner",
+        "bottom_banner",
+        "midroll_freeze",
+        "full_screen_card",
+        "notification",
+        "top"
+       ],
+       "x-proposed-enum": [
+        "full_screen_card",
+        "notification",
+        "top"
+       ]
+      },
+      "loop": {
+       "type": "boolean"
+      },
+      "required": {
+       "type": "boolean",
+       "x-proposed": true
+      },
+      "size": {
+       "enum": [
+        "small",
+        "large"
+       ],
+       "x-proposed": true
+      },
+      "whole_clip": {
+       "type": "boolean",
+       "x-proposed": true
+      },
+      "pick_one_of": {
+       "type": "boolean",
+       "x-proposed": true
+      },
+      "no_alter": {
+       "type": "boolean",
+       "x-proposed": true
+      }
+     }
+    },
+    "ban_logos": {
+     "$ref": "#/$defs/str_list"
+    },
+    "ban_ai_content": {
+     "type": "boolean"
+    },
+    "ban_other_watermarks": {
+     "type": "boolean",
+     "x-proposed": true
+    },
+    "keep_brand_visible": {
+     "type": "boolean",
+     "x-proposed": true
+    }
+   }
+  },
+  "audio": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "mode": {
+     "enum": [
+      "original",
+      "song_replace",
+      "music_bed",
+      "mute_for_in_app_sound"
+     ]
+    },
+    "song_file": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "snippet_offset_s": {
+     "type": [
+      "number",
+      "null"
+     ]
+    },
+    "beat_sync": {
+     "type": "boolean"
+    },
+    "sound_name": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "x-proposed": true
+    },
+    "sound_options": {
+     "$ref": "#/$defs/str_list",
+     "x-proposed": true
+    },
+    "in_app_sound_required": {
+     "type": "boolean",
+     "x-proposed": true
+    },
+    "from_first_second": {
+     "type": "boolean",
+     "x-proposed": true
+    },
+    "added_music": {
+     "enum": [
+      "allowed",
+      "forbidden",
+      "platform_trending_low",
+      "required_trending"
+     ],
+     "x-proposed": true
+    },
+    "dialogue_must_stay_audible": {
+     "type": "boolean",
+     "x-proposed": true
+    },
+    "voiceover": {
+     "enum": [
+      "required",
+      "allowed",
+      "forbidden"
+     ],
+     "x-proposed": true
+    },
+    "ban_ai_voice": {
+     "type": "boolean",
+     "x-proposed": true
+    }
+   }
+  },
+  "rules": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "no_swearing": {
+     "type": "boolean"
+    },
+    "no_negativity_about": {
+     "$ref": "#/$defs/str_list"
+    },
+    "no_repeat_moments": {
+     "type": "boolean"
+    },
+    "disclosure": {
+     "enum": [
+      "require_#ad",
+      "forbid_#ad",
+      "none"
+     ]
+    },
+    "banned_topics": {
+     "$ref": "#/$defs/str_list",
+     "x-proposed": true
+    },
+    "banned_terms": {
+     "$ref": "#/$defs/str_list",
+     "x-proposed": true
+    },
+    "must_show": {
+     "$ref": "#/$defs/str_list",
+     "x-proposed": true
+    },
+    "no_out_of_context": {
+     "type": "boolean",
+     "x-proposed": true
+    },
+    "no_false_claims": {
+     "type": "boolean",
+     "x-proposed": true
+    },
+    "effort": {
+     "enum": [
+      "low",
+      "standard",
+      "high"
+     ],
+     "x-proposed": true
+    },
+    "follow_reference_style": {
+     "type": "boolean",
+     "x-proposed": true
+    },
+    "max_reposts_same_video": {
+     "type": [
+      "integer",
+      "null"
+     ],
+     "x-proposed": true
+    },
+    "no_spoilers": {
+     "type": "boolean",
+     "x-proposed": true
+    }
+   }
+  },
+  "post_caption": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "required_first_line": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "required_text": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "tags": {
+     "type": "object",
+     "additionalProperties": {
+      "type": "string"
+     }
+    },
+    "hashtags": {
+     "$ref": "#/$defs/str_list",
+     "x-proposed": true
+    },
+    "hashtag_count": {
+     "type": "object",
+     "x-proposed": true,
+     "additionalProperties": false,
+     "properties": {
+      "min": {
+       "type": [
+        "integer",
+        "null"
+       ]
+      },
+      "max": {
+       "type": [
+        "integer",
+        "null"
+       ]
+      }
+     }
+    },
+    "exact": {
+     "type": "boolean",
+     "x-proposed": true
+    },
+    "unique_per_post": {
+     "type": "boolean",
+     "x-proposed": true
+    },
+    "must_not_look_like_ad": {
+     "type": "boolean",
+     "x-proposed": true
+    },
+    "pinned_comment": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "x-proposed": true
+    },
+    "link_in_description": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "x-proposed": true
+    },
+    "language": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "x-proposed": true
+    }
+   }
+  },
+  "pay": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "cpm_usd": {
+     "type": [
+      "number",
+      "null"
+     ]
+    },
+    "min_payout_usd": {
+     "type": [
+      "number",
+      "null"
+     ]
+    },
+    "max_payout_usd": {
+     "type": [
+      "number",
+      "null"
+     ]
+    },
+    "max_per_creator_usd": {
+     "type": [
+      "number",
+      "null"
+     ],
+     "x-proposed": true
+    },
+    "budget_total_usd": {
+     "type": [
+      "number",
+      "null"
+     ],
+     "x-proposed": true
+    },
+    "budget_left_usd": {
+     "type": [
+      "number",
+      "null"
+     ],
+     "x-proposed": true
+    }
+   }
+  },
+  "eligibility": {
+   "type": "object",
+   "x-proposed": true,
+   "additionalProperties": false,
+   "properties": {
+    "audience": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "tier1_min_pct": {
+     "type": [
+      "number",
+      "null"
+     ]
+    },
+    "min_views": {
+     "type": [
+      "integer",
+      "null"
+     ]
+    },
+    "min_engagement_pct": {
+     "type": [
+      "number",
+      "null"
+     ]
+    },
+    "min_followers": {
+     "type": [
+      "integer",
+      "null"
+     ]
+    },
+    "analytics_proof": {
+     "type": "boolean"
+    }
+   }
+  },
+  "account": {
+   "type": "object",
+   "x-proposed": true,
+   "additionalProperties": false,
+   "properties": {
+    "dedicated_page": {
+     "type": "boolean"
+    },
+    "new_account": {
+     "enum": [
+      "required",
+      "forbidden",
+      "either"
+     ]
+    },
+    "display_name": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "handle": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "bio_must_include": {
+     "$ref": "#/$defs/str_list"
+    },
+    "link_in_bio": {
+     "type": "boolean"
+    },
+    "link_in_bio_after": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "warmup_days": {
+     "type": [
+      "integer",
+      "null"
+     ]
+    },
+    "niche": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "face_on_camera": {
+     "enum": [
+      "required",
+      "allowed",
+      "faceless_ok"
+     ]
+    }
+   }
+  },
+  "posting": {
+   "type": "object",
+   "x-proposed": true,
+   "additionalProperties": false,
+   "properties": {
+    "submit_within_min": {
+     "type": [
+      "integer",
+      "null"
+     ]
+    },
+    "keep_live_days": {
+     "type": [
+      "integer",
+      "null"
+     ]
+    },
+    "max_posts_per_day": {
+     "type": [
+      "integer",
+      "null"
+     ]
+    },
+    "max_posts_per_account": {
+     "type": [
+      "integer",
+      "null"
+     ]
+    },
+    "approval_before_post": {
+     "type": "boolean"
+    },
+    "likes_visible": {
+     "type": "boolean"
+    },
+    "no_collab": {
+     "type": "boolean"
+    },
+    "no_boosting": {
+     "type": "boolean"
+    },
+    "native_photo_mode": {
+     "type": "boolean"
+    },
+    "only_platforms": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/platform"
+     }
+    }
+   }
+  },
+  "needs": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "x-proposed": true,
+   "description": "capability codes the clip needs (tools/brief2card/capabilities.py); derived, not authored"
+  },
+  "gaps": {
+   "type": "array",
+   "x-proposed": true,
+   "items": {
+    "type": "object",
+    "required": [
+     "code"
+    ],
+    "properties": {
+     "code": {
+      "type": "string"
+     },
+     "evidence": {
+      "type": "string"
+     },
+     "covered_by_p1": {
+      "type": "boolean"
+     }
+    }
+   }
+  },
+  "provenance": {
+   "type": "object",
+   "x-proposed": true
+  },
+  "notes": {
+   "type": [
+    "string",
+    "null"
+   ]
+  }
+ }
+}
