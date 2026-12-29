@@ -117,10 +117,17 @@ jobs:
           ffmpeg -version | head -1
       - name: Finder models (CED-tiny + WeSpeaker CAM++, sha256-pinned; sets UCL_CED_DIR / UCL_SPK_MODEL)
         run: bash ci/finder_models.sh
-      - name: Card assets (songs, logos, filler from asset_urls)
+      - name: Restore card asset cache (files by sha256)
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ucl_assets
+          key: card-assets-v1-${{ hashFiles('campaigns/cards/*.json') }}
+          restore-keys: card-assets-v1-
+      - name: Card assets (songs, logos, filler from asset_urls; Drive / direct; sha256 pinned in the card)
         env:
           CARD: ${{ matrix.card }}
-        run: python3 -m bulk.card assets "$CARD"
+          UCL_ASSET_CACHE: ~/.cache/ucl_assets
+        run: python3 -m bulk.card assets "$CARD" --require-sha
       - name: Render one clip
         env:
           CARD: ${{ matrix.card }}

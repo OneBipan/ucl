@@ -687,7 +687,7 @@
   },
   "asset_urls": {
    "type": "object",
-   "description": "relative path (as used in this card) -> public URL; the queue workflow downloads a missing asset before rendering"
+   "description": "relative path (as used in this card) -> public URL (Google Drive share link, Dropbox, or direct file) or {url, sha256}; the queue workflow fetches it before rendering and refuses a file whose sha256 is not pinned or does not match (bulk/assets.py)"
   }
  }
 }

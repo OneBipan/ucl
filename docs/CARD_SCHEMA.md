@@ -42,7 +42,7 @@ python -m bulk.qa_card clip.mp4 --card x.json --edl clip.edl.json
 | `rules` | `{no_swearing, no_negativity_about[], no_repeat_moments, disclosure: require_#ad\|forbid_#ad\|none}` | post caption #ad; others = agent judgment (gap warnings) |
 | `post_caption` | `{required_first_line, required_text, tags{platform or "all": "@x" or "@x in title"}, hashtags[], unique_line: hook\|none}` | post_caption.txt |
 | `qa` | `{extra_banned_text[], rank_weights{motion, detail, loud, length, finder}}` | qa_card |
-| `asset_urls` | `{relative path: url}` | queue downloads missing assets |
+| `asset_urls` | `{relative path: url \| {url, sha256}}` | fetched on the runner by `python -m bulk.card assets --require-sha` (bulk/assets.py): Google Drive share links (file/d/<id>, open?id=, uc?id=) -> public direct download, Dropbox dl=1, any direct http(s) file; sha256 must be pinned for the queue (refused otherwise), a mismatch is refused and removed; an HTML page (not public) refused; cached by sha256. `python -m bulk.card asset-pin <card>` downloads once and writes the sha256s into the card. Song files for song_replace / music_bed / music_edit come this way |
 | `gaps[]` | strings | carried as warnings |
 
 Unknown keys are kept and reported as warnings (forward compatible). Paths in a card are relative to the card, then the

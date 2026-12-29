@@ -15,7 +15,9 @@ CLI:
   python -m bulk.card render <card> --source ID=PATH ... --moments moments.json --out DIR [--max N] [--only K]
   python -m bulk.card queue-plan <card>... [--moments-dir DIR] [--max-jobs 20]  -> matrix json (one job per clip)
   python -m bulk.card post-caption <card> [--hook TEXT]
-  python -m bulk.card assets <card>                      download missing files listed in the card's asset_urls
+  python -m bulk.card assets <card> [--require-sha] [--dest D]   fetch the card's asset_urls (Drive / Dropbox / direct URL; sha256
+                                                         checked; bulk/assets.py)
+  python -m bulk.card asset-pin <card> [--dest D]        fetch once and write each file's sha256 into the card's asset_urls
 """
 import copy, json, os, re, sys
 
@@ -161,6 +163,12 @@ def validate(card):
             urls = r.get("asset_urls") or {}
             if all(m and m in urls for m in miss): warns.append(f"audio song file(s) {miss} not here yet; the queue downloads them from asset_urls")
             else: errs.append(f"audio.mode {am} needs audio.song_file / song_files that exist (missing: {miss})")
+    from . import assets as AS
+    for rel, v in (r.get("asset_urls") or {}).items():
+        try:
+            AS.safe_rel(rel); url, sha = AS.entry(v); AS.direct_url(url)
+            if not sha: warns.append(f"asset_urls {rel}: no sha256 pinned (the queue refuses unpinned assets; run python -m bulk.card asset-pin <card>)")
+        except AS.AssetError as ex: errs.append(f"asset_urls {rel}: {ex}")
     lg = _g(r, "brand", "logo") or {}
     if lg and lg.get("file") and not _file_ok(lg["file"], card): errs.append(f"brand.logo.file {lg['file']} not found")
     for f in _g(r, "brand", "ban_logo_files", default=[]) or []:
@@ -249,17 +257,14 @@ def main(a):
         print(json.dumps(resolve(load(a[1])), indent=1, ensure_ascii=False)); return 0
     if cmd == "spec":
         print(json.dumps(to_spec(load(a[1])), indent=1, ensure_ascii=False, default=str)); return 0
-    if cmd == "assets":                                       # download a card's missing asset_urls (queue workflow)
-        import urllib.request
-        c = load(a[1]); base = REPO; got = []
-        for rel, url in (c.get("asset_urls") or {}).items():
-            if not url or os.path.isabs(rel) or ".." in rel.split("/"): continue
-            p = os.path.join(base, rel)
-            if os.path.exists(p): continue
-            os.makedirs(os.path.dirname(p), exist_ok=True)
-            with urllib.request.urlopen(url, timeout=120) as r, open(p + ".part", "wb") as f: f.write(r.read())
-            os.replace(p + ".part", p); got.append(rel)
-        print(json.dumps({"card": a[1], "downloaded": got})); return 0
+    if cmd == "assets":                                       # fetch a card's asset_urls (queue workflow): Drive / Dropbox / direct, sha256-checked
+        from . import assets as AS
+        c = load(a[1]); rows = AS.fetch_all(c.get("asset_urls") or {}, _arg(a, "--dest", REPO), require_sha="--require-sha" in a)
+        print(json.dumps({"card": a[1], "assets": rows}, ensure_ascii=False)); return 1 if any(r["status"] == "error" for r in rows) else 0
+    if cmd == "asset-pin":                                    # fetch here once and write each sha256 into the card file
+        from . import assets as AS
+        rows = AS.pin(a[1], _arg(a, "--dest", REPO))
+        print(json.dumps({"card": a[1], "assets": rows}, ensure_ascii=False)); return 1 if any(r["status"] == "error" for r in rows) else 0
     if cmd == "post-caption":
         from . import post_caption as PC
         print(PC.render_text(PC.build(resolve(load(a[1])), hook=_arg(a, "--hook")))); return 0
