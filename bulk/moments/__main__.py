@@ -6,6 +6,11 @@
   run <inputs_dir> <out_dir> --source ID [--campaign C] [--overrides O] [--overrides-env VAR] [--dur S] [--job-id J] [--force]
                                                   -> moments.json, fetch_plan.json, fetch_answer.json, fetch_sections.sh,
                                                      candidates.json (+ agent_request.json), summary.json
+  fv2 <out_dir> --source ID (--url-file F | --from-finders DIR) [--campaign C] [--overrides-env VAR] [--card card.json]
+      [--job-id J] [--dur S] [--threads N] [--work D] [--force]
+                                                  runner (network + models): finders-v2 pipeline (bulk/finders) instead of
+                                                  collect + run, same output files (bulk/moments/fv2.py; switch
+                                                  moments.finders_v2 / bulk.yml input finders=v2)
   winpack <engine_dir> <job.json> <moments_dir> <job_dir> --source ID [--campaign C] [--overrides-env VAR] [--work D] [--log F]
                                                   runner only (engine + network): fetch + analyse ONLY the moment windows ->
                                                   pack in <job_dir>, candidates_win.json, signals_win.json, winpack.json
@@ -115,6 +120,9 @@ def main(a):
             print(f"moments: {summ['moments']} kept, {summ['dropped']} dropped, {len(summ['windows'])} windows, fetch {summ['fetch_s']} s "
                   f"of {summ['dur_s']} s ({summ['share_of_source'] * 100:.1f} %), signals {','.join(summ['signals_used']) or '-'}, verdict {summ['verdict']}")
             return 0
+        if a[0] == "fv2":
+            from . import fv2 as F2
+            return F2.main(a[1:])
         if a[0] == "winpack":
             from . import winpack as WP
             return WP.main(a[1:])

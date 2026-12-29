@@ -225,6 +225,9 @@
   "merge_gap_s": 8,
   "max_fetch_share": 0.3,
   "support_bonus": 0.15,
+  "finders_v2": false,
+  "v2_finders": ["chat_heat", "laughs", "screams", "cheers", "audio_transient", "speech", "replay_heat"],
+  "v2_speech_scope": "around",
   "signals": {
    "_doc": "each signal: enabled + weight (0-5) + its own settings; python -m bulk.moments signals lists them with platforms and status",
    "viewer_clips": {"enabled": true, "weight": 2.0},

@@ -16,6 +16,11 @@ name: bulk
 #                  a pack in the analyze layout, candidates rebuilt on the window transcript, compliance-flagged ones not
 #                  planned -> bulk/plan.py -> clamp to the analysed windows) -> matrix + render + output QA + verdict exactly
 #                  as before, reading plans + pack from the encrypted winpack artifact instead of jobs/ + packs/.
+#  finders=v2 (or campaign spec moments.finders_v2=true; default off, 2026-12-29): the moments job runs the finders-v2
+#                  pipeline (python -m bulk.moments fv2: bulk/sources + bulk/finders chat_heat / CED-tiny tags / audio_transient /
+#                  faster-whisper speech / voice_gate (WeSpeaker CAM++) / combine + merge) instead of collect + run, with the same
+#                  output files, so shards / winpack / plan / render read them unchanged. Deps: requirements.finders.lock;
+#                  models: ci/finder_models.sh (sha256-pinned, cached). summary stays numbers only; finder text is encrypted.
 #  Campaign spec (docs/CAMPAIGN_SPEC.md): resolved once per job by `python -m bulk.spec resolve <campaign> <type>` from
 #  presets/_default/campaign.json <- presets/<campaign>/ <- by_footage <- the optional `overrides` input; its sha256 is logged
 #  and written to verdict.json with the keys the engine could not honour (spec_unhonoured).
@@ -55,6 +60,10 @@ on:
         default: "false"
       render_engine:
         description: "render only: who makes the final video. empty = the campaign spec (render.engine, default engine); repo = bulk/render executes each clip's EDL; engine = the encrypted engine"
+        required: false
+        default: ""
+      finders:
+        description: "moments / render from_moments: moment finder. empty = campaign spec moments.finders_v2 (default off = collect + score); v2 = finders-v2 pipeline (bulk/moments/fv2.py); v1 = collect + score"
         required: false
         default: ""
 permissions:
@@ -210,11 +219,13 @@ jobs:
     needs: tests
     if: inputs.stage == 'moments' || (inputs.stage == 'render' && inputs.from_moments == 'true')
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 45          # collect + score: ~2-5 min; finders v2 on a 1-3 h stream: ~8-25 min
     outputs:
       shards: ${{ steps.shards.outputs.shards }}
+      finders: ${{ steps.fsw.outputs.finders }}
     env:
       OUT: ${{ github.workspace }}/../out
+      UCL_MODELS: ${{ github.workspace }}/../ucl-models
     steps:
       - uses: actions/checkout@v4
         with:
@@ -224,11 +235,41 @@ jobs:
             docs
             jobs
             packs
+            campaigns
+            ci
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Which moment finder (input finders, else campaign spec moments.finders_v2; default v1 = collect + score)
+        id: fsw
+        env:
+          CAMPAIGN: ${{ inputs.campaign }}
+          OVR: ${{ inputs.overrides }}
+          FIN: ${{ inputs.finders }}
+        run: |
+          case "$CAMPAIGN" in *[!A-Za-z0-9_-]*|"") echo "bad campaign"; exit 1;; esac
+          F=$(python3 -m bulk.moments fv2 --which --campaign "$CAMPAIGN" --overrides-env OVR --finders-env FIN)
+          echo "finders=$F" >> "$GITHUB_OUTPUT"; echo "moment finder: $F"
       - name: Install yt-dlp + curl_cffi (versions pinned in requirements.lock)
+        if: steps.fsw.outputs.finders == 'v1'
         run: python -m pip install -q $(grep -E '^(yt-dlp|curl_cffi)==' requirements.lock)
+      - name: Restore finder model cache (CED-tiny, CAM++, TwitchDownloaderCLI, Whisper base.en)
+        if: steps.fsw.outputs.finders == 'v2'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ github.workspace }}/../ucl-models
+            ~/.cache/huggingface
+          key: finder-models-v1-${{ hashFiles('ci/finder_models.sh') }}
+      - name: Install finders v2 (ffmpeg + requirements.finders.lock + models, sha256-pinned)
+        if: steps.fsw.outputs.finders == 'v2'
+        run: |
+          t0=$(date +%s); mkdir -p "$OUT/logs"
+          command -v ffmpeg > /dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null; }
+          python -m pip install -q -r requirements.finders.lock
+          bash ci/finder_models.sh --twitch
+          python -c "import sherpa_onnx, faster_whisper, librosa, cv2; print('finder deps ok', sherpa_onnx.__version__)"
+          { times > "$RUNNER_TEMP/cpu.t"; python3 "$GITHUB_WORKSPACE/bulk/cputime.py" add "$OUT/logs/cpu.txt" finders_install "$t0" "$RUNNER_TEMP/cpu.t" > /dev/null || true; }; echo "finders_install $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"
       - name: Source url (to a file, never printed) + transcript words / duration from the pack when one exists
         env:
           UCL_KEY: ${{ secrets.UCL_KEY }}
@@ -253,6 +294,7 @@ jobs:
           fi
           echo "pack words: $([ -s "$OUT/inputs/words.json" ] && echo yes || echo no); pack duration: $(cat "$RUNNER_TEMP/dur" 2>/dev/null || echo none)"
       - name: Collect moment inputs (metadata, captions, chat replay, viewer clips; no video)
+        if: steps.fsw.outputs.finders == 'v1'
         env:
           CAMPAIGN: ${{ inputs.campaign }}
           OVR: ${{ inputs.overrides }}
@@ -262,6 +304,7 @@ jobs:
           python3 -m bulk.moments collect - "$OUT/inputs" --url-file "$RUNNER_TEMP/url" --campaign "$CAMPAIGN" --overrides-env OVR $D | tee "$OUT/logs/collect.log"
           rm -f "$RUNNER_TEMP/url"; { times > "$RUNNER_TEMP/cpu.t"; python3 "$GITHUB_WORKSPACE/bulk/cputime.py" add "$OUT/logs/cpu.txt" collect "$t0" "$RUNNER_TEMP/cpu.t" > /dev/null || true; }; echo "collect $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"
       - name: Score moments, fetch plan, candidates
+        if: steps.fsw.outputs.finders == 'v1'
         env:
           CAMPAIGN: ${{ inputs.campaign }}
           OVR: ${{ inputs.overrides }}
@@ -273,6 +316,24 @@ jobs:
           { times > "$RUNNER_TEMP/cpu.t"; python3 "$GITHUB_WORKSPACE/bulk/cputime.py" add "$OUT/logs/cpu.txt" moments "$t0" "$RUNNER_TEMP/cpu.t" > /dev/null || true; }; echo "moments $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"; cat "$OUT/logs/times.txt"
           mkdir -p "$RUNNER_TEMP/pub"; cp "$OUT/moments/summary.json" "$RUNNER_TEMP/pub/summary.json"; cat "$RUNNER_TEMP/pub/summary.json"
           python3 "$GITHUB_WORKSPACE/bulk/cputime.py" json "$OUT/logs/cpu.txt" > "$RUNNER_TEMP/pub/cpu.json" || true      # numbers only
+      - name: Finders v2 (source adapter -> finders -> voice_gate -> combine; same output files as collect + score)
+        if: steps.fsw.outputs.finders == 'v2'
+        env:
+          CAMPAIGN: ${{ inputs.campaign }}
+          OVR: ${{ inputs.overrides }}
+          SRC: ${{ inputs.source }}
+          JOB: ${{ inputs.job }}
+        run: |
+          t0=$(date +%s); D=""; [ -s "$RUNNER_TEMP/dur" ] && D="--dur $(cat "$RUNNER_TEMP/dur")"
+          CARD=""; [ -f "campaigns/cards/$CAMPAIGN.json" ] && CARD="--card campaigns/cards/$CAMPAIGN.json"
+          # finder logs can name the source (yt-dlp / platform errors): they stay in $OUT/logs (encrypted); only the summary line is printed
+          rc=0; python3 -m bulk.moments fv2 "$OUT/moments" --source "$SRC" --url-file "$RUNNER_TEMP/url" --campaign "$CAMPAIGN" --overrides-env OVR \
+            --job-id "$JOB" --work "$RUNNER_TEMP/fv2" --threads 4 $D $CARD > "$OUT/logs/finders.log" 2>&1 || rc=$?
+          rm -f "$RUNNER_TEMP/url"; grep '^finders_v2 moments:' "$OUT/logs/finders.log" || echo "finders v2 failed rc=$rc (details: logs/finders.log in the encrypted moments artifact)"
+          { times > "$RUNNER_TEMP/cpu.t"; python3 "$GITHUB_WORKSPACE/bulk/cputime.py" add "$OUT/logs/cpu.txt" finders "$t0" "$RUNNER_TEMP/cpu.t" > /dev/null || true; }; echo "finders $(( $(date +%s)-t0 ))" >> "$OUT/logs/times.txt"; cat "$OUT/logs/times.txt"
+          mkdir -p "$RUNNER_TEMP/pub"; if [ -s "$OUT/moments/summary.json" ]; then cp "$OUT/moments/summary.json" "$RUNNER_TEMP/pub/summary.json"; cat "$RUNNER_TEMP/pub/summary.json"; fi
+          python3 "$GITHUB_WORKSPACE/bulk/cputime.py" json "$OUT/logs/cpu.txt" > "$RUNNER_TEMP/pub/cpu.json" || true      # numbers only
+          rm -rf "$RUNNER_TEMP/fv2"; exit $rc
       - name: Winpack shard plan (render from_moments only; LPT over N = ceil(cost / 40 s) <= 20 jobs; public = numbers only)
         id: shards
         if: inputs.stage == 'render' && inputs.from_moments == 'true'

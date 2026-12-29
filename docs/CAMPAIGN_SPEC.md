@@ -192,6 +192,9 @@ Reader = module that reads the key. RESERVED = documented, not built: when switc
 | `moments.merge_gap_s` | number range 0..120 | `8` | fetch windows closer than this are fetched once (merged) | bulk/moments/score.py + fetchplan.py |
 | `moments.max_fetch_share` | number range 0.01..1 | `0.3` | fetch budget: windows cover at most this share of the source (lowest scores dropped) | bulk/moments/score.py |
 | `moments.support_bonus` | number range 0..2 | `0.15` | score bonus per extra signal that agrees at the peak | bulk/moments/score.py |
+| `moments.finders_v2` | bool | `false` | moments stage uses the finders-v2 pipeline (bulk/sources + bulk/finders: chat_heat, CED-tiny tags, audio_transient, faster-whisper speech, voice_gate, combine + merge) instead of collect + score; same output files; bulk.yml input `finders` (v1 / v2) overrides it per run | bulk/moments/fv2.py |
+| `moments.v2_finders` | list of finder names | `["chat_heat", "laughs", "screams", "cheers", "audio_transient", "speech", "replay_heat"]` | finders run when finders_v2 is on and no campaign card names its own | bulk/moments/fv2.py |
+| `moments.v2_speech_scope` | choice around \| all | `around` | speech (Whisper) only around the other finders' candidates, or the whole source | bulk/moments/fv2.py |
 | `moments.signals.viewer_clips.enabled` | bool | `true` | viewer clips of the VOD (Twitch GQL, Kick clips API) | bulk/moments/series.py b_viewer_clips (+ collect.py) |
 | `moments.signals.viewer_clips.weight` | number range 0..5 | `2.0` | weight | bulk/moments/score.py |
 | `moments.signals.youtube_heatmap.enabled` | bool | `true` | YouTube Most replayed (yt-dlp heatmap, watch-page markers fallback) | bulk/moments/series.py b_youtube_heatmap (+ collect.py) |

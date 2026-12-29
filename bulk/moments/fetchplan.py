@@ -67,8 +67,11 @@ def candidates(res, words, S, plan):
     rows = []
     for m in res["moments"]:
         p = m["peak"]; wa, wb = m["window"]
-        s, e = max(wa, p - lead), min(wb, p + tail)
-        s, e = _snap(words, s, e, wa, wb)
+        if m.get("clip"):                 # finders-v2 moment (bulk/moments/fv2.py): its own snapped edges, kept inside the window
+            s, e = max(wa, float(m["clip"][0])), min(wb, float(m["clip"][1]))
+        else:
+            s, e = max(wa, p - lead), min(wb, p + tail)
+            s, e = _snap(words, s, e, wa, wb)
         if e - s > hi_len: s = max(wa, p - min(lead, hi_len - tail)); e = min(wb, s + hi_len)
         if e - s < lo_len: e = min(wb, s + lo_len); s = max(wa, e - lo_len)
         text = " ".join(w["w"] for w in (words or []) if s <= w["s"] < e)

@@ -52,6 +52,7 @@ def status_of(key):
         st = {"bridge": "rendered", "geometry": "geometry only (engine framing + REVIEW framing_fallback)", "engine": "engine fallback"}[r]
         return st + ("; drawn by bulk/render when render.engine=repo" if r == "geometry" and LY.LAYOUTS[m.group(1)].get("repo") else "")
     if key == "moments.enabled": return "stage moments (bulk/moments; bulk.yml stage=moments)"
+    if key == "moments.finders_v2": return "built (bulk/moments/fv2.py: finders-v2 in the moments job; bulk.yml input finders=v2|v1 overrides; default off)"
     if key in ("title.auto_avoid", "captions.auto_avoid") or key.startswith("text.avoid."):
         return "built (bulk/render/avoid.py, render.engine=repo; engine path: not applied)"
     if key.startswith("render.edge_text."): return "built (bulk/edgetext.py via bulk/render, render.engine=repo; facecam_screen panels)"

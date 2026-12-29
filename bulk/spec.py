@@ -67,6 +67,9 @@ CHOICES = {
     "framing.layouts.passthrough.fit": ("blur_pad", "black_pad", "crop"),
     "framing.layouts.gaming_facecam.cam_position": ("top", "bottom"),
     "render.engine": ("engine", "repo"),
+    "moments.v2_speech_scope": ("around", "all"),
+    "moments.v2_finders[]": ("chat_heat", "laughs", "screams", "cheers", "audio_transient", "impacts", "crashes", "speech", "replay_heat",
+                              "visual_scenic", "whole_file", "beats"),
 }
 RANGES = {
     "output.width": (240, 4096), "output.height": (240, 4096),
