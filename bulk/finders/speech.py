@@ -67,6 +67,7 @@ def run(ctx, cfg=None):
     c = dict(DEFAULT, **(cfg or {}))
     try: segs = ctx.audio_segments(c["scope"], c["around_s"])
     except Exception as ex: return {"candidates": [], "series": {}, "info": {"skipped": f"no audio: {str(ex)[:200]}"}}
+    ctx.speech_segs = list(segs)                  # voice_gate embeds sentences from the same audio
     words, covered, chunks = [], 0.0, []
     for off, wav in segs:                         # words in seconds from ctx.t0
         x, sr = read_wav(wav); covered += len(x) / sr; rel = off - ctx.t0

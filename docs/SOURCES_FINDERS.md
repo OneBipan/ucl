@@ -3,7 +3,9 @@
 Code: `bulk/sources/` (where footage comes from) and `bulk/finders/` (where the moments are). Tests:
 `bulk/tests/test_finders_v2.py` (offline: fixtures + synthetic signals, no network). Zero paid services: yt-dlp
 (Unlicense), TwitchDownloaderCLI (MIT), gdown (MIT), faster-whisper (MIT) + Whisper base.en (MIT), CED-tiny via
-sherpa-onnx (Apache-2.0), OpenCV / PySceneDetect (BSD), ffmpeg, YuNet face model (OpenCV Zoo, MIT; facecam prototype).
+sherpa-onnx (Apache-2.0), OpenCV / PySceneDetect (BSD), ffmpeg, YuNet face model (OpenCV Zoo, MIT; facecam prototype),
+WeSpeaker CAM++ speaker embedding `wespeaker_en_voxceleb_CAM++.onnx` (Apache-2.0, 29 MB, sha256 00eddc01af58afef..., from
+github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models; voice_gate).
 
 Borrowed ideas (2026-12-29 OSS bake-off, `CLIPPING-system/02_work/oss_bakeoff/REPORT.md`):
 - `bulk/finders/audio_transient.py`: scoring design adapted from **highlight-detector** (github.com/uralozden/highlight-detector,
@@ -39,6 +41,7 @@ src.fetch_heatmap()                      # YouTube "most replayed"
 
 Environment (all optional): `UCL_YTDL_COOKIES` = Netscape cookies.txt passed to yt-dlp (module and CLI),
 `UCL_YTDL_PROXY` = proxy URL for yt-dlp, `UCL_POT_URL` = bgutil PO-token HTTP server, `UCL_CED_DIR` = CED model dir,
+`UCL_SPK_MODEL` = speaker model file or the dir holding wespeaker_en_voxceleb_CAM++.onnx (voice_gate; without it the gate is skipped),
 `HF_HOME` = where the Whisper model is cached.
 
 ## 2. Finders
@@ -54,12 +57,42 @@ are visible to later ones.
 | speech | faster-whisper base.en int8, word timestamps + VAD. Timed words for edges and text; punchline candidates from reaction phrases x loudness, plus **agreement**: a line followed (within -2..+12 s) by a chat burst, chat laughter or a laugh / cheer tag. | 127-214 (around); ~0.2 CPU s per transcribed second |
 | audio_transient (= impacts / crashes) | sound hits with no words or laugh: spectral flux + loudness vs the TRAILING 120 s median, and an impact check (level step >= 6 dB vs the 3 s before; a step out of near-silence, i.e. an unmute, is skipped). Weight 0.55 in the combiner: it lifts a moment another finder backs (crash + scream tag). Never passes alone unless run with `solo: true` (cutscene sound effects are hits too). | <1 (0.2 s per 10 min) |
 | replay_heat | YouTube most-replayed peaks | ~0 |
+| voice_gate (after the finders, on whenever speech ran; `voice_gate: {"on": false}` in card or cfg turns it off) | streamer vs game / video audio: speaker embedding (CAM++) per sentence, streamer enrolled without labels as the cluster spread over the most distinct minutes; laughter / cheer tags, speech lines and tag-based speech agreement re-weighted by p(streamer). Screams and sound hits are not gated. See section 2b. | 17 (around, 291 sentences) - 58 (all) |
 | visual_scenic | 144p 4 fps proxy: cuts (PySceneDetect), optical flow, clean-frame score, overlay boxes (facecam / HUD) | 46 |
 | beats | song tempo / bars / drop (helper for montage cards) | <1 per song |
 | whole_file | the whole short post is the moment | 0 |
 
 `audio_segments(scope="around")`: windows run from `around_s` before a candidate's start to `1.5 x around_s` after its
 end (capped at peak + 60 s), so the follow-up line after a chat burst is transcribed too.
+
+## 2b. voice_gate (bulk/finders/voice_gate.py)
+
+Problem: CED and Whisper hear the game too (cutscene laughter, applause, NPC dialogue) and scored it as the streamer's
+reaction. The gate asks, per candidate, "is this the streamer's mic voice?" with CPU only:
+
+1. Embed every transcribed sentence (>= 1 s; short lines padded around their centre) with the CAM++ speaker model
+   through sherpa-onnx (~0.06 CPU s per sentence, 1 thread).
+2. Enroll the streamer without labels: average-linkage cosine clustering (>= 0.45) of the sentence embeddings, at most
+   400 sentences (even sample over time); the streamer is the cluster spread over the most distinct minutes (NPC /
+   video voices come in scenes, the streamer talks all stream), ties by seconds; needs >= 3 sentences and >= 8 s or the
+   gate is skipped (info says why). `enroll_spans` [[a, b], ...] (e.g. the stream's opening talk) override the clustering.
+3. p = (cosine to the centroid - 0.12) / (0.30 - 0.12), clipped; score x (0.2 + 0.8 p) for speech lines and laughter /
+   cheer tags. A line "agreed with" by a laughter / cheer tag keeps only p(that laughter) of its agreement (the tag
+   curve's peak in the agreement window, embedded over [peak - 1, peak + 2] s). Signals: voice_sim, voice_p,
+   voice_gate, speech_agree_gated_from; `why` gets "voice: streamer / not the streamer (sim x)". report.json
+   `voice_gate` has the enrollment (top clusters), counts and CPU.
+4. Not gated: screams (a game scream in a crash is event evidence, like a sound hit) and audio_transient.
+
+Measured (voxy GTA 6 window, 48 sentences labelled from facecam + burned game subtitles): CAM++ AUC 0.998 (game <=
+0.16, streamer >= 0.15 cosine), 3D-Speaker ERes2Net 0.926 (2.5x the CPU), facecam mouth motion (YuNet landmarks) 0.944
+at ~23x the CPU (720p decode), so mouth motion is not wired. Source separation (Demucs / MDX) was not needed and would
+not help the core case: a vocals stem keeps NPC dialogue too. Before / after numbers: CLIPPING-system/02_work/finders_v2/REPORT.md.
+
+Limits: a laugh window that mixes the streamer laughing with game applause scores as the streamer (correct when they
+do laugh, voxy 273-278 s); a lone 0.3 s word is padded to 1 s and is less reliable; two streamers / a duo on one mic
+enroll as one voice only if one dominates; a stream that is mostly video watching with the streamer silent could
+enroll the video's narrator (check report.json voice_gate.top). Thresholds come from one GTA window (+ Kai, TJR as
+checks): needs more labelled windows before tightening.
 
 ## 3. Combiner (bulk/finders/combine.py)
 
@@ -120,12 +153,9 @@ first):
 
 ## 6. Known gaps
 
-- Audio finders cannot tell the streamer from game audio: in GTA cutscenes, game laughter / applause / dialogue scores
-  as laughs and punchlines (voxy test: 2-3 of the top 5 were cutscene audio). Chat agreement is the guard where chat
-  is busy; low-chat VODs need a speaker check (separate mic track when the platform has one, or a facecam motion /
-  mouth check) — not built.
-- audio_transient hears game sound effects as hits too (voxy GTA: cutscene "[applause]" / "[gunshots]" / elevator);
-  it raised a known false positive to rank 1 there. Same root cause as above (no speaker / scene check).
+- Streamer vs game audio: voice_gate (2b) now down-weights game laughter / NPC lines; it needs the speaker model file
+  and timed words. Game SOUND EFFECTS still count as hits (audio_transient is not gated: crashes are game sounds
+  too); a hit plus a real streamer line still passes (voxy elevator 156-168 s: the streamer's own joke + elevator sound).
 - Facecam: `framing/cam_border.py` is a prototype, not wired into the router. On 30 frames each of Kai / TJR / voxy it
   found the cam box with IoU 0.95 / 0.99 (bordered / borderless corner cam) and a low-confidence face-only box (IoU 0.72)
   for voxy's cut-out cam; the router's classifier without ScreenParser gives no cam box at all on these (faces only).

@@ -9,7 +9,7 @@ visual_scenic, beats (helper: needs the card's song), whole_file.
 Each finder's CPU seconds (self + children) and wall seconds are measured and reported per hour of analysed source."""
 import json, os, resource, time
 
-from . import chat_heat, audio_tags, audio_transient, speech, replay_heat, visual_scenic, whole_file, beats
+from . import chat_heat, audio_tags, audio_transient, speech, replay_heat, visual_scenic, whole_file, beats, voice_gate
 from .combine import combine, card_length
 
 FINDERS = {"chat_heat": chat_heat, "audio_tags": audio_tags, "audio_transient": audio_transient, "speech": speech, "replay_heat": replay_heat, "visual_scenic": visual_scenic,
@@ -157,6 +157,13 @@ def run_all(ctx, card_finders, cfgs=None, combine_cfg=None, song=None):
         report["finders"][name] = dict(out.get("info") or {}, candidates=len(out["candidates"]), wall_s=round(wall, 1), cpu_s=round(cs, 1),
                                        cpu_s_per_source_hour=round(cs / hours, 1))
         cands += out["candidates"]; series.update(out.get("series") or {})
+    vg = dict((ctx.card.get("voice_gate") or {}), **(cfgs.get("voice_gate") or {}))
+    if "speech" in report["finders"] and vg.get("on", True):      # streamer vs game audio: re-weight laugh / cheer / speech
+        t, c0 = time.time(), cpu()
+        try: info = voice_gate.apply(ctx, cands, vg)
+        except Exception as ex: info = {"error": f"{type(ex).__name__}: {str(ex)[:300]}"}
+        cs = cpu() - c0
+        report["voice_gate"] = dict(info, wall_s=round(time.time() - t, 1), cpu_s=round(cs, 1), cpu_s_per_source_hour=round(cs / max(ctx.dur / 3600.0, 1e-6), 1))
     bar_s = None
     if not song and "beats" in (card_finders or []):
         sf = ((ctx.card.get("audio") or {}).get("song_files") or [(ctx.card.get("audio") or {}).get("song_file")])

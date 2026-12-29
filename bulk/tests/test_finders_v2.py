@@ -407,5 +407,77 @@ class TestMergeTransientCam(unittest.TestCase):
         self.assertIsNone(CB.detect_cam(frames, [[] for _ in frames])["box"])
 
 
+@unittest.skipUnless(HAVE_NP, "numpy")
+class TestVoiceGate(unittest.TestCase):
+    """voice_gate with a fake speaker model: embeddings are chosen per time span (streamer = e1, game = e2)."""
+    def setUp(self):
+        from bulk.finders import voice_gate as VG
+        self.VG = VG; self._orig = (VG.extractor, VG.embed, VG.model_path, VG._audio_reader)
+        e1 = np.zeros(8); e1[0] = 1.0; e2 = np.zeros(8); e2[1] = 1.0; self.e1, self.e2 = e1, e2
+        self.game = [(60, 75), (270, 280), (300, 320)]                        # cutscene seconds: other voices / crowd
+        def emb(E, x, sr, a, b, min_s=1.0):
+            m = (a + b) / 2
+            v = (self.e2 if any(g0 <= m <= g1 for g0, g1 in self.game) else self.e1) + np.random.RandomState(int(m * 10)).randn(8) * 0.05
+            return v / np.linalg.norm(v)
+        VG.extractor = lambda p, t=1: object(); VG.embed = emb; VG.model_path = lambda c: "/fake/model.onnx"
+        VG._audio_reader = lambda ctx: (lambda a, b: (np.zeros(16000 * 700, np.float32), 16000, 0.0))
+
+    def tearDown(self):
+        self.VG.extractor, self.VG.embed, self.VG.model_path, self.VG._audio_reader = self._orig
+
+    def ctx(self, words, series=None):
+        class C: pass
+        c = C(); c.t0, c.dur, c.words, c.series, c.files, c.prior = 0.0, 700.0, words, series or {}, {}, []
+        return c
+
+    @staticmethod
+    def words():
+        w = []
+        for t in list(range(5, 700, 40)) + [61, 64, 67, 70, 262, 302, 306, 310, 314]:   # streamer all stream long; game lines in two scenes
+            w += [{"w": "hey", "s": t, "e": t + 0.6}, {"w": "there.", "s": t + 0.6, "e": t + 1.6}]
+        return sorted(w, key=lambda q: q["s"])
+
+    def test_enroll_picks_the_cluster_spread_over_most_minutes(self):
+        rs = np.random.RandomState(0)
+        def u(v): v = v + rs.randn(8) * 0.05; return v / np.linalg.norm(v)
+        segs = [{"s": t, "e": t + 1.5, "emb": u(self.e1)} for t in range(0, 600, 60)]                 # 10 x 1.5 s over 10 minutes
+        segs += [{"s": 300 + i * 3, "e": 300 + i * 3 + 2.8, "emb": u(self.e2)} for i in range(15)]     # 15 x 2.8 s in one scene (more seconds)
+        cen, info = self.VG.enroll(segs, dict(self.VG.DEFAULT))
+        self.assertGreater(float(cen @ self.e1), 0.9, info); self.assertEqual(info["top"][0]["n"], 10)
+        cen, info = self.VG.enroll(segs[:2], dict(self.VG.DEFAULT))
+        self.assertIsNone(cen); self.assertIn("skipped", info)
+
+    def test_apply_gates_game_lines_and_laughs_not_screams(self):
+        from bulk.finders.common import cand
+        ser = [0.0] * 701
+        for i in range(272, 276): ser[i] = 0.6                                # game crowd laughter right after a line
+        cs = [cand("speech", "punchline", 71.6, 0.8, 70, 71.6, speech_cue=1.0, speech_loud_db=8, speech_agree=0.0),   # game line
+              cand("speech", "punchline", 126.6, 0.8, 125, 126.6, speech_cue=1.0, speech_loud_db=8, speech_agree=0.0),  # streamer line
+              cand("speech", "punchline", 263.6, 0.7, 262, 263.6, speech_cue=0.4, speech_loud_db=8, speech_agree=1.0, speech_agree_src="tag_laugh"),
+              cand("audio_tags", "laugh", 274, 0.8, 272, 276, tag_laugh=0.6), cand("audio_tags", "laugh", 400, 0.8, 399, 402, tag_laugh=0.6),
+              cand("audio_tags", "scream", 305, 0.7, 304, 307, tag_scream=0.5), cand("audio_transient", "impact", 310, 0.9, 309, 311)]
+        before = [x["score"] for x in cs]
+        info = self.VG.apply(self.ctx(self.words(), {"tag_laugh": ser}), cs, {})
+        s = {(x["finder"], x["kind"], x["peak_s"]): x for x in cs}
+        self.assertLess(s[("speech", "punchline", 71.6)]["score"], 0.25, info)              # game line -> floor
+        self.assertEqual(s[("speech", "punchline", 126.6)]["score"], 0.8)                  # streamer line unchanged
+        self.assertLess(s[("audio_tags", "laugh", 274)]["score"], 0.2)                     # crowd laughter in a cutscene
+        self.assertEqual(s[("audio_tags", "laugh", 400)]["score"], 0.8)                    # streamer laughing
+        self.assertEqual(s[("audio_tags", "scream", 305)]["score"], before[5])             # screams are not gated
+        self.assertEqual(s[("audio_transient", "impact", 310)]["score"], before[6])        # sound hits are not gated
+        sp = s[("speech", "punchline", 263.6)]["signals"]                                  # streamer line 'agreed' by game laughter
+        self.assertLess(sp["speech_agree"], 0.25); self.assertEqual(sp["speech_agree_gated_from"], 1.0)
+        self.assertEqual(info["gated"]["tags"], 2); self.assertIn("voice_p", s[("speech", "punchline", 71.6)]["signals"])
+
+    def test_apply_skips_without_model_or_words(self):
+        from bulk.finders.common import cand
+        cs = [cand("speech", "punchline", 71.6, 0.8, 70, 71.6)]
+        self.VG.model_path = lambda c: None
+        self.assertIn("no speaker model", self.VG.apply(self.ctx(self.words()), cs, {})["skipped"]); self.assertEqual(cs[0]["score"], 0.8)
+        self.VG.model_path = lambda c: "/fake/model.onnx"
+        self.assertIn("no timed words", self.VG.apply(self.ctx([]), cs, {})["skipped"])
+        self.assertEqual(self.VG.apply(self.ctx(self.words()), cs, {"on": False}), {"skipped": "off"}); self.assertEqual(cs[0]["score"], 0.8)
+
+
 if __name__ == "__main__":
     unittest.main()
