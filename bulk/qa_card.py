@@ -9,7 +9,9 @@
     required_text     a required on-video text (hook when text.hook.required, fixed lines / CTA marked required) not
                       drawn by the renderer (checked against the EDL text the renderer drew, deterministic)
     banned_logo       a card brand.ban_logos word, or a foreign platform watermark (tiktok, capcut, ...), read by OCR on
-                      >= 2 sampled frames (RapidOCR; our own drawn text is masked out)
+                      >= 2 sampled frames (RapidOCR; our own drawn text is masked out); or a logo PICTURE from the card's
+                      brand.ban_logo_files seen on >= 2 sampled frames (bulk/logo_match.py: ORB homography or template match,
+                      colour-checked; our own drawn areas masked out)
   everything else -> rank_score (0..1) + notes: motion, sharpness, loudness vs target, face presence where the layout
   wants one, edge bands (old edge_band check, now a note), OCR of our own text, finder score, length sweet spot.
 
@@ -17,7 +19,7 @@
 CLI: python -m bulk.qa_card <clip.mp4> [--card card.json] [--edl clip.edl.json] [--out verdict.json]"""
 import json, os, re, subprocess, sys
 
-QA_VERSION = "qa_card 2026-12-28a (hard_fail per owner rule 2026-12-27; ranks the rest)"
+QA_VERSION = "qa_card 2026-12-29a (hard_fail per owner rule 2026-12-27; ranks the rest; visual banned-logo check)"
 WATERMARKS = ["tiktok", "capcut", "kwai", "likee", "douyin", "snapchat", "instagram.com", "youtube.com/@", "reels"]
 W, H = 1080, 1920
 
@@ -171,6 +173,18 @@ def check(mp4, card=None, edl=None):
             for i, t, _, _ in dt:
                 words = [w for w in re.findall(r"[a-z0-9]{4,}", (t or "").lower())][:6]
                 if words and not any(w in ours_txt for w in words): notes.append(f"OCR did not read back drawn text {i!r} (font / contrast? rank -)")
+    # visual: banned logo PICTURES (card brand.ban_logo_files; bulk/logo_match.py: ORB + template, colour-checked), same >= 2 frames rule
+    lf = [x for x in ((card.get("brand") or {}).get("ban_logo_files") or []) if x]
+    if lf:
+        try:
+            from . import logo_match as LM
+            from .card import resolve_path
+            vh, vn = LM.scan(mp4, pr["dur"], [resolve_path(x, card) for x in lf], 8, mask)
+            notes += vn; M["logo_visual"] = {k: len(v) for k, v in vh.items()}
+            for name, hs in vh.items():
+                if len({h["t"] for h in hs}) >= 2: fail("banned_logo", f"logo picture '{name}' seen on {len({h['t'] for h in hs})} frames ({hs[0]['method']}), e.g. {hs[0]}")
+                else: notes.append(f"logo picture '{name}' seen once at {hs[0]['t']} s ({hs[0]['method']}; one frame only, not failed; check by eye)")
+        except ImportError as ex: notes.append(f"visual logo check unavailable ({ex.name} not installed): banned logo pictures NOT checked")
     # edge bands: old edge_band check as a note only
     try:
         from . import qa_output as QO

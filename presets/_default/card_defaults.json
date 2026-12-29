@@ -15,7 +15,7 @@
   "no_text_over": ["faces", "subtitles"],
   "language": "en"
  },
- "brand": {"logo": null, "ban_logos": [], "ban_watermarks": true, "ban_ai_content": false},
+ "brand": {"logo": null, "ban_logos": [], "ban_logo_files": [], "ban_watermarks": true, "ban_ai_content": false},
  "audio": {"mode": "original", "song_file": null, "snippet_offset_s": 0, "snippet_len_s": null, "song_gain_db": 0, "bed_gain_db": -16,
            "duck": true, "beat_sync": false, "export_mute_copy": false, "lufs": -14},
  "edit": {"beat_cuts": {"on": false, "beats_per_shot": 4, "min_shot_s": 0.9, "max_shot_s": 3.2}, "fades": true},

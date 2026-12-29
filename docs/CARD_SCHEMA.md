@@ -35,6 +35,7 @@ python -m bulk.qa_card clip.mp4 --card x.json --edl clip.edl.json
 | `text.no_text_over` | faces, product, subtitles, hud | faces: text bands avoid detected faces; subtitles: a crop that cuts burned-in text switches to `frame.fallback` |
 | `brand.logo` | `{file, place: corner\|corner_tl\|corner_tr\|corner_bl\|corner_br\|bottom_banner\|midroll_freeze\|template, loop, width_px, opacity, freeze_at_s, freeze_s}` | PNG / looping GIF / clip overlay; corner avoids faces + text; midroll = a held frame with the logo |
 | `brand.ban_logos[]`, `ban_watermarks` | words | QA OCR: hard fail when read on >= 2 frames |
+| `brand.ban_logo_files[]` | image files (png / jpg, alpha respected; may come from `asset_urls`) | QA visual: hard fail when the logo picture is seen on >= 2 of 8 sampled frames (bulk/logo_match.py: ORB homography or template match, both colour-checked; our own drawn areas masked) |
 | `brand.ban_ai_content` | bool | gap: nothing AI-generated is added; footage not AI-checked |
 | `audio` | `{mode: original\|song_replace\|music_bed\|mute_for_in_app_sound, song_file, song_files[], snippet_offset_s, snippet_len_s, song_gain_db, bed_gain_db, duck, beat_sync, export_mute_copy, lufs}` | audio modes (below) |
 | `edit.beat_cuts` | `{on, beats_per_shot, min_shot_s, max_shot_s}`, `edit.fades` | music_edit recipe |

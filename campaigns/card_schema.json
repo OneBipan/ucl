@@ -502,6 +502,13 @@
       "type": "string"
      }
     },
+    "ban_logo_files": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "image files (png / jpg, alpha respected) of banned brand logos: QA hard fail when the picture is seen on >= 2 sampled frames (bulk/logo_match.py); a path may be fetched from asset_urls"
+    },
     "ban_watermarks": {
      "type": "boolean"
     },

@@ -163,6 +163,10 @@ def validate(card):
             else: errs.append(f"audio.mode {am} needs audio.song_file / song_files that exist (missing: {miss})")
     lg = _g(r, "brand", "logo") or {}
     if lg and lg.get("file") and not _file_ok(lg["file"], card): errs.append(f"brand.logo.file {lg['file']} not found")
+    for f in _g(r, "brand", "ban_logo_files", default=[]) or []:
+        if not _file_ok(f, card):
+            if f in (r.get("asset_urls") or {}): warns.append(f"brand.ban_logo_files {f} not here yet; the queue downloads it from asset_urls")
+            else: errs.append(f"brand.ban_logo_files {f} not found (and not in asset_urls): the visual logo check needs the picture")
     if lg and lg.get("place") == "midroll_freeze" and lg.get("freeze_at_s") is None: warns.append("brand.logo midroll_freeze without freeze_at_s: freeze placed at 40 % of the clip")
     cta = r["text"].get("cta") or {}
     if cta.get("required") and not cta.get("text"): errs.append("text.cta.required but no text.cta.text: the clip cannot carry the CTA (ask for the exact text)")
