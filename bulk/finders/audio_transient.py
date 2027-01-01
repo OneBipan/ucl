@@ -20,13 +20,36 @@ under the track median: a stream unmuting, a scene with no audio) is not a hit a
 combiner weights it low (DEFAULT_WEIGHTS audio_transient 0.55): it lifts a moment other finders agree on (a scream tag
 after a crash with no words). It never passes ALONE by default: on the voxy GTA window 2 of the 3 strongest hits were
 cutscene sound effects (game "[gunshots]", "[applause]") and 1 the real crash, so solo needs cfg solo: true (then a hit
-with impact >= solo_min, a >= 12 dB step and full flux passes; transient_strong marks such hits either way)."""
+with impact >= solo_min, a >= 12 dB step and full flux passes; transient_strong marks such hits either way).
+
+Noise-likeness (idea from clipforge-audio, https://github.com/X3KLE/clipforge-audio, MIT; our own code): a UI ding, a
+coin, a notification chime is a TONAL onset (a few strong partials), a crash / explosion / gunshot is BROADBAND. Spectral
+flatness (geometric / arithmetic mean of the power spectrum, 250 Hz-6 kHz) over the flat_s after the hit -> noise_u 0..1
+(flat_lo -> 0, flat_hi -> 1); the score is multiplied by 1 - tonal_w x (1 - noise_u) and a tonal hit (noise_u <
+strong_noise_min) is never `strong`. OFF by default (cfg flatness: true turns it on): on the voxy GTA window the real
+crash onset (571.5 s) measured flatness 0.025, as tonal as a ding (the game's engine / music bed rings through it), while
+two cutscene FPs measured 0.09; on stream mixes it would push the target DOWN. Kept for sources with a clean game
+track (UI-heavy games) and for synthetic / isolated sound effects, where it separates dings from hits."""
 import numpy as np
 
 from .common import cand, read_wav, smooth, peaks, extent
 
 DEFAULT = {"hop_s": 0.5, "fft": 1024, "base_s": 120.0, "pre_s": 3.0, "w_loud": 0.55, "w_flux": 0.45, "thr": 0.55, "gap_s": 20,
-           "min_step_db": 6.0, "solo_min": 0.9, "solo": False, "silence_below_db": 20.0, "scope": "all", "around_s": 30}
+           "min_step_db": 6.0, "solo_min": 0.9, "solo": False, "silence_below_db": 20.0, "scope": "all", "around_s": 30,
+           "flatness": False, "flat_s": 0.4, "flat_lo": 0.05, "flat_hi": 0.3, "tonal_w": 0.35, "strong_noise_min": 0.3}
+
+
+def flatness(x, sr, t, dur=0.4, lo=250.0, hi=6000.0, fft=1024):
+    """Mean spectral flatness (0 tonal .. ~0.56 white noise) of x over [t, t + dur) seconds, 250 Hz-6 kHz."""
+    a = max(0, int(t * sr)); seg = x[a:a + max(fft, int(dur * sr))]
+    if len(seg) < fft: return None
+    n = len(seg) // fft; fr = seg[:n * fft].reshape(n, fft) * np.hanning(fft)
+    P = np.abs(np.fft.rfft(fr, axis=1)) ** 2; f = np.fft.rfftfreq(fft, 1.0 / sr); band = (f >= lo) & (f <= min(hi, sr / 2 - 1))
+    P = P[:, band] + 1e-12
+    keep = P.sum(1) > 1e-8 * band.sum()
+    if not keep.any(): return None
+    P = P[keep]
+    return float(np.mean(np.exp(np.log(P).mean(1)) / P.mean(1)))
 
 
 def trailing_median(x, n, step=None):
@@ -95,8 +118,15 @@ def run(ctx, cfg=None):
             v = float(imp[i])
             score = float(np.clip(0.45 + 0.5 * (v - c["thr"]) / max(1e-6, 1.0 - c["thr"]) + 0.05 * (fu >= 0.99), 0, 1))
             strong = bool(v >= c["solo_min"] and st >= 2 * c["min_step_db"] and fu >= 0.99)
+            extra = {}
+            if c.get("flatness", True):
+                fl = flatness(x, sr, j * hop, c["flat_s"])
+                if fl is not None:
+                    nu = float(np.clip((fl - c["flat_lo"]) / max(1e-6, c["flat_hi"] - c["flat_lo"]), 0, 1))
+                    score *= 1 - c["tonal_w"] * (1 - nu); strong = strong and nu >= c["strong_noise_min"]
+                    extra = {"flatness": fl, "noise_u": nu}
             out.append(cand("audio_transient", "impact", off + j * hop, score, off + a * hop, off + b * hop,
-                            why=f"sound hit: +{st:.0f} dB step vs the 3 s before, {rd:+.0f} dB vs the last 120 s, flux {fu:.2f}" + (" (strong)" if strong else ""),
-                            step_db=st, rel_db=rd, flux_u=fu, impact=v, transient_strong=strong, transient_solo=bool(strong and c["solo"])))
+                            why=f"sound hit: +{st:.0f} dB step vs the 3 s before, {rd:+.0f} dB vs the last 120 s, flux {fu:.2f}" + (f", noise {extra['noise_u']:.2f}" if extra else "") + (" (strong)" if strong else ""),
+                            step_db=st, rel_db=rd, flux_u=fu, impact=v, transient_strong=strong, transient_solo=bool(strong and c["solo"]), **extra))
     return {"candidates": out, "series": {"audio_impact": np.clip(ser, 0, 1).round(3).tolist()},
-            "info": {"seconds_analysed": round(secs, 1), "windows": len(segs), "scope": c.get("scope", "all"), "cfg": {k: c[k] for k in ("thr", "min_step_db", "base_s", "solo_min")}}}
+            "info": {"seconds_analysed": round(secs, 1), "windows": len(segs), "scope": c.get("scope", "all"), "cfg": {k: c[k] for k in ("thr", "min_step_db", "base_s", "solo_min", "flatness", "tonal_w")}}}
