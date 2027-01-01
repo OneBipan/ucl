@@ -3,7 +3,12 @@ pick the snippet offset). Method: log-mel-ish spectral-flux onset envelope -> te
 log-Gaussian prior at 120) -> beats by dynamic programming (Ellis 2007, the method librosa.beat uses) -> downbeat phase =
 the beat-in-bar with the most onset energy -> drop = the largest rise of 4-bar RMS energy.
 Not a finder over the source; the combiner uses it to snap scenic spans to whole bars. librosa (ISC) / beat_this (MIT)
-are drop-in upgrades when accuracy matters (madmom models are CC-BY-NC: avoid)."""
+are drop-in upgrades when accuracy matters (madmom models are CC-BY-NC: avoid).
+Since round 3: beat_this small0 (https://github.com/CPJKU/beat_this, MIT code and weights, 8 MB checkpoint pinned by
+sha256 in ci/finder_models.sh --beats) is used when torch is installed; it fixed our halved tempo on a 177 BPM waltz and
+our downbeats (F 0.0 on synthetic tracks). This numpy tracker stays as the no-torch fallback."""
+import os
+
 import numpy as np
 
 from .common import read_wav
@@ -47,21 +52,68 @@ def track(env, fr, bpm, tight=100.0):
     return np.array(beats[::-1]) / fr
 
 
-def analyse(path, a=None, b=None):
-    x, sr = read_wav(path, a, b)
-    env, fr = onset_env(x, sr); bpm = tempo(env, fr); bt = track(env, fr, bpm)
-    idx = np.clip((bt * fr).astype(int), 0, len(env) - 1)
-    phase = int(np.argmax([env[idx[k::4]].sum() for k in range(4)])) if len(idx) >= 8 else 0
-    down = bt[phase::4]
+def _beat_this(x, sr):
+    """beat_this small0 (CPJKU, MIT code + weights) on CPU -> (beats s, downbeats s). Needs torch + beat_this and the
+    checkpoint file pinned by ci/finder_models.sh (UCL_BEAT_THIS_CKPT); raises when any is missing."""
+    ck = os.environ.get("UCL_BEAT_THIS_CKPT")
+    if not ck or not os.path.exists(ck): raise FileNotFoundError("UCL_BEAT_THIS_CKPT not set / missing (run ci/finder_models.sh --beats)")
+    global _BT
+    if _BT is None:
+        from beat_this.inference import Audio2Beats          # imports torch
+        _BT = Audio2Beats(checkpoint_path=ck, device="cpu", dbn=False)
+    b, d = _BT(np.asarray(x, np.float32), sr)
+    return np.asarray(b, float), np.asarray(d, float)
+
+
+_BT = None
+
+
+def _drop(x, sr, down, bar_s):
     hop = int(sr * 0.5); n = len(x) // hop
     rms = np.sqrt((x[: n * hop].reshape(n, hop) ** 2).mean(1)) if n else np.zeros(1)
-    bar_s = 4 * 60 / bpm; w = max(1, int(round(4 * bar_s / 0.5)))
+    w = max(1, int(round(4 * bar_s / 0.5)))
     if n > 2 * w:
         cs = np.r_[0, np.cumsum(rms)]; before = (cs[w:n - w + 1] - cs[:n - 2 * w + 1]) / w; after = (cs[2 * w:] - cs[w:n - w + 1]) / w
         k = int(np.argmax(after - before)); drop_t = (k + w) * 0.5
-        drop = float(down[np.argmin(np.abs(down - drop_t))]) if len(down) else drop_t
-    else: drop = 0.0
-    off = a or 0.0
+        return float(down[np.argmin(np.abs(down - drop_t))]) if len(down) else drop_t
+    return 0.0
+
+
+def from_grid(bt, down, x, sr=22050, off=0.0):
+    """A beat + downbeat grid (seconds) -> the analyse() result (tempo from the median beat gap, bar from downbeats)."""
+    bt = np.asarray(bt, float); down = np.asarray(down, float)
+    bpm = 60.0 / float(np.median(np.diff(bt))) if len(bt) >= 2 else 120.0
+    per_bar = float(np.median(np.diff(down))) if len(down) >= 2 else 4 * 60 / bpm
+    bar_s = per_bar if 0.5 * (4 * 60 / bpm) <= per_bar <= 2 * (4 * 60 / bpm) else 4 * 60 / bpm
+    drop = _drop(x, sr, down, bar_s) if x is not None else (float(down[0]) if len(down) else 0.0)
+    dur = len(x) / sr if x is not None else (float(bt[-1]) if len(bt) else 0.0)
+    return {"tempo_bpm": round(bpm, 2), "beats": (bt + off).round(3).tolist(), "downbeats": (down + off).round(3).tolist(), "bar_s": round(bar_s, 3),
+            "drop_s": round(drop + off, 3), "duration_s": round(dur, 2)}
+
+
+def analyse(path, a=None, b=None):
+    """Backend by UCL_BEATS: 'auto' (default: beat_this small0 when torch, beat_this and the pinned checkpoint are there,
+    else numpy), 'beat_this' (same, numpy fallback with a note), 'numpy'. Result carries backend (+ backend_note)."""
+    x, sr = read_wav(path, a, b); off = a or 0.0
+    mode = os.environ.get("UCL_BEATS", "auto"); note = None
+    if mode != "numpy":
+        try:
+            bt, down = _beat_this(x, sr)
+            if len(bt) >= 2: return dict(from_grid(bt, down, x, sr, off), backend="beat_this_small0")
+            note = "beat_this found < 2 beats"
+        except Exception as ex: note = f"beat_this unavailable: {type(ex).__name__}: {str(ex)[:120]}"
+    r = _numpy(x, sr, off)
+    r["backend"] = "numpy"
+    if note and mode != "numpy": r["backend_note"] = note
+    return r
+
+
+def _numpy(x, sr, off=0.0):
+    env, fr = onset_env(x, sr); bpm = tempo(env, fr); bt = track(env, fr, bpm)
+    idx = np.clip((bt * fr).astype(int), 0, len(env) - 1)
+    phase = int(np.argmax([env[idx[k::4]].sum() for k in range(4)])) if len(idx) >= 8 else 0
+    down = bt[phase::4]; bar_s = 4 * 60 / bpm
+    drop = _drop(x, sr, down, bar_s)
     return {"tempo_bpm": round(bpm, 2), "beats": (bt + off).round(3).tolist(), "downbeats": (down + off).round(3).tolist(), "bar_s": round(bar_s, 3),
             "drop_s": round(drop + off, 3), "duration_s": round(len(x) / sr, 2)}
 
