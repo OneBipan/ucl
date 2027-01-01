@@ -5,18 +5,20 @@
 
 Finder names a card may list (CARD_SCHEMA `finder`): chat_heat, laughs, cheers, screams (= audio_tags with those kinds),
 audio_transient (= impacts / crashes: sound hits + loudness vs the last 120 s, no model), speech, replay_heat,
-visual_scenic, beats (helper: needs the card's song), whole_file.
+visual_scenic, beats (helper: needs the card's song), whole_file, action_windows (loud + moving + few words; opt-in),
+viewer_clips (Twitch / Kick clips viewers made on this VOD, weighted by views; opt-in, HTTP only).
 Each finder's CPU seconds (self + children) and wall seconds are measured and reported per hour of analysed source."""
 import json, os, resource, time
 
-from . import chat_heat, audio_tags, audio_transient, speech, replay_heat, visual_scenic, whole_file, beats, voice_gate
+from . import chat_heat, audio_tags, audio_transient, speech, replay_heat, visual_scenic, whole_file, beats, voice_gate, action_windows, viewer_clips
 from .combine import combine, card_length
 
 FINDERS = {"chat_heat": chat_heat, "audio_tags": audio_tags, "audio_transient": audio_transient, "speech": speech, "replay_heat": replay_heat, "visual_scenic": visual_scenic,
-           "whole_file": whole_file}
+           "whole_file": whole_file, "action_windows": action_windows, "viewer_clips": viewer_clips}
 ALIASES = {"laughs": ("audio_tags", "laugh"), "cheers": ("audio_tags", "cheer"), "screams": ("audio_tags", "scream")}
 ALIASES_MOD = {"impacts": "audio_transient", "crashes": "audio_transient"}      # card names for the sound-hit finder
-ORDER = ["chat_heat", "replay_heat", "audio_tags", "audio_transient", "visual_scenic", "whole_file", "speech"]     # speech last: scope 'around' uses the others
+ORDER = ["chat_heat", "viewer_clips", "replay_heat", "audio_tags", "audio_transient", "visual_scenic", "whole_file", "speech", "action_windows"]
+# speech after the others: scope 'around' uses them; action_windows after speech: it reads the transcript's word rate
 
 
 def cpu():

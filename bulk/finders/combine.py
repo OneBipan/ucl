@@ -17,7 +17,9 @@
    median, own score >= speech_solo_bar (a higher bar). Either sets fused to max(fused, score x speech_pass_w).
    A sound hit (audio_transient, weight 0.55) lifts a moment other finders back; it passes alone only when the finder
    was run with solo: true and marked the hit transient_solo (very sharp, >= 12 dB step); fused is then
-   max(fused, score x transient_pass_w). Off by default (game sound effects in cutscenes are hits too).
+   max(fused, score x transient_pass_w). Off by default (game sound effects in cutscenes are hits too). action_windows
+   (loud + moving + few words, weight 0.5) follows the same rule with action_solo. viewer_clips (weight 0.9: viewers
+   pressed "clip" on those seconds) is a reaction finder like chat_heat.
    Merge (after the bar, before dedupe): passing reaction moments whose edges touch (next start - previous end <=
    merge_gap_s, overlap included) AND that share support (both have chat evidence: a chat burst / chat laugh density,
    or a speech line the chat agreed with; or both have audio-reaction evidence: a laugh / scream / cheer tag, a sound hit,
@@ -37,7 +39,8 @@ import re
 
 import numpy as np
 
-DEFAULT_WEIGHTS = {"chat_heat": 1.0, "audio_tags": 0.9, "audio_transient": 0.55, "speech": 0.6, "replay_heat": 0.9, "visual_scenic": 1.0, "whole_file": 1.0}
+DEFAULT_WEIGHTS = {"chat_heat": 1.0, "audio_tags": 0.9, "audio_transient": 0.55, "speech": 0.6, "replay_heat": 0.9, "visual_scenic": 1.0, "whole_file": 1.0,
+                   "action_windows": 0.5, "viewer_clips": 0.9}
 DEFAULT = {"join_s": 12.0, "snap_s": 5.0, "lead_min_s": 6.0, "bar": 0.5, "solo_bar": 0.72, "dedupe_iou": 0.35, "pause_s": 0.5, "pad_s": 0.3,
            "precise": ("audio_tags", "speech"), "weights": DEFAULT_WEIGHTS,
            "agree_min": 0.25, "speech_agree_bar": 0.6, "speech_solo_bar": 0.8, "strong_cue": 0.9, "strong_loud_db": 6.0, "speech_pass_w": 0.8,
@@ -52,7 +55,7 @@ TOPICS = {
 }
 TOPICS_RX = {k: re.compile(v, re.I) for k, v in TOPICS.items()}
 LEN = {"min_s": 10.0, "max_s": 70.0, "fixed_s": None, "lead_in_s": 14.0, "reaction_s": 7.0}
-REACTION = {"chat_heat", "audio_tags", "audio_transient", "speech", "replay_heat"}
+REACTION = {"chat_heat", "audio_tags", "audio_transient", "speech", "replay_heat", "action_windows", "viewer_clips"}
 
 
 def card_length(card):
@@ -239,6 +242,8 @@ def combine(cands, source_id, dur, card=None, words=None, cuts=None, cfg=None, b
         if sp_ok: fused = max(fused, max(x["score"] for x in g2 if x["finder"] == "speech") * c["speech_pass_w"])
         tr_ok = any(x["finder"] == "audio_transient" and x["signals"].get("transient_solo") for x in g2)
         if tr_ok: fused = max(fused, max(x["score"] for x in g2 if x["finder"] == "audio_transient") * c["transient_pass_w"])
+        ac_ok = any(x["finder"] == "action_windows" and x["signals"].get("action_solo") for x in g2)       # opt-in (cfg solo)
+        if ac_ok: fused = max(fused, max(x["score"] for x in g2 if x["finder"] == "action_windows") * c["transient_pass_w"]); tr_ok = True
         prec = [x for x in g2 if x["finder"] in c["precise"]]
         anchor = max(prec or g2, key=lambda x: x["score"] * W.get(x["finder"], 0.7))
         peak = anchor["peak_s"]
