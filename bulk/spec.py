@@ -69,7 +69,7 @@ CHOICES = {
     "render.engine": ("engine", "repo"),
     "moments.v2_speech_scope": ("around", "all"),
     "moments.v2_finders[]": ("chat_heat", "laughs", "screams", "cheers", "audio_transient", "impacts", "crashes", "speech", "replay_heat",
-                              "visual_scenic", "whole_file", "beats"),
+                              "visual_scenic", "whole_file", "beats", "action_windows", "viewer_clips"),
 }
 RANGES = {
     "output.width": (240, 4096), "output.height": (240, 4096),

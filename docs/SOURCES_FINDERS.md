@@ -12,6 +12,13 @@ Borrowed ideas (2026-12-29 OSS bake-off, `CLIPPING-system/02_work/oss_bakeoff/RE
   commit 92bcdfd, **MIT License, Copyright (c) 2026 uralozden and highlight-detector contributors**): loudness vs a
   rolling 120 s median, spectral-flux transients at ~3 robust SDs, weighted quadratic-mean blend. Re-implemented (no
   source lines copied); attribution kept in the file header because the design and its constants come from there.
+- Round 3 (2027-01-01, `REPORT_round2.md` / `REPORT_round3_moments.md` / `REPORT_round3_edit.md`), ideas only, our own code:
+  `bulk/finders/action_windows.py` from **ShortsFlow** `game` mode (github.com/ghost1412/shortsflow, MIT);
+  chat "clip it" calls in `chat_heat.py` from **Hypeline** (github.com/Angel-Casas/Hypeline, MIT); the spectral-flatness
+  noise weight in `audio_transient.py` (cfg `flatness`, off by default) from **clipforge-audio** (github.com/X3KLE/clipforge-audio,
+  MIT); `viewer_clips.py` from **clip-origins** (github.com/SuperSonicHub1/clip-origins, Unlicense). `beats.py` uses
+  **beat_this** small0 (github.com/CPJKU/beat_this, MIT code + weights, checkpoint sha256 6074be2c... pinned in
+  ci/finder_models.sh `--beats`) when torch is installed, else its numpy tracker.
 - `framing/cam_border.py` (prototype): facecam = static border + live face, idea from **NeonClipping** (AGPL-3.0).
   Idea only, written from scratch; no NeonClipping code read into or copied into this repo.
 - Merge of adjacent candidates in `combine.py`: our own code.
@@ -52,10 +59,12 @@ are visible to later ones.
 
 | Finder | Signal | Cost (CPU s per source hour, 2 cores shared) |
 |---|---|---|
-| chat_heat | unique chatters per 10 s vs a 10 min rolling median (z, lift); bots / !commands dropped; spam = one user, ignored. **Laugh density**: distinct senders laughing (KEKW, LMAO, emote names containing KEK / LUL / laugh) even when total volume does not jump. Peak = burst onset - 6 s. Classifies laugh / hype / shock / sad. | ~0 |
+| chat_heat | unique chatters per 10 s vs a 10 min rolling median (z, lift); bots / !commands dropped; spam = one user, ignored. **Laugh density**: distinct senders laughing (KEKW, LMAO, emote names containing KEK / LUL / laugh) even when total volume does not jump. Peak = burst onset - 6 s. Classifies laugh / hype / shock / sad. **"Clip it" calls**: >= 3 distinct senders typing clip it / clip that / clipped / CLIP per 10 s lift the burst they fall in (+0.05 per sender, max +0.15) or become a chat_clipcall candidate (<= 0.8, peak 10 s before the first call); `clip_calls: false` turns it off. | ~0 |
 | audio_tags (laughs / screams / cheers) | CED-tiny AudioSet tags, 2 s windows. Scope `all` or `around` earlier candidates. | 17 (around) - 39 (all, 1 thread) |
 | speech | faster-whisper base.en int8, word timestamps + VAD. Timed words for edges and text; punchline candidates from reaction phrases x loudness, plus **agreement**: a line followed (within -2..+12 s) by a chat burst, chat laughter or a laugh / cheer tag. | 127-214 (around); ~0.2 CPU s per transcribed second |
 | audio_transient (= impacts / crashes) | sound hits with no words or laugh: spectral flux + loudness vs the TRAILING 120 s median, and an impact check (level step >= 6 dB vs the 3 s before; a step out of near-silence, i.e. an unmute, is skipped). Weight 0.55 in the combiner: it lifts a moment another finder backs (crash + scream tag). Never passes alone unless run with `solo: true` (cutscene sound effects are hits too). | <1 (0.2 s per 10 min) |
+| action_windows (opt-in) | gameplay action with few words: 10 s windows (2 s stride) scored by loudness + frame motion (64x36 grey proxy diff) as robust z vs the source, minus words/s when a transcript exists; both loud AND moving required. Peak = strongest level step in the window; evidence runs 5 s past it. Weight 0.5; never alone unless `solo: true`. voxy crash 566-578: with audio_transient it went from missed to rank 5. | ~4 (0.6 s per 10 min, needs the proxy) |
+| viewer_clips (opt-in) | clips viewers made on this VOD: Twitch GQL `video.clips` (public web client id), Kick channel clips API (created_at - VOD start - duration). Score 0.45 + 0.13 log10(views). Skips cleanly with no clips / another platform / HTTP error. None of our 3 test windows had any. | ~0 (1 s HTTP per VOD) |
 | replay_heat | YouTube most-replayed peaks | ~0 |
 | voice_gate (after the finders, on whenever speech ran; `voice_gate: {"on": false}` in card or cfg turns it off) | streamer vs game / video audio: speaker embedding (CAM++) per sentence, streamer enrolled without labels as the cluster spread over the most distinct minutes; laughter / cheer tags, speech lines and tag-based speech agreement re-weighted by p(streamer). Screams and sound hits are not gated. See section 2b. | 17 (around, 291 sentences) - 58 (all) |
 | visual_scenic | 144p 4 fps proxy: cuts (PySceneDetect), optical flow, clean-frame score, overlay boxes (facecam / HUD) | 46 |

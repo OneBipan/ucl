@@ -32,7 +32,7 @@ from .score import merge_windows
 
 WIN_PAD_S = 5.0
 FINDER_FAMILY = {"chat_heat": "chat", "audio_tags": "audio", "audio_transient": "audio", "speech": "speech", "replay_heat": "audience",
-                 "visual_scenic": "visual", "whole_file": "audience"}
+                 "visual_scenic": "visual", "whole_file": "audience", "action_windows": "visual", "viewer_clips": "audience"}
 DEFAULT_FINDERS = ["chat_heat", "laughs", "screams", "cheers", "audio_transient", "speech", "replay_heat"]
 
 
